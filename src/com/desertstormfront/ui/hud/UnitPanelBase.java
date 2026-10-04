@@ -53,7 +53,7 @@ extends SelectionPanelBase {
             ++i5;
         }
         i5 = GameConfig.isDarkTheme() ? 1 : 0;
-        this.a(i5 != 0 ? Messages.get(unitType.getName()) : Messages.getFallback(unitType.getName()), unitType.canCarryAircraft(), unit.isHostedAuto(), unit.isImmobile(), unit.hasMoveTarget(), i3, unit.getUnitGroup() != null);
+        this.updatePanel(i5 != 0 ? Messages.get(unitType.getName()) : Messages.getFallback(unitType.getName()), unitType.canCarryAircraft(), unit.isHostedAuto(), unit.isImmobile(), unit.hasMoveTarget(), i3, unit.getUnitGroup() != null);
         if (this.currentUnitType != unitType) {
             if (unitType.isImmobile()) {
                 this.headerIcon.setVisible(false);

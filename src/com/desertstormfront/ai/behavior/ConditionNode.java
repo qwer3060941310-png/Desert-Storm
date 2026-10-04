@@ -27,7 +27,7 @@ extends ConditionNodeBase {
         if (this.child.canRun(unitBlackboard)) {
             return this.child.run(unitBlackboard);
         }
-        return NodeStatus.b;
+        return NodeStatus.FAILURE;
     }
 }
 

@@ -344,7 +344,7 @@ public final class WorldSerializer {
                         }
                         FogOfWar fogOfWar = new FogOfWar(i15, i16);
                         Player player = Player.create(playerList.size(), faction, team, l, l2, i33, i32 != 0, unitTypeList, fogOfWar);
-                        player.b(i34);
+                        player.setNextUpdateTime(i34);
                         playerList.add(player);
                         arrayList3.add(Character.valueOf(string9.charAt(0)));
                         break;
@@ -414,7 +414,7 @@ public final class WorldSerializer {
                                             }
                                             roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 1]);
                                             if (c == '#') {
-                                                roadTile.a(true);
+                                                roadTile.setVariant(true);
                                             }
                                         }
                                         if (n > 0) {
@@ -425,7 +425,7 @@ public final class WorldSerializer {
                                             }
                                             roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 4]);
                                             if (c == '#') {
-                                                roadTile.a(true);
+                                                roadTile.setVariant(true);
                                             }
                                         }
                                     }
@@ -493,7 +493,7 @@ public final class WorldSerializer {
                                         }
                                         roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 8]);
                                         if (c == '#') {
-                                            roadTile.a(true);
+                                            roadTile.setVariant(true);
                                         }
                                     }
                                     if (n4 > 0) {
@@ -504,7 +504,7 @@ public final class WorldSerializer {
                                         }
                                         roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 2]);
                                         if (c == '#') {
-                                            roadTile.a(true);
+                                            roadTile.setVariant(true);
                                         }
                                     }
                                 }
@@ -687,7 +687,7 @@ public final class WorldSerializer {
             }
             player.setExplorationEnabled(dataReader.readBoolean());
             player.setFogEnabled(dataReader.readBoolean());
-            player.b(dataReader.readInt());
+            player.setNextUpdateTime(dataReader.readInt());
             object2 = new PlayerStatistics();
             player.setStatistics((PlayerStatistics)object2);
             ((PlayerStatistics)object2).setDestroyedUnits(dataReader.readInt());
@@ -1039,7 +1039,7 @@ public final class WorldSerializer {
                 while (n29 < i8) {
                     RoadTile roadTile = terrainGrid.getRoadTile(n29, n);
                     if (roadTile != null) {
-                        roadTile.a(dataReader.readBoolean());
+                        roadTile.setVariant(dataReader.readBoolean());
                     }
                     ++n29;
                 }
@@ -1105,7 +1105,7 @@ public final class WorldSerializer {
             }
             dataWriter.writeBoolean(player.isExplorationEnabled());
             dataWriter.writeBoolean(player.isFogEnabled());
-            dataWriter.writeInt(player.o());
+            dataWriter.writeInt(player.getNextUpdateTime());
             object3 = player.getStatistics();
             dataWriter.writeInt(((PlayerStatistics)object3).getDestroyedUnits());
             dataWriter.writeInt(((PlayerStatistics)object3).getLostUnits());
@@ -1375,7 +1375,7 @@ public final class WorldSerializer {
             while (n20 < n11) {
                 RoadTile roadTile = terrainGrid.getRoadTile(n20, n16);
                 if (roadTile != null) {
-                    dataWriter.writeBoolean(roadTile.b());
+                    dataWriter.writeBoolean(roadTile.isVariant());
                 }
                 ++n20;
             }

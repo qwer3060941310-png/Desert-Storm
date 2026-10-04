@@ -148,7 +148,7 @@ extends SelectionPanelBase {
             }
             ++i7;
         }
-        this.a(this.title, i3, i4, false, false, i5, i6);
+        this.updatePanel(this.title, i3, i4, false, false, i5, i6);
         i7 = 0;
         while (i7 < domains.length) {
             int n2 = 0;

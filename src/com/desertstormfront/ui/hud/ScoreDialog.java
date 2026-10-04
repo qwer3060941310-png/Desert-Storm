@@ -28,9 +28,9 @@ extends OkDialog {
     private Label basesPlayer;
     private Label basesEnemyShadow;
     private Label basesEnemy;
-    private Image m;
-    private Image n;
-    private Image o;
+    private Image unitsRatingImage;
+    private Image damageRatingImage;
+    private Image basesRatingImage;
 
     public ScoreDialog() {
         super(new TextureRegion(967, 622, 540, 388));
@@ -153,18 +153,18 @@ extends OkDialog {
         this.basesEnemy.a(-65536);
         this.basesEnemy.setAlign(Align.CENTER);
         this.addChild(this.basesEnemy);
-        this.m = new Image(new TextureRegion(256, 912, 22, 20));
-        this.m.setX(461.0f);
-        this.m.setY(88.0f);
-        this.addChild(this.m);
-        this.n = new Image(new TextureRegion(256, 912, 22, 20));
-        this.n.setX(461.0f);
-        this.n.setY(120.0f);
-        this.addChild(this.n);
-        this.o = new Image(new TextureRegion(256, 912, 22, 20));
-        this.o.setX(461.0f);
-        this.o.setY(152.0f);
-        this.addChild(this.o);
+        this.unitsRatingImage = new Image(new TextureRegion(256, 912, 22, 20));
+        this.unitsRatingImage.setX(461.0f);
+        this.unitsRatingImage.setY(88.0f);
+        this.addChild(this.unitsRatingImage);
+        this.damageRatingImage = new Image(new TextureRegion(256, 912, 22, 20));
+        this.damageRatingImage.setX(461.0f);
+        this.damageRatingImage.setY(120.0f);
+        this.addChild(this.damageRatingImage);
+        this.basesRatingImage = new Image(new TextureRegion(256, 912, 22, 20));
+        this.basesRatingImage.setX(461.0f);
+        this.basesRatingImage.setY(152.0f);
+        this.addChild(this.basesRatingImage);
         this.pack();
     }
 
@@ -181,9 +181,9 @@ extends OkDialog {
         this.basesPlayer.setText(String.valueOf(playerStatistics.getBasesCaptured()));
         this.basesEnemyShadow.setText(String.valueOf(playerStatistics.getBasesLost()));
         this.basesEnemy.setText(String.valueOf(playerStatistics.getBasesLost()));
-        this.m.getRegion().x = 256 + playerStatistics.getUnitsRating() * 23;
-        this.n.getRegion().x = 256 + playerStatistics.getDamageRating() * 23;
-        this.o.getRegion().x = 256 + playerStatistics.getBasesRating() * 23;
+        this.unitsRatingImage.getRegion().x = 256 + playerStatistics.getUnitsRating() * 23;
+        this.damageRatingImage.getRegion().x = 256 + playerStatistics.getDamageRating() * 23;
+        this.basesRatingImage.getRegion().x = 256 + playerStatistics.getBasesRating() * 23;
         this.pack();
     }
 }

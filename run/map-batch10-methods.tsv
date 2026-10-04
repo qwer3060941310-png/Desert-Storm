@@ -1,0 +1,17 @@
+﻿# Batch 10 methods (M) - real game-body methods with code evidence; synthetic/conflicting/empty left blank.
+com.desertstormfront.ai.intent.AIContext	M	c	()I	getBudget
+com.desertstormfront.ai.intent.AIContext	M	a	(I)V	setBudget
+com.desertstormfront.world.RoadTile	M	b	()Z	isVariant
+com.desertstormfront.world.RoadTile	M	a	(Z)V	setVariant
+com.desertstormfront.session.impl.CampaignGameMode	M	p	()Z	isLiteOrMacBuild
+com.desertstormfront.ui.hud.SelectionPanelBase	M	a	(Ljava/lang/String;ZZZZZZ)V	updatePanel
+com.desertstormfront.command.UnitCommander	M	b	(Lcom/desertstormfront/game/model/Unit;)Z	
+com.desertstormfront.command.UnitCommander	M	b	(Lcom/desertstormfront/game/World;Lcom/desertstormfront/game/player/Player;Lcom/desertstormfront/game/model/Unit;)Z	
+com.desertstormfront.command.NetworkedUnitCommander	M	b	(Lcom/desertstormfront/game/model/Unit;)Z	
+com.desertstormfront.command.DirectUnitCommander	M	b	(Lcom/desertstormfront/game/model/Unit;)Z	
+com.desertstormfront.session.impl.TutorialGameMode	M	e	()V	
+com.desertstormfront.session.impl.TutorialGameMode	M	f	()V	
+com.desertstormfront.session.impl.TestScenarioMode	M	e	()V	
+com.desertstormfront.session.impl.TestScenarioMode	M	f	()V	
+com.desertstormfront.ui.Label	M	a	(I)V	
+com.desertstormfront.game.model.UnitType	M	r	()Z	

@@ -105,7 +105,7 @@ public strictfp final class World {
                         ((SurvivalMode)object4).getSurvivors().add(object3);
                     } else {
                         ((Player)object3).setTeam(Team.TeamB);
-                        ((Player)object3).b((n5 - n5 / 4) * 67);
+                        ((Player)object3).setNextUpdateTime((n5 - n5 / 4) * 67);
                     }
                     ++n5;
                 }

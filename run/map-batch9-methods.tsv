@@ -1,0 +1,6 @@
+﻿# Batch 9 methods (M) - Player getNextUpdateTime/setNextUpdateTime from AIPlanner call-site evidence.
+# Unit's 1-2 letter methods are synthetic accessors (identical bodies to existing public getters/setters); skipped per discipline.
+com.desertstormfront.game.player.Player	M	c	()J	
+com.desertstormfront.game.player.Player	M	a	(J)V	
+com.desertstormfront.game.player.Player	M	o	()I	getNextUpdateTime
+com.desertstormfront.game.player.Player	M	b	(I)V	setNextUpdateTime

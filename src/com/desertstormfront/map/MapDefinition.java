@@ -22,28 +22,28 @@ import java.util.HashMap;
 import java.util.Map;
 
 public strictfp abstract class MapDefinition {
-    private static Map a = new HashMap();
+    private static Map rulesets = new HashMap();
 
     static {
         MapDefinition mapDefinition = new TsfRuleset();
         mapDefinition.initUnitTypes();
         com.desertstormfront.mod.ModLoader.apply(mapDefinition);
-        a.put(mapDefinition.getId(), mapDefinition);
+        rulesets.put(mapDefinition.getId(), mapDefinition);
         mapDefinition = new DsfRuleset();
         mapDefinition.initUnitTypes();
         com.desertstormfront.mod.ModLoader.apply(mapDefinition);
-        a.put(mapDefinition.getId(), mapDefinition);
+        rulesets.put(mapDefinition.getId(), mapDefinition);
         com.desertstormfront.mod.ModLoader.registerCustomRulesets();
     }
 
     public static MapDefinition getRuleset(String string) {
-        return (MapDefinition)a.get(string);
+        return (MapDefinition)rulesets.get(string);
     }
 
     /** Register an additional ruleset; used by the mod loader for custom rulesets (v4). */
     public static void register(MapDefinition mapDefinition) {
         mapDefinition.initUnitTypes();
-        a.put(mapDefinition.getId(), mapDefinition);
+        rulesets.put(mapDefinition.getId(), mapDefinition);
     }
 
     private void initUnitTypes() {

@@ -1,0 +1,20 @@
+﻿# Batch 8 fields (F) - deep code-explorer evidence: NodeStatus enum, ScoreDialog/ShaderProgram/SingleUnitPanel/SystemHook/MapDefinition/AIContext.budget.
+com.desertstormfront.ai.behavior.NodeStatus	F	a	Lcom/desertstormfront/ai/behavior/NodeStatus;	SUCCESS
+com.desertstormfront.ai.behavior.NodeStatus	F	b	Lcom/desertstormfront/ai/behavior/NodeStatus;	FAILURE
+com.desertstormfront.ui.hud.ScoreDialog	F	m	Lcom/desertstormfront/ui/Image;	unitsRatingImage
+com.desertstormfront.ui.hud.ScoreDialog	F	n	Lcom/desertstormfront/ui/Image;	damageRatingImage
+com.desertstormfront.ui.hud.ScoreDialog	F	o	Lcom/desertstormfront/ui/Image;	basesRatingImage
+com.desertstormfront.ui.ShaderProgram	F	a	I	vertexShaderId
+com.desertstormfront.ui.ShaderProgram	F	b	I	fragmentShaderId
+com.desertstormfront.ui.ShaderProgram	F	c	I	programId
+com.desertstormfront.ui.hud.SingleUnitPanel	F	l	J	visibleSince
+com.desertstormfront.desktop.SystemHook	F	b	Lcom/desertstormfront/desktop/SystemHook$User32;	user32
+com.desertstormfront.map.MapDefinition	F	a	Ljava/util/Map;	rulesets
+com.desertstormfront.ai.intent.AIContext	F	n	I	budget
+com.desertstormfront.game.player.Player	F	c	J	
+com.desertstormfront.game.player.Player	F	n	I	
+com.desertstormfront.ui.hud.GuiAssets	F	o	Lcom/desertstormfront/ui/CheckboxStyle;	
+com.desertstormfront.desktop.SystemHook	F	c	Z	
+com.desertstormfront.game.model.UnitType	F	p	Z	
+com.desertstormfront.ai.intent.AIContext	F	d	Lcom/desertstormfront/game/model/UnitList;	
+com.desertstormfront.ai.intent.AIContext	F	l	Lcom/desertstormfront/game/model/UnitList;	

@@ -34,15 +34,15 @@ extends CompositeNode {
             if (nodeStatus == null) {
                 return null;
             }
-            if (nodeStatus == NodeStatus.a) {
+            if (nodeStatus == NodeStatus.SUCCESS) {
                 this.activeIndex = -1;
-                return NodeStatus.a;
+                return NodeStatus.SUCCESS;
             }
             this.activeIndex = -1;
-            return NodeStatus.b;
+            return NodeStatus.FAILURE;
         }
         this.activeIndex = -1;
-        return NodeStatus.b;
+        return NodeStatus.FAILURE;
     }
 
     @Override

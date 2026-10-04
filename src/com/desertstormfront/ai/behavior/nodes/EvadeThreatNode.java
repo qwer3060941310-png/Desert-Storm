@@ -63,12 +63,12 @@ extends ActionNode {
                     if (unit.getGuardPositionOrNull() == null || unit.getGuardPositionOrNull().getX() != (float)i14 || unit.getGuardPositionOrNull().getY() != (float)i15) {
                         unitBlackboard.moveUnitTo((float)i14 + 0.5f, (float)i15 + 0.5f);
                     }
-                    return NodeStatus.a;
+                    return NodeStatus.SUCCESS;
                 }
                 --i13;
             }
         }
-        return NodeStatus.b;
+        return NodeStatus.FAILURE;
     }
 }
 

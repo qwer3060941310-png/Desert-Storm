@@ -43,9 +43,9 @@ extends ActionNode {
                 }
                 return null;
             }
-            return NodeStatus.b;
+            return NodeStatus.FAILURE;
         }
-        return NodeStatus.a;
+        return NodeStatus.SUCCESS;
     }
 }
 

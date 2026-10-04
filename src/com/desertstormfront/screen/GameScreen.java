@@ -1719,7 +1719,7 @@ extends BaseScreen {
                     RoadTile roadTile = terrainGrid.getRoadTile(i8, n);
                     if (roadTile != null) {
                         i15 = roadTile.getRoadMask().ordinal();
-                        boolean i18 = roadTile.b();
+                        boolean i18 = roadTile.isVariant();
                         if (i15 == 5 && (HashUtils.hash(i8, n) & Integer.MAX_VALUE) % 3 != 0) {
                             i14 = 832;
                             i13 = (i18 ? 0 : 512) + 128 * ((HashUtils.hash(i8, n) & Integer.MAX_VALUE) % 2);
@@ -2444,7 +2444,7 @@ extends BaseScreen {
                     AIPlanner aIPlanner = this.aiPlanners[n27];
                     int n28 = this.playerColors[n27];
                     int n29 = (int)(20.0f / this.cameraZoom);
-                    this.vectorTextRenderer.drawText(n29, (6 + n27) * n29, "P" + aIPlanner.getContext().c() + " M" + aIPlanner.getContext().getPlayer().getResources(), (int)((double)n29 * 0.8), n28);
+                    this.vectorTextRenderer.drawText(n29, (6 + n27) * n29, "P" + aIPlanner.getContext().getBudget() + " M" + aIPlanner.getContext().getPlayer().getResources(), (int)((double)n29 * 0.8), n28);
                     arrayList = aIPlanner.getPlanNodes();
                     i24 = 0;
                     while (i24 < arrayList.size()) {

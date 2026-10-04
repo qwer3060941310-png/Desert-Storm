@@ -170,7 +170,7 @@ public strictfp final class IntentEvaluator {
                 if ((n /= 750) < 1) {
                     n = 1;
                 }
-                this.context.a(n);
+                this.context.setBudget(n);
                 IntentList intentList = this.context.getIntents();
                 if (player.isAlive()) {
                     int i25;

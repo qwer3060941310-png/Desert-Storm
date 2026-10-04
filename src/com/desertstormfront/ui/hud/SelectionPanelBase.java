@@ -227,7 +227,7 @@ extends Container {
         return this.buildingPanel != null && this.buildingPanel.isVisible() && f2 >= this.getY() + this.buildingPanel.getY() && f2 <= this.getY() + this.buildingPanel.getY() + this.buildingPanel.getHeight() && f1 < this.getX() + 268.0f;
     }
 
-    protected void a(String string, boolean bl, boolean bl2, boolean bl3, boolean bl4, boolean bl5, boolean bl6) {
+    protected void updatePanel(String string, boolean bl, boolean bl2, boolean bl3, boolean bl4, boolean bl5, boolean bl6) {
         this.titleLabel.setText(string);
         if (this.showExtraPanels) {
             if (bl) {

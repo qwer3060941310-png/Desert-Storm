@@ -40,7 +40,7 @@ public strictfp final class AIContext {
     private UnitList visibleEnemyUnits;
     private UnitList l;
     private IntentList intents;
-    private int n;
+    private int budget;
     private InfluenceMap influenceMap;
     private UnitList unassignedUnits;
 
@@ -69,7 +69,7 @@ public strictfp final class AIContext {
         aIContext.ownImmobileUnits = new UnitList(512);
         aIContext.visibleEnemyUnits = new UnitList(512);
         aIContext.l = new UnitList(512);
-        aIContext.n = 0;
+        aIContext.budget = 0;
         aIContext.influenceMap = InfluenceMap.create(aIContext.world.getTerrainGrid().getWidth(), aIContext.world.getTerrainGrid().getHeight(), 3);
         aIContext.unassignedUnits = new UnitList(512);
         return aIContext;
@@ -83,12 +83,12 @@ public strictfp final class AIContext {
         return this.intents;
     }
 
-    public final int c() {
-        return this.n;
+    public final int getBudget() {
+        return this.budget;
     }
 
-    public final void a(int i1) {
-        this.n = i1;
+    public final void setBudget(int i1) {
+        this.budget = i1;
     }
 
     public final InfluenceMap getInfluenceMap() {

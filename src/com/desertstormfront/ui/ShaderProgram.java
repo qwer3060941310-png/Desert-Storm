@@ -11,19 +11,19 @@ import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
 public final class ShaderProgram {
-    private int a;
-    private int b;
-    private int c;
+    private int vertexShaderId;
+    private int fragmentShaderId;
+    private int programId;
 
     public ShaderProgram(String string, String string2) {
-        this.a = this.compileShader(35633, string);
-        this.b = this.compileShader(35632, string2);
-        this.c = this.linkProgram(this.a, this.b);
+        this.vertexShaderId = this.compileShader(35633, string);
+        this.fragmentShaderId = this.compileShader(35632, string2);
+        this.programId = this.linkProgram(this.vertexShaderId, this.fragmentShaderId);
     }
 
     public final int getAttributeLocation(String string) {
         GL20 gL20 = Gdx.gl20;
-        int i3 = gL20.glGetAttribLocation(this.c, string);
+        int i3 = gL20.glGetAttribLocation(this.programId, string);
         if (i3 == -1) {
             OsfLog.error("Attribute location not found or starts with \"gl_\": " + i3);
         }
@@ -32,7 +32,7 @@ public final class ShaderProgram {
 
     public final int getUniformLocation(String string) {
         GL20 gL20 = Gdx.gl20;
-        int i3 = gL20.glGetUniformLocation(this.c, string);
+        int i3 = gL20.glGetUniformLocation(this.programId, string);
         if (i3 == -1) {
             OsfLog.error("Uniform location not found or starts with \"gl_\": " + i3);
         }
@@ -41,15 +41,15 @@ public final class ShaderProgram {
 
     public final void bind() {
         GL20 gL20 = Gdx.gl20;
-        gL20.glUseProgram(this.c);
+        gL20.glUseProgram(this.programId);
     }
 
     public final void dispose() {
         GL20 gL20 = Gdx.gl20;
         gL20.glUseProgram(0);
-        gL20.glDeleteProgram(this.c);
-        gL20.glDeleteShader(this.b);
-        gL20.glDeleteShader(this.a);
+        gL20.glDeleteProgram(this.programId);
+        gL20.glDeleteShader(this.fragmentShaderId);
+        gL20.glDeleteShader(this.vertexShaderId);
     }
 
     private final int compileShader(int i1, String string) {

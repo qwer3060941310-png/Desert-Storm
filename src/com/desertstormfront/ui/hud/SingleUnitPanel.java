@@ -24,7 +24,7 @@ import java.util.List;
 public final class SingleUnitPanel
 extends UnitPanelBase {
     private List statWidgets;
-    private long l;
+    private long visibleSince;
 
     public SingleUnitPanel(UnitCommander unitCommander) {
         super(unitCommander, new TextureRegion[]{new TextureRegion(511, 0, 224, 198), new TextureRegion(772, 669, 194, 17)});
@@ -62,7 +62,7 @@ extends UnitPanelBase {
     @Override
     public void setVisible(boolean bl) {
         if (this.isVisible() != bl) {
-            this.l = System.currentTimeMillis();
+            this.visibleSince = System.currentTimeMillis();
         }
         super.setVisible(bl);
     }
@@ -82,7 +82,7 @@ extends UnitPanelBase {
         ((Button)this.statWidgets.get((int)3)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.auto ? 531 : 433;
         ((Button)this.statWidgets.get(4)).setEnabled(this.unitCommander.canStop(unit));
         ButtonStyle buttonStyle = ((Button)this.statWidgets.get(0)).getStyle();
-        buttonStyle.frameX[0] = (System.currentTimeMillis() - this.l) / 400L % 2L == 0L ? 162 : 0;
+        buttonStyle.frameX[0] = (System.currentTimeMillis() - this.visibleSince) / 400L % 2L == 0L ? 162 : 0;
     }
 }
 

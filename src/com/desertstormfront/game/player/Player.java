@@ -52,7 +52,7 @@ public strictfp final class Player {
         player.setUnitGroups(new UnitGroupSet());
         player.setExplorationEnabled(bl);
         player.setFogEnabled(bl2);
-        player.b(0);
+        player.setNextUpdateTime(0);
         player.setStatistics(new PlayerStatistics());
         return player;
     }
@@ -173,11 +173,11 @@ public strictfp final class Player {
         this.fogEnabled = bl;
     }
 
-    public final int o() {
+    public final int getNextUpdateTime() {
         return this.n;
     }
 
-    public final void b(int i1) {
+    public final void setNextUpdateTime(int i1) {
         this.n = i1;
     }
 

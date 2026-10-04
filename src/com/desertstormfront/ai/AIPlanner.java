@@ -133,7 +133,7 @@ public strictfp final class AIPlanner {
     }
 
     public void update() {
-        if ((float)this.commander.getPlayer().o() > this.commander.getWorld().getGameTime()) {
+        if ((float)this.commander.getPlayer().getNextUpdateTime() > this.commander.getWorld().getGameTime()) {
             return;
         }
         int i1 = 0;

@@ -46,12 +46,12 @@ implements SessionMode {
         this.loadProgress();
     }
 
-    private boolean p() {
+    private boolean isLiteOrMacBuild() {
         return GameConfig.isLiteMode() || GameConfig.isMacBuild();
     }
 
     public int getMissionCount() {
-        if (this.p()) {
+        if (this.isLiteOrMacBuild()) {
             if (GameConfig.isMacBuild()) {
                 return 1;
             }
@@ -65,7 +65,7 @@ implements SessionMode {
     }
 
     public String getMissionDescription(int i1) {
-        return Messages.get(GameConfig.getMissionDescriptions()[this.p() ? GameConfig.getCampaignMissionIndices()[i1 - 1] - 1 : i1 - 1]);
+        return Messages.get(GameConfig.getMissionDescriptions()[this.isLiteOrMacBuild() ? GameConfig.getCampaignMissionIndices()[i1 - 1] - 1 : i1 - 1]);
     }
 
     public boolean isStarted() {
@@ -226,7 +226,7 @@ implements SessionMode {
             ++this.attemptCount;
         }
         this.saveProgress();
-        int i1 = this.p() ? GameConfig.getCampaignMissionIndices()[this.selectedMission - 1] : this.selectedMission;
+        int i1 = this.isLiteOrMacBuild() ? GameConfig.getCampaignMissionIndices()[this.selectedMission - 1] : this.selectedMission;
         String string = String.valueOf(i1);
         while (string.length() < 3) {
             string = "0" + string;

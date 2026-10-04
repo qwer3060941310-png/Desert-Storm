@@ -12,7 +12,7 @@ public strictfp final class RoadTile {
     public static RoadTile create(RoadMask roadMask, boolean bl) {
         RoadTile roadTile = new RoadTile();
         roadTile.setRoadMask(roadMask);
-        roadTile.a(bl);
+        roadTile.setVariant(bl);
         return roadTile;
     }
 
@@ -24,11 +24,11 @@ public strictfp final class RoadTile {
         this.roadMask = roadMask;
     }
 
-    public boolean b() {
+    public boolean isVariant() {
         return this.variant;
     }
 
-    public void a(boolean bl) {
+    public void setVariant(boolean bl) {
         this.variant = bl;
     }
 }

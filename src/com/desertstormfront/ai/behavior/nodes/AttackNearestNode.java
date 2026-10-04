@@ -44,9 +44,9 @@ extends ActionNode {
             if (unit.getGuardPositionOrNull() == null || unit.getGuardPositionOrNull().getUnit() != unit2) {
                 unitBlackboard.targetUnit(unit2);
             }
-            return NodeStatus.a;
+            return NodeStatus.SUCCESS;
         }
-        return NodeStatus.b;
+        return NodeStatus.FAILURE;
     }
 }
 
