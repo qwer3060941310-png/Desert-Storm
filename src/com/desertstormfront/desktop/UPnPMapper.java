@@ -16,7 +16,7 @@ import net.sbbi.upnp.impls.InternetGatewayDevice;
 import net.sbbi.upnp.messages.UPNPResponseException;
 
 public final class UPnPMapper {
-    private static Map a = new HashMap();
+    private static Map portMappings = new HashMap();
 
     private UPnPMapper() {
     }
@@ -39,7 +39,7 @@ public final class UPnPMapper {
                 throw new IOException("error.MappingNotSuccessful[i18n]: Mapping not successful.");
             }
             Object[] objectArray = new Object[]{internetGatewayDevice, new Integer(i3), portProtocol};
-            a.put(string, objectArray);
+            portMappings.put(string, objectArray);
             return internetGatewayDevice.getExternalIPAddress();
         }
         catch (UPNPResponseException uPNPResponseException) {
@@ -51,10 +51,10 @@ public final class UPnPMapper {
     }
 
     public static void unmapPort(String string)  throws IOException {
-        if (!a.containsKey(string)) {
+        if (!portMappings.containsKey(string)) {
             throw new IOException("error.MappingNotDefined[i18n]: Mapping not defined.");
         }
-        Object[] objectArray = (Object[])a.get(string);
+        Object[] objectArray = (Object[])portMappings.get(string);
         InternetGatewayDevice internetGatewayDevice = (InternetGatewayDevice)objectArray[0];
         int i3 = (Integer)objectArray[1];
         PortProtocol portProtocol = (PortProtocol)((Object)objectArray[2]);

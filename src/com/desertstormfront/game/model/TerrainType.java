@@ -4,42 +4,42 @@
 package com.desertstormfront.game.model;
 
 public strictfp class TerrainType {
-    private int a;
-    private String b;
-    private String c;
-    private char d;
-    private int e;
+    private int id;
+    private String name;
+    private String key;
+    private char code;
+    private int spriteCount;
 
     public TerrainType(int i1, String string, String string2, char c, int i5) {
-        this.a = i1;
-        this.b = string;
-        this.c = string2;
-        this.d = c;
-        this.e = i5;
+        this.id = i1;
+        this.name = string;
+        this.key = string2;
+        this.code = c;
+        this.spriteCount = i5;
     }
 
     public final int getId() {
-        return this.a;
+        return this.id;
     }
 
     public final String getName() {
-        return this.b;
+        return this.name;
     }
 
     public final String getKey() {
-        return this.c;
+        return this.key;
     }
 
     public final char getCode() {
-        return this.d;
+        return this.code;
     }
 
     public final int getSpriteCount() {
-        return this.e;
+        return this.spriteCount;
     }
 
     public String toString() {
-        return this.b;
+        return this.name;
     }
 }
 

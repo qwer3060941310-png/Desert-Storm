@@ -49,18 +49,18 @@ implements Sortable {
     private boolean hasRally;
     private float angle;
     private Direction direction;
-    private float l;
+    private float moveProgress;
     private int count;
     private float progress;
     private int health;
     private int salvoCount;
-    private int q;
-    private int r;
+    private int killCount;
+    private int rank;
     private UnitList subUnits;
-    private boolean t;
+    private boolean hostedAuto;
     private boolean hasMoveTarget;
     private UnitPosition moveTargetPosition;
-    private int w;
+    private int rallySpreadIndex;
     private final PositionedSortable sortProxy = new UnitSortProxy(this);
     private UnitList guardFollowers;
     private UnitGroup unitGroup;
@@ -82,9 +82,9 @@ implements Sortable {
         unit.hasRally = false;
         unit.moveTargetPosition = new UnitPosition();
         unit.hasMoveTarget = false;
-        unit.w = 0;
+        unit.rallySpreadIndex = 0;
         unit.setAngle(0.0f);
-        unit.setOrderMode(UnitOrderMode.a);
+        unit.setOrderMode(UnitOrderMode.guard);
         unit.setCount(0);
         unit.setProgress(unitType.getAltitude());
         unit.setHealth(unitType.isImmobile() && player == null ? 0 : unitType.getHealthScale());
@@ -258,7 +258,7 @@ implements Sortable {
     }
 
     public final void executeOrder() {
-        if (this.orderMode == UnitOrderMode.b) {
+        if (this.orderMode == UnitOrderMode.rally) {
             Unit unit = this.rallyPosition.getUnit();
             float f2 = this.rallyPosition.getX();
             float f3 = this.rallyPosition.getY();
@@ -321,11 +321,11 @@ implements Sortable {
     }
 
     public final float getMoveProgress() {
-        return this.l;
+        return this.moveProgress;
     }
 
     public final void setMoveProgress(float f1) {
-        this.l = f1;
+        this.moveProgress = f1;
     }
 
     public final boolean isCountZero() {
@@ -377,19 +377,19 @@ implements Sortable {
     }
 
     public int getKillCount() {
-        return this.q;
+        return this.killCount;
     }
 
     public void setKillCount(int i1) {
-        this.q = i1;
+        this.killCount = i1;
     }
 
     public int getRank() {
-        return this.r;
+        return this.rank;
     }
 
     public void setRank(int i1) {
-        this.r = i1;
+        this.rank = i1;
     }
 
     public final boolean canInteractWith(Unit unit) {
@@ -425,11 +425,11 @@ implements Sortable {
     }
 
     public boolean isHostedAuto() {
-        return this.t;
+        return this.hostedAuto;
     }
 
     public void setHostedAuto(boolean bl) {
-        this.t = bl;
+        this.hostedAuto = bl;
     }
 
     public boolean hasMoveTarget() {
@@ -451,11 +451,11 @@ implements Sortable {
     }
 
     public int getRallySpreadIndex() {
-        return this.w;
+        return this.rallySpreadIndex;
     }
 
     public void setRallySpreadIndex(int i1) {
-        this.w = i1;
+        this.rallySpreadIndex = i1;
     }
 
     public Sortable getSortProxy() {

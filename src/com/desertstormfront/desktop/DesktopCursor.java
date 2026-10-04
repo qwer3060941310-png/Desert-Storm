@@ -8,6 +8,6 @@ import org.lwjgl.input.Cursor;
 
 public class DesktopCursor
 implements PlatformCursor {
-    public Cursor a;
+    public Cursor cursor;
 }
 

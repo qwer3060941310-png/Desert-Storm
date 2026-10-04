@@ -18,9 +18,9 @@ import com.desertstormfront.game.player.Player;
  */
 public strictfp final class MonitorEngagePlan
 extends MonitorPlanBase {
-    private int a;
-    private float b;
-    private int c;
+    private int initialized;
+    private float startTime;
+    private int tickCount;
 
     @Override
     public String getName() {
@@ -29,7 +29,7 @@ extends MonitorPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.initialized = 0;
     }
 
     @Override
@@ -37,9 +37,9 @@ extends MonitorPlanBase {
         Player player = planContext.getAiContext().getPlayer();
         Intent intent = planContext.getIntent();
         Unit unit = intent.getTargetUnit();
-        if (this.a == 0) {
-            this.b = planContext.getAiContext().getGameTime();
-            this.c = 0;
+        if (this.initialized == 0) {
+            this.startTime = planContext.getAiContext().getGameTime();
+            this.tickCount = 0;
             if (unit != null && unit.getOwner() != null && !player.isEnemyOf(unit.getOwner())) {
                 return PlanResult.SUCCESS;
             }
@@ -52,14 +52,14 @@ extends MonitorPlanBase {
                 } else {
                     intentGroup.setTargetPosition(intent.getTargetPosition().getX(), intent.getTargetPosition().getY());
                 }
-                intentGroup.setMode(IntentGroupMode.b);
+                intentGroup.setMode(IntentGroupMode.advance);
                 intentGroup.setHasMoveOrder(false);
                 ++i6;
             }
-            this.a = 1;
+            this.initialized = 1;
             return null;
         }
-        ++this.c;
+        ++this.tickCount;
         if (unit == null) {
             IntentGroupList intentGroupList = intent.getGroupList();
             boolean i6 = true;
@@ -84,7 +84,7 @@ extends MonitorPlanBase {
                 return PlanResult.SUCCESS;
             }
         }
-        if ((double)this.b + 180.0 < (double)planContext.getAiContext().getGameTime() && this.c >= 5) {
+        if ((double)this.startTime + 180.0 < (double)planContext.getAiContext().getGameTime() && this.tickCount >= 5) {
             return PlanResult.FAILURE;
         }
         return null;

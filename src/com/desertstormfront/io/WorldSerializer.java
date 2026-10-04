@@ -409,7 +409,7 @@ public final class WorldSerializer {
                                         if (n < i16) {
                                             roadTile = terrainGrid.getRoadTile(n3, n);
                                             if (roadTile == null) {
-                                                roadTile = RoadTile.create(RoadMask.a, false);
+                                                roadTile = RoadTile.create(RoadMask.none, false);
                                                 terrainGrid.setRoadTile(n3, n, roadTile);
                                             }
                                             roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 1]);
@@ -420,7 +420,7 @@ public final class WorldSerializer {
                                         if (n > 0) {
                                             roadTile = terrainGrid.getRoadTile(n3, n - 1);
                                             if (roadTile == null) {
-                                                roadTile = RoadTile.create(RoadMask.a, false);
+                                                roadTile = RoadTile.create(RoadMask.none, false);
                                                 terrainGrid.setRoadTile(n3, n - 1, roadTile);
                                             }
                                             roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 4]);
@@ -488,7 +488,7 @@ public final class WorldSerializer {
                                     if (n4 < i15) {
                                         roadTile = terrainGrid.getRoadTile(n4, n);
                                         if (roadTile == null) {
-                                            roadTile = RoadTile.create(RoadMask.a, false);
+                                            roadTile = RoadTile.create(RoadMask.none, false);
                                             terrainGrid.setRoadTile(n4, n, roadTile);
                                         }
                                         roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 8]);
@@ -499,7 +499,7 @@ public final class WorldSerializer {
                                     if (n4 > 0) {
                                         roadTile = terrainGrid.getRoadTile(n4 - 1, n);
                                         if (roadTile == null) {
-                                            roadTile = RoadTile.create(RoadMask.a, false);
+                                            roadTile = RoadTile.create(RoadMask.none, false);
                                             terrainGrid.setRoadTile(n4 - 1, n, roadTile);
                                         }
                                         roadTile.setRoadMask(RoadMask.values()[roadTile.getRoadMask().ordinal() | 2]);

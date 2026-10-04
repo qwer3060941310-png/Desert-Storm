@@ -38,31 +38,31 @@ public strictfp final class TerrainGrid
 implements TerrainGridAccessor {
     private int width;
     private int height;
-    private boolean[] c;
-    private int d;
-    private int e;
+    private boolean[] blockedGrid;
+    private int gridWidth;
+    private int gridHeight;
     private GridCell[] cells;
-    private Vec2[] g;
+    private Vec2[] tileCenters;
     private PathFinder pathFinder;
-    private Vec2[] i;
-    private Vec2[] j;
-    private Vec2[][] k;
-    private static /* synthetic */ int[] l;
+    private Vec2[] renderPositions;
+    private Vec2[] renderPositionsAlt;
+    private Vec2[][] tileRenderLists;
+    private static /* synthetic */ int[] domainSwitchMap;
 
     public TerrainGrid(int i1, int i2) {
         this.width = i1;
         this.height = i2;
-        this.d = i1 + 1;
-        this.e = i2 + 1;
-        this.c = new boolean[this.e * this.d];
+        this.gridWidth = i1 + 1;
+        this.gridHeight = i2 + 1;
+        this.blockedGrid = new boolean[this.gridHeight * this.gridWidth];
         this.cells = new GridCell[i2 * i1];
-        this.g = new Vec2[i2 * i1];
+        this.tileCenters = new Vec2[i2 * i1];
         int i3 = 0;
         while (i3 < i2) {
             int i4 = 0;
             while (i4 < i1) {
                 this.cells[i3 * i1 + i4] = new GridCell();
-                this.g[i3 * i1 + i4] = new Vec2((float)i4 + 0.5f, (float)i3 + 0.5f);
+                this.tileCenters[i3 * i1 + i4] = new Vec2((float)i4 + 0.5f, (float)i3 + 0.5f);
                 ++i4;
             }
             ++i3;
@@ -82,15 +82,15 @@ implements TerrainGridAccessor {
         while (n < this.height) {
             i4 = 0;
             while (i4 < this.width) {
-                if (this.c[n * this.d + i4] && !this.c[n * this.d + (i4 + 1)] && !this.c[(n + 1) * this.d + i4] && this.c[(n + 1) * this.d + (i4 + 1)] || !this.c[n * this.d + i4] && this.c[n * this.d + (i4 + 1)] && this.c[(n + 1) * this.d + i4] && !this.c[(n + 1) * this.d + (i4 + 1)]) {
+                if (this.blockedGrid[n * this.gridWidth + i4] && !this.blockedGrid[n * this.gridWidth + (i4 + 1)] && !this.blockedGrid[(n + 1) * this.gridWidth + i4] && this.blockedGrid[(n + 1) * this.gridWidth + (i4 + 1)] || !this.blockedGrid[n * this.gridWidth + i4] && this.blockedGrid[n * this.gridWidth + (i4 + 1)] && this.blockedGrid[(n + 1) * this.gridWidth + i4] && !this.blockedGrid[(n + 1) * this.gridWidth + (i4 + 1)]) {
                     OsfLog.error("Illegal tile configuration at (" + i4 + ", " + n + ")");
                 }
                 ++i4;
             }
             ++n;
         }
-        this.i = new Vec2[this.height * this.width];
-        this.j = new Vec2[this.height * this.width];
+        this.renderPositions = new Vec2[this.height * this.width];
+        this.renderPositionsAlt = new Vec2[this.height * this.width];
         n = 0;
         while (n < this.height) {
             i4 = 0;
@@ -101,34 +101,34 @@ implements TerrainGridAccessor {
                     int n3;
                     Unit unit;
                     if (this.canDomainEnter(Domain.Ground, i4, n)) {
-                        this.i[n * this.width + i4] = this.g[n * this.width + i4];
+                        this.renderPositions[n * this.width + i4] = this.tileCenters[n * this.width + i4];
                     } else if (this.getUnitAtTile(i4, n) != null) {
                         unit = this.getUnitAtTile(i4, n);
                         if (unit.getUnitType().getProducedBy().hasDomain(Domain.Water)) {
                             n3 = unit.getDirection().getOpposite().getDx();
                             n2 = unit.getDirection().getOpposite().getDy();
-                            this.i[n * this.width + i4] = this.g[(n + n2) * this.width + (i4 + n3)];
+                            this.renderPositions[n * this.width + i4] = this.tileCenters[(n + n2) * this.width + (i4 + n3)];
                         } else {
                             n3 = unit.getDirection().getDx();
                             n2 = unit.getDirection().getDy();
-                            this.i[n * this.width + i4] = this.g[(n + n2) * this.width + (i4 + n3)];
+                            this.renderPositions[n * this.width + i4] = this.tileCenters[(n + n2) * this.width + (i4 + n3)];
                         }
                     } else {
-                        this.i[n * this.width + i4] = null;
+                        this.renderPositions[n * this.width + i4] = null;
                     }
                     if (this.canDomainEnter(Domain.Water, i4, n)) {
-                        this.j[n * this.width + i4] = this.g[n * this.width + i4];
+                        this.renderPositionsAlt[n * this.width + i4] = this.tileCenters[n * this.width + i4];
                     } else if (this.getUnitAtTile(i4, n) != null) {
                         unit = this.getUnitAtTile(i4, n);
                         if (unit.getUnitType().getProducedBy().hasDomain(Domain.Water)) {
                             n3 = unit.getDirection().getDx();
                             n2 = unit.getDirection().getDy();
-                            this.j[n * this.width + i4] = this.g[(n + n2) * this.width + (i4 + n3)];
+                            this.renderPositionsAlt[n * this.width + i4] = this.tileCenters[(n + n2) * this.width + (i4 + n3)];
                         } else {
-                            this.j[n * this.width + i4] = null;
+                            this.renderPositionsAlt[n * this.width + i4] = null;
                         }
                     } else {
-                        this.j[n * this.width + i4] = null;
+                        this.renderPositionsAlt[n * this.width + i4] = null;
                     }
                     ++i5;
                 }
@@ -137,7 +137,7 @@ implements TerrainGridAccessor {
             ++n;
         }
         ArrayList<Vec2> arrayList = new ArrayList<Vec2>();
-        this.k = new Vec2[this.height * this.width][];
+        this.tileRenderLists = new Vec2[this.height * this.width][];
         i4 = this.height >= this.width ? this.height : this.width;
         i5 = 0;
         while (i5 < this.height) {
@@ -145,7 +145,7 @@ implements TerrainGridAccessor {
             while (n4 < this.width) {
                 int i9;
                 arrayList.clear();
-                Vec2 vec2 = this.i[i5 * this.width + n4];
+                Vec2 vec2 = this.renderPositions[i5 * this.width + n4];
                 if (vec2 != null) {
                     int n5 = 1;
                     while (n5 < i4) {
@@ -158,7 +158,7 @@ implements TerrainGridAccessor {
                         int i15 = 0;
                         while (i15 < i14) {
                             if (i12 >= 0 && i12 < this.width && i13 >= 0 && i13 < this.height && this.isCoastTile(i12, i13) && this.canDomainEnter(Domain.Ground, i12, i13) && this.hasPathForDomain(Domain.Ground, vec2.getX(), vec2.getY(), (float)i12, (float)i13)) {
-                                arrayList.add(this.g[i13 * this.width + i12]);
+                                arrayList.add(this.tileCenters[i13 * this.width + i12]);
                                 if (arrayList.size() >= 12) break;
                             }
                             if (i15 < i9) {
@@ -182,9 +182,9 @@ implements TerrainGridAccessor {
                         vec2Array[i9] = (Vec2)arrayList.get(i9);
                         ++i9;
                     }
-                    this.k[i5 * this.width + n4] = vec2Array;
+                    this.tileRenderLists[i5 * this.width + n4] = vec2Array;
                 } else {
-                    this.k[i5 * this.width + n4] = null;
+                    this.tileRenderLists[i5 * this.width + n4] = null;
                 }
                 ++n4;
             }
@@ -194,9 +194,9 @@ implements TerrainGridAccessor {
 
     public final void shareFrom(TerrainGrid terrainGrid) {
         this.pathFinder = terrainGrid.pathFinder;
-        this.i = terrainGrid.i;
-        this.j = terrainGrid.j;
-        this.k = terrainGrid.k;
+        this.renderPositions = terrainGrid.renderPositions;
+        this.renderPositionsAlt = terrainGrid.renderPositionsAlt;
+        this.tileRenderLists = terrainGrid.tileRenderLists;
     }
 
     @Override
@@ -210,7 +210,7 @@ implements TerrainGridAccessor {
     }
 
     public final Vec2 getCenter(int i1, int i2) {
-        return this.g[i2 * this.width + i1];
+        return this.tileCenters[i2 * this.width + i1];
     }
 
     public final RoadTile getRoadTile(int i1, int i2) {
@@ -226,7 +226,7 @@ implements TerrainGridAccessor {
     }
 
     public final void setSite(int i1, int i2, TerrainType terrainType, int i4) {
-        this.cells[i2 * this.width + i1].setSite(Site.of(terrainType, i4, this.g[i2 * this.width + i1]));
+        this.cells[i2 * this.width + i1].setSite(Site.of(terrainType, i4, this.tileCenters[i2 * this.width + i1]));
     }
 
     public final Unit getUnitAtPosition(Vec2 vec2) {
@@ -252,13 +252,13 @@ implements TerrainGridAccessor {
     public final Vec2 getDomainPositionAtTile(int i1, int i2, Domain domain) {
         switch (TerrainGrid.getDomainSwitchMap()[domain.ordinal()]) {
             case 1: {
-                return this.i[i2 * this.width + i1];
+                return this.renderPositions[i2 * this.width + i1];
             }
             case 2: {
-                return this.j[i2 * this.width + i1];
+                return this.renderPositionsAlt[i2 * this.width + i1];
             }
         }
-        return this.g[i2 * this.width + i1];
+        return this.tileCenters[i2 * this.width + i1];
     }
 
     public final UnitList getUnitsAtTile(int i1, int i2) {
@@ -284,11 +284,11 @@ implements TerrainGridAccessor {
     }
 
     public final boolean isCornerLand(int i1, int i2) {
-        return this.c[i2 * this.d + i1];
+        return this.blockedGrid[i2 * this.gridWidth + i1];
     }
 
     public final void setCornerLand(int i1, int i2, boolean bl) {
-        this.c[i2 * this.d + i1] = bl;
+        this.blockedGrid[i2 * this.gridWidth + i1] = bl;
     }
 
     public final boolean isAllLandTileAtPosition(Vec2 vec2) {
@@ -296,7 +296,7 @@ implements TerrainGridAccessor {
     }
 
     public final boolean isAllLandTile(int i1, int i2) {
-        return this.c[i2 * this.d + i1] && this.c[i2 * this.d + (i1 + 1)] && this.c[(i2 + 1) * this.d + i1] && this.c[(i2 + 1) * this.d + (i1 + 1)];
+        return this.blockedGrid[i2 * this.gridWidth + i1] && this.blockedGrid[i2 * this.gridWidth + (i1 + 1)] && this.blockedGrid[(i2 + 1) * this.gridWidth + i1] && this.blockedGrid[(i2 + 1) * this.gridWidth + (i1 + 1)];
     }
 
     public final boolean isAllWaterTileAtPosition(Vec2 vec2) {
@@ -304,11 +304,11 @@ implements TerrainGridAccessor {
     }
 
     public final boolean isAllWaterTile(int i1, int i2) {
-        return !this.c[i2 * this.d + i1] && !this.c[i2 * this.d + (i1 + 1)] && !this.c[(i2 + 1) * this.d + i1] && !this.c[(i2 + 1) * this.d + (i1 + 1)];
+        return !this.blockedGrid[i2 * this.gridWidth + i1] && !this.blockedGrid[i2 * this.gridWidth + (i1 + 1)] && !this.blockedGrid[(i2 + 1) * this.gridWidth + i1] && !this.blockedGrid[(i2 + 1) * this.gridWidth + (i1 + 1)];
     }
 
     public final boolean isCoastTile(int i1, int i2) {
-        return this.c[i2 * this.d + i1] ^ this.c[i2 * this.d + (i1 + 1)] || this.c[i2 * this.d + i1] ^ this.c[(i2 + 1) * this.d + i1] || this.c[(i2 + 1) * this.d + i1] ^ this.c[(i2 + 1) * this.d + (i1 + 1)];
+        return this.blockedGrid[i2 * this.gridWidth + i1] ^ this.blockedGrid[i2 * this.gridWidth + (i1 + 1)] || this.blockedGrid[i2 * this.gridWidth + i1] ^ this.blockedGrid[(i2 + 1) * this.gridWidth + i1] || this.blockedGrid[(i2 + 1) * this.gridWidth + i1] ^ this.blockedGrid[(i2 + 1) * this.gridWidth + (i1 + 1)];
     }
 
     public final boolean isLandAtPoint(float f1, float f2) {
@@ -316,7 +316,7 @@ implements TerrainGridAccessor {
         int i4 = (int)f2;
         int i5 = i3 + 1;
         int i6 = i4 + 1;
-        int i7 = (this.c[i4 * this.d + i3] ? 0 : 1) + (this.c[i4 * this.d + i5] ? 0 : 2) + (this.c[i6 * this.d + i5] ? 0 : 4) + (this.c[i6 * this.d + i3] ? 0 : 8);
+        int i7 = (this.blockedGrid[i4 * this.gridWidth + i3] ? 0 : 1) + (this.blockedGrid[i4 * this.gridWidth + i5] ? 0 : 2) + (this.blockedGrid[i6 * this.gridWidth + i5] ? 0 : 4) + (this.blockedGrid[i6 * this.gridWidth + i3] ? 0 : 8);
         switch (i7) {
             case 1: {
                 float f8 = f1 - (float)i3;
@@ -383,7 +383,7 @@ implements TerrainGridAccessor {
     }
 
     public final float getCoastAngle(int i1, int i2) {
-        int i3 = (this.c[i2 * this.d + i1] ? 1 : 0) + (this.c[i2 * this.d + (i1 + 1)] ? 2 : 0) + (this.c[(i2 + 1) * this.d + (i1 + 1)] ? 4 : 0) + (this.c[(i2 + 1) * this.d + i1] ? 8 : 0);
+        int i3 = (this.blockedGrid[i2 * this.gridWidth + i1] ? 1 : 0) + (this.blockedGrid[i2 * this.gridWidth + (i1 + 1)] ? 2 : 0) + (this.blockedGrid[(i2 + 1) * this.gridWidth + (i1 + 1)] ? 4 : 0) + (this.blockedGrid[(i2 + 1) * this.gridWidth + i1] ? 8 : 0);
         switch (i3) {
             case 1: {
                 return 0.7853982f;
@@ -435,7 +435,7 @@ implements TerrainGridAccessor {
                 int i6 = (int)f4;
                 int i7 = i5 + 1;
                 int i8 = i6 + 1;
-                int i9 = (this.c[i6 * this.d + i5] ? 1 : 0) + (this.c[i6 * this.d + i7] ? 2 : 0) + (this.c[i8 * this.d + i7] ? 4 : 0) + (this.c[i8 * this.d + i5] ? 8 : 0);
+                int i9 = (this.blockedGrid[i6 * this.gridWidth + i5] ? 1 : 0) + (this.blockedGrid[i6 * this.gridWidth + i7] ? 2 : 0) + (this.blockedGrid[i8 * this.gridWidth + i7] ? 4 : 0) + (this.blockedGrid[i8 * this.gridWidth + i5] ? 8 : 0);
                 switch (i9) {
                     case 1: {
                         float f10 = f3 - (float)i5;
@@ -545,7 +545,7 @@ implements TerrainGridAccessor {
                 int i6 = (int)f4;
                 int i7 = i5 + 1;
                 int i8 = i6 + 1;
-                int i9 = (this.c[i6 * this.d + i5] ? 0 : 1) + (this.c[i6 * this.d + i7] ? 0 : 2) + (this.c[i8 * this.d + i7] ? 0 : 4) + (this.c[i8 * this.d + i5] ? 0 : 8);
+                int i9 = (this.blockedGrid[i6 * this.gridWidth + i5] ? 0 : 1) + (this.blockedGrid[i6 * this.gridWidth + i7] ? 0 : 2) + (this.blockedGrid[i8 * this.gridWidth + i7] ? 0 : 4) + (this.blockedGrid[i8 * this.gridWidth + i5] ? 0 : 8);
                 switch (i9) {
                     case 1: {
                         float f10 = f3 - (float)i5;
@@ -695,26 +695,26 @@ implements TerrainGridAccessor {
                         return true;
                     }
                     if (i2 < i4) {
-                        return this.c[i3 * this.d + i4] || this.c[(i3 + 1) * this.d + i4];
+                        return this.blockedGrid[i3 * this.gridWidth + i4] || this.blockedGrid[(i3 + 1) * this.gridWidth + i4];
                     }
-                    return this.c[i3 * this.d + i2] || this.c[(i3 + 1) * this.d + i2];
+                    return this.blockedGrid[i3 * this.gridWidth + i2] || this.blockedGrid[(i3 + 1) * this.gridWidth + i2];
                 }
                 if (i2 == i4) {
                     if (i3 < i5) {
-                        return this.c[i5 * this.d + i2] || this.c[i5 * this.d + (i2 + 1)];
+                        return this.blockedGrid[i5 * this.gridWidth + i2] || this.blockedGrid[i5 * this.gridWidth + (i2 + 1)];
                     }
-                    return this.c[i3 * this.d + i2] || this.c[i3 * this.d + (i2 + 1)];
+                    return this.blockedGrid[i3 * this.gridWidth + i2] || this.blockedGrid[i3 * this.gridWidth + (i2 + 1)];
                 }
                 if (i2 < i4) {
                     if (i3 < i5) {
-                        return this.c[i5 * this.d + i4];
+                        return this.blockedGrid[i5 * this.gridWidth + i4];
                     }
-                    return this.c[i3 * this.d + i4];
+                    return this.blockedGrid[i3 * this.gridWidth + i4];
                 }
                 if (i3 < i5) {
-                    return this.c[i5 * this.d + i2];
+                    return this.blockedGrid[i5 * this.gridWidth + i2];
                 }
-                return this.c[i3 * this.d + i2];
+                return this.blockedGrid[i3 * this.gridWidth + i2];
             }
             case 2: {
                 if (i3 == i5) {
@@ -722,26 +722,26 @@ implements TerrainGridAccessor {
                         return true;
                     }
                     if (i2 < i4) {
-                        return !this.c[i3 * this.d + i4] || !this.c[(i3 + 1) * this.d + i4];
+                        return !this.blockedGrid[i3 * this.gridWidth + i4] || !this.blockedGrid[(i3 + 1) * this.gridWidth + i4];
                     }
-                    return !this.c[i3 * this.d + i2] || !this.c[(i3 + 1) * this.d + i2];
+                    return !this.blockedGrid[i3 * this.gridWidth + i2] || !this.blockedGrid[(i3 + 1) * this.gridWidth + i2];
                 }
                 if (i2 == i4) {
                     if (i3 < i5) {
-                        return !this.c[i5 * this.d + i2] || !this.c[i5 * this.d + (i2 + 1)];
+                        return !this.blockedGrid[i5 * this.gridWidth + i2] || !this.blockedGrid[i5 * this.gridWidth + (i2 + 1)];
                     }
-                    return !this.c[i3 * this.d + i2] || !this.c[i3 * this.d + (i2 + 1)];
+                    return !this.blockedGrid[i3 * this.gridWidth + i2] || !this.blockedGrid[i3 * this.gridWidth + (i2 + 1)];
                 }
                 if (i2 < i4) {
                     if (i3 < i5) {
-                        return !this.c[i5 * this.d + i4];
+                        return !this.blockedGrid[i5 * this.gridWidth + i4];
                     }
-                    return !this.c[i3 * this.d + i4];
+                    return !this.blockedGrid[i3 * this.gridWidth + i4];
                 }
                 if (i3 < i5) {
-                    return !this.c[i5 * this.d + i2];
+                    return !this.blockedGrid[i5 * this.gridWidth + i2];
                 }
-                return !this.c[i3 * this.d + i2];
+                return !this.blockedGrid[i3 * this.gridWidth + i2];
             }
         }
         return true;
@@ -756,11 +756,11 @@ implements TerrainGridAccessor {
     }
 
     public final Vec2[] getSurroundingTiles(Vec2 vec2) {
-        return this.k[(int)vec2.getY() * this.width + (int)vec2.getX()];
+        return this.tileRenderLists[(int)vec2.getY() * this.width + (int)vec2.getX()];
     }
 
     public final Vec2 getNearestSurroundingTile(Vec2 vec2, Vec2 vec22) {
-        Vec2[] vec2Array = this.k[(int)vec2.getY() * this.width + (int)vec2.getX()];
+        Vec2[] vec2Array = this.tileRenderLists[(int)vec2.getY() * this.width + (int)vec2.getX()];
         if (vec2Array != null) {
             Vec2 vec23 = vec2Array[0];
             float f5 = vec23.distanceSquaredTo(vec22);
@@ -795,27 +795,27 @@ implements TerrainGridAccessor {
         Vec2 vec22;
         switch (TerrainGrid.getDomainSwitchMap()[domain.ordinal()]) {
             case 1: {
-                vec22 = this.i[(int)f3 * this.width + (int)f2];
-                vec2 = this.i[(int)f5 * this.width + (int)f4];
+                vec22 = this.renderPositions[(int)f3 * this.width + (int)f2];
+                vec2 = this.renderPositions[(int)f5 * this.width + (int)f4];
                 break;
             }
             case 2: {
-                vec22 = this.j[(int)f3 * this.width + (int)f2];
-                vec2 = this.j[(int)f5 * this.width + (int)f4];
+                vec22 = this.renderPositionsAlt[(int)f3 * this.width + (int)f2];
+                vec2 = this.renderPositionsAlt[(int)f5 * this.width + (int)f4];
                 break;
             }
             case 4: {
-                vec22 = this.isAllLandTile((int)f2, (int)f3) ? this.i[(int)f3 * this.width + (int)f2] : this.j[(int)f3 * this.width + (int)f2];
+                vec22 = this.isAllLandTile((int)f2, (int)f3) ? this.renderPositions[(int)f3 * this.width + (int)f2] : this.renderPositionsAlt[(int)f3 * this.width + (int)f2];
                 if (this.isAllLandTile((int)f4, (int)f5)) {
-                    vec2 = this.i[(int)f5 * this.width + (int)f4];
+                    vec2 = this.renderPositions[(int)f5 * this.width + (int)f4];
                     break;
                 }
-                vec2 = this.j[(int)f5 * this.width + (int)f4];
+                vec2 = this.renderPositionsAlt[(int)f5 * this.width + (int)f4];
                 break;
             }
             default: {
-                vec22 = this.g[(int)f3 * this.width + (int)f2];
-                vec2 = this.g[(int)f5 * this.width + (int)f4];
+                vec22 = this.tileCenters[(int)f3 * this.width + (int)f2];
+                vec2 = this.tileCenters[(int)f5 * this.width + (int)f4];
             }
         }
         if (vec22 != null && vec2 != null) {
@@ -824,7 +824,7 @@ implements TerrainGridAccessor {
                 if ((int)vec22.getX() == (int)f2 && (int)vec22.getY() == (int)f3) {
                     return neighbor;
                 }
-                return Neighbor.of((int)vec22.getX() - (int)f2, (int)vec22.getY() - (int)f3);
+                return Neighbor.fromDelta((int)vec22.getX() - (int)f2, (int)vec22.getY() - (int)f3);
             }
             if (domain == Domain.Amphibian) {
                 if (this.isAllLandTile((int)vec22.getX(), (int)vec22.getY()) ? (vec2 = this.getNearestSurroundingTile(vec22, vec2)) == null : (vec2 = this.getNearestSurroundingTile(vec2, vec2)) == null) {
@@ -835,7 +835,7 @@ implements TerrainGridAccessor {
                     if ((int)vec22.getX() == (int)f2 && (int)vec22.getY() == (int)f3) {
                         return neighbor;
                     }
-                    return Neighbor.of((int)vec22.getX() - (int)f2, (int)vec22.getY() - (int)f3);
+                    return Neighbor.fromDelta((int)vec22.getX() - (int)f2, (int)vec22.getY() - (int)f3);
                 }
                 return Neighbor.None;
             }
@@ -866,8 +866,8 @@ implements TerrainGridAccessor {
     }
 
     static /* synthetic */ int[] getDomainSwitchMap() {
-        if (l != null) {
-            return l;
+        if (domainSwitchMap != null) {
+            return domainSwitchMap;
         }
         int[] nArray = new int[Domain.values().length];
         try {
@@ -886,7 +886,7 @@ implements TerrainGridAccessor {
             nArray[Domain.Water.ordinal()] = 2;
         }
         catch (NoSuchFieldError noSuchFieldError) {}
-        l = nArray;
+        domainSwitchMap = nArray;
         return nArray;
     }
 }

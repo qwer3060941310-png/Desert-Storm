@@ -21,9 +21,9 @@ public strictfp final class Volley {
         Volley volley = new Volley();
         volley.setOrigin(new Vec3());
         volley.setDirection(new Vec3());
-        ProjectileList projectileList = new ProjectileList(AmmoType.f);
+        ProjectileList projectileList = new ProjectileList(AmmoType.maxSubProjectileCount);
         int i2 = 0;
-        while (i2 < AmmoType.f) {
+        while (i2 < AmmoType.maxSubProjectileCount) {
             projectileList.add(Projectile.create());
             ++i2;
         }

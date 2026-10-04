@@ -4,22 +4,22 @@
 package com.desertstormfront.world;
 
 public strictfp enum RoadMask {
-    a,
-    b,
-    c,
-    d,
-    e,
-    f,
-    g,
-    h,
-    i,
-    j,
-    k,
-    l,
-    m,
-    n,
-    o,
-    p;
+    none,
+    south,
+    west,
+    southWest,
+    north,
+    northSouth,
+    northWest,
+    northSouthWest,
+    east,
+    eastSouth,
+    eastWest,
+    eastSouthWest,
+    eastNorth,
+    eastNorthSouth,
+    eastNorthWest,
+    eastNorthSouthWest;
 
 }
 

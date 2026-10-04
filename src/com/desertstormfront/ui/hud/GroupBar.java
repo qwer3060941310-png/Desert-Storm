@@ -22,7 +22,7 @@ import com.desertstormfront.ui.hud.GuiAssets;
 public final class GroupBar
 extends Container {
     private final ButtonStyle slotButtonStyle;
-    private final ButtonStyle[] b;
+    private final ButtonStyle[] buttonStyles;
     private Button toggleButton;
     private Image toggleIcon;
     private Button[] slotButtons;
@@ -57,7 +57,7 @@ extends Container {
         nArray4[2] = 142;
         nArray4[3] = -1;
         buttonStyleArray[2] = new ButtonStyle(new int[]{393, 393, 393, -1}, nArray4, 58, 70);
-        this.b = buttonStyleArray;
+        this.buttonStyles = buttonStyleArray;
         this.unitCommander = unitCommander;
         this.expanded = false;
         this.selectedGroup = -1;
@@ -162,7 +162,7 @@ extends Container {
                 textureRegion.x = 33 * (unitGroup.getId() + 1);
                 Domain domain = ((Unit)unitGroup.getUnits().get(0)).getUnitType().getDomain();
                 int i7 = domain == Domain.Amphibian ? 1 : domain.ordinal();
-                this.slotButtons[i2].setStyle(this.b[i7]);
+                this.slotButtons[i2].setStyle(this.buttonStyles[i7]);
                 if (this.slotCounts[i2] != i4) {
                     this.slotCounts[i2] = i4;
                     this.slotLabels[i2].setText(String.valueOf(i4));

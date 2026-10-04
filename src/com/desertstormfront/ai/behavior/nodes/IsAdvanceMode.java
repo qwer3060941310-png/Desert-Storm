@@ -19,7 +19,7 @@ extends ConditionNode {
 
     @Override
     public boolean isSatisfied(UnitBlackboard unitBlackboard) {
-        return unitBlackboard.getIntentGroup().getMode() == IntentGroupMode.b;
+        return unitBlackboard.getIntentGroup().getMode() == IntentGroupMode.advance;
     }
 }
 

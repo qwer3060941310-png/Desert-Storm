@@ -6,8 +6,8 @@ package com.desertstormfront.game.model;
 import com.desertstormfront.game.model.Sortable;
 
 final class DrawQueueNode {
-    private DrawQueueNode a;
-    private Sortable b;
+    private DrawQueueNode next;
+    private Sortable value;
 
     private DrawQueueNode() {
     }
@@ -17,19 +17,19 @@ final class DrawQueueNode {
     }
 
     static /* synthetic */ DrawQueueNode getNext(DrawQueueNode drawQueueNode) {
-        return drawQueueNode.a;
+        return drawQueueNode.next;
     }
 
     static /* synthetic */ void setNext(DrawQueueNode drawQueueNode, DrawQueueNode drawQueueNode2) {
-        drawQueueNode.a = drawQueueNode2;
+        drawQueueNode.next = drawQueueNode2;
     }
 
     static /* synthetic */ Sortable getValue(DrawQueueNode drawQueueNode) {
-        return drawQueueNode.b;
+        return drawQueueNode.value;
     }
 
     static /* synthetic */ void setValue(DrawQueueNode drawQueueNode, Sortable sortable) {
-        drawQueueNode.b = sortable;
+        drawQueueNode.value = sortable;
     }
 }
 

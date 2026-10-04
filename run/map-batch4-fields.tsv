@@ -1,0 +1,14 @@
+﻿# Batch 4 fields (F) - desktop/app.support/audio, evidence from getters/ctors/usage.
+com.desertstormfront.desktop.BuildInfo	F	a	Ljava/lang/String;	version
+com.desertstormfront.desktop.BuildInfo	F	b	Ljava/lang/String;	buildDate
+com.desertstormfront.desktop.BuildInfo	F	c	Ljava/lang/String;	productCode
+com.desertstormfront.desktop.DesktopCursor	F	a	Lorg/lwjgl/input/Cursor;	cursor
+com.desertstormfront.desktop.DesktopPortMapper	F	a	Lcom/desertstormfront/desktop/DesktopApplication;	application
+com.desertstormfront.desktop.UPnPMapper	F	a	Ljava/util/Map;	portMappings
+com.desertstormfront.desktop.DesktopLauncher	F	a	Z	exitRequested
+com.desertstormfront.app.support.BackgroundTask	F	a	Lcom/desertstormfront/game/World;	world
+com.desertstormfront.app.support.BackgroundTask	F	b	Ljava/lang/Thread;	thread
+com.desertstormfront.app.support.BackgroundTask	F	c	F	progress
+com.desertstormfront.audio.AudioClip	F	a	F	masterVolume
+com.desertstormfront.audio.AudioClip	F	b	Lcom/badlogic/gdx/audio/Sound;	sound
+com.desertstormfront.audio.AudioClip	F	c	Lcom/badlogic/gdx/audio/Music;	music

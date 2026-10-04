@@ -9,23 +9,23 @@ public strictfp enum Team {
     TeamC("TeamC[i18n]: Team C", "TEAM_C"),
     TeamD("TeamD[i18n]: Team D", "TEAM_D");
 
-    private String e;
-    private String f;
+    private String teamName;
+    private String teamKey;
 
     /*
      * WARNING - void declaration
      */
     private Team(String var3_1, String var4_2) {
-        this.e = var3_1;
-        this.f = var4_2;
+        this.teamName = var3_1;
+        this.teamKey = var4_2;
     }
 
     public String getName() {
-        return this.e;
+        return this.teamName;
     }
 
     public String getKey() {
-        return this.f;
+        return this.teamKey;
     }
 
     public static Team fromKey(String string) {
@@ -44,7 +44,7 @@ public strictfp enum Team {
     }
 
     public String toString() {
-        return this.e;
+        return this.teamName;
     }
 }
 

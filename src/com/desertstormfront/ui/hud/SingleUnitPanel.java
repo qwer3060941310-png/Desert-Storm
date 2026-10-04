@@ -23,17 +23,17 @@ import java.util.List;
 
 public final class SingleUnitPanel
 extends UnitPanelBase {
-    private List k;
+    private List statWidgets;
     private long l;
 
     public SingleUnitPanel(UnitCommander unitCommander) {
         super(unitCommander, new TextureRegion[]{new TextureRegion(511, 0, 224, 198), new TextureRegion(772, 669, 194, 17)});
         boolean i2 = GameConfig.isDarkTheme();
-        this.k = new ArrayList();
+        this.statWidgets = new ArrayList();
         int i3 = 0;
-        while (i3 < h.length) {
+        while (i3 < commandLabels.length) {
             Container container = new Container();
-            Image image = new Image(i[i3]);
+            Image image = new Image(commandIcons[i3]);
             image.setX(11.0f);
             image.setY(4.0f);
             container.addChild(image);
@@ -41,7 +41,7 @@ extends UnitPanelBase {
             label.setX(0.0f);
             label.setY((float)(29 + (i2 ? 4 : 0)));
             label.a(-268435456);
-            label.setText(i2 ? Messages.get(h[i3]) : Messages.getFallback(h[i3]));
+            label.setText(i2 ? Messages.get(commandLabels[i3]) : Messages.getFallback(commandLabels[i3]));
             label.setMaxWidth(GuiAssets.getUnitSlotButtonStyle().width);
             label.setAlign(Align.CENTER);
             container.addChild(label);
@@ -53,7 +53,7 @@ extends UnitPanelBase {
             button.setX(i9);
             button.setY((float)i10);
             this.addChild(button);
-            this.k.add(button);
+            this.statWidgets.add(button);
             ++i3;
         }
         this.pack();
@@ -71,17 +71,17 @@ extends UnitPanelBase {
     public void setUnit(Unit unit) {
         super.setUnit(unit);
         UnitType unitType = unit.getUnitType();
-        ((Button)this.k.get(0)).setEnabled(this.unitCommander.isCommandable(unit));
-        ((Button)this.k.get(1)).setEnabled(this.unitCommander.b(unit));
-        ((Button)this.k.get((int)1)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.b ? 531 : 433;
-        ((Button)this.k.get(2)).setVisible(!unitType.isFlying());
-        ((Button)this.k.get(2)).setEnabled(this.unitCommander.canRepair(unit));
-        ((Button)this.k.get((int)2)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.c ? 531 : 433;
-        ((Button)this.k.get(3)).setVisible(unitType.isFlying());
-        ((Button)this.k.get(3)).setEnabled(this.unitCommander.canSetAuto(unit));
-        ((Button)this.k.get((int)3)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.d ? 531 : 433;
-        ((Button)this.k.get(4)).setEnabled(this.unitCommander.canStop(unit));
-        ButtonStyle buttonStyle = ((Button)this.k.get(0)).getStyle();
+        ((Button)this.statWidgets.get(0)).setEnabled(this.unitCommander.isCommandable(unit));
+        ((Button)this.statWidgets.get(1)).setEnabled(this.unitCommander.b(unit));
+        ((Button)this.statWidgets.get((int)1)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.rally ? 531 : 433;
+        ((Button)this.statWidgets.get(2)).setVisible(!unitType.isFlying());
+        ((Button)this.statWidgets.get(2)).setEnabled(this.unitCommander.canRepair(unit));
+        ((Button)this.statWidgets.get((int)2)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.repair ? 531 : 433;
+        ((Button)this.statWidgets.get(3)).setVisible(unitType.isFlying());
+        ((Button)this.statWidgets.get(3)).setEnabled(this.unitCommander.canSetAuto(unit));
+        ((Button)this.statWidgets.get((int)3)).getStyle().frameY[3] = unit.getOrderMode() == UnitOrderMode.auto ? 531 : 433;
+        ((Button)this.statWidgets.get(4)).setEnabled(this.unitCommander.canStop(unit));
+        ButtonStyle buttonStyle = ((Button)this.statWidgets.get(0)).getStyle();
         buttonStyle.frameX[0] = (System.currentTimeMillis() - this.l) / 400L % 2L == 0L ? 162 : 0;
     }
 }

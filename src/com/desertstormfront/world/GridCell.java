@@ -9,52 +9,52 @@ import com.desertstormfront.game.model.UnitList;
 import com.desertstormfront.world.RoadTile;
 
 strictfp final class GridCell {
-    private RoadTile a;
-    private Site b;
-    private Unit c;
-    private UnitList d = new UnitList(8);
+    private RoadTile roadTile;
+    private Site site;
+    private Unit unit;
+    private UnitList units = new UnitList(8);
 
     GridCell() {
     }
 
     public RoadTile getRoadTile() {
-        return this.a;
+        return this.roadTile;
     }
 
     public void setRoadTile(RoadTile roadTile) {
-        this.a = roadTile;
+        this.roadTile = roadTile;
     }
 
     final Site getSite() {
-        return this.b;
+        return this.site;
     }
 
     final void setSite(Site site) {
-        this.b = site;
+        this.site = site;
     }
 
     final Unit getUnit() {
-        return this.c;
+        return this.unit;
     }
 
     final void setUnit(Unit unit) {
-        this.c = unit;
+        this.unit = unit;
     }
 
     final UnitList getUnits() {
-        return this.d;
+        return this.units;
     }
 
     final void addUnit(Unit unit) {
-        this.d.add(unit);
+        this.units.add(unit);
     }
 
     final void removeUnit(Unit unit) {
-        this.d.remove(unit);
+        this.units.remove(unit);
     }
 
     final boolean isBlocked() {
-        return this.b != null || this.c != null;
+        return this.site != null || this.unit != null;
     }
 }
 

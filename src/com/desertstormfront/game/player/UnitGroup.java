@@ -6,20 +6,20 @@ package com.desertstormfront.game.player;
 import com.desertstormfront.game.model.UnitList;
 
 public strictfp final class UnitGroup {
-    private int a;
-    private UnitList b;
+    private int groupId;
+    private UnitList units;
 
     UnitGroup(int i1) {
-        this.a = i1;
-        this.b = new UnitList(64);
+        this.groupId = i1;
+        this.units = new UnitList(64);
     }
 
     public int getId() {
-        return this.a;
+        return this.groupId;
     }
 
     public UnitList getUnits() {
-        return this.b;
+        return this.units;
     }
 }
 

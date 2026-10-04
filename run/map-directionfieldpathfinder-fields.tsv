@@ -1,0 +1,6 @@
+﻿# DirectionFieldPathFinder fields (kind F) - inferred from build()/readField()/writeField() index arithmetic.
+com.desertstormfront.world.DirectionFieldPathFinder	F	a	[B	directionField
+com.desertstormfront.world.DirectionFieldPathFinder	F	b	I	outerStride
+com.desertstormfront.world.DirectionFieldPathFinder	F	c	I	midStride
+com.desertstormfront.world.DirectionFieldPathFinder	F	d	I	innerStride
+com.desertstormfront.world.DirectionFieldPathFinder	F	e	[I	domainSwitches

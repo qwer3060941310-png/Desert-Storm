@@ -25,11 +25,11 @@ public abstract class SelectionPanelBase
 extends Container {
     protected static final Domain[] domains = new Domain[]{Domain.Ground, Domain.Air, Domain.Water, Domain.Water};
     protected static final Layer[] layers = new Layer[]{Layer.Base, Layer.Upper, Layer.Base, Layer.Under};
-    protected final TextureRegion[] c;
-    protected final TextureRegion[] d;
+    protected final TextureRegion[] enabledUnitTypeIcons;
+    protected final TextureRegion[] disabledUnitTypeIcons;
     protected UnitCommander unitCommander;
-    protected Image[] f;
-    protected Image[] g;
+    protected Image[] damageAgainstIcons;
+    protected Image[] damageFromIcons;
     private Label titleLabel;
     private Container infoContainer;
     private boolean showExtraPanels;
@@ -45,12 +45,12 @@ extends Container {
         this.unitCommander = unitCommander;
         boolean i3 = GameConfig.isDarkTheme();
         UnitTypeList unitTypeList = unitCommander.getWorld().getMapDefinition().getUnitTypes();
-        this.c = new TextureRegion[unitTypeList.size()];
-        this.d = new TextureRegion[unitTypeList.size()];
+        this.enabledUnitTypeIcons = new TextureRegion[unitTypeList.size()];
+        this.disabledUnitTypeIcons = new TextureRegion[unitTypeList.size()];
         int i5 = 0;
         while (i5 < unitTypeList.size()) {
-            this.c[i5] = new TextureRegion(i5 * 79, 1101, 78, 48);
-            this.d[i5] = new TextureRegion(i5 * 79, 1150, 78, 48);
+            this.enabledUnitTypeIcons[i5] = new TextureRegion(i5 * 79, 1101, 78, 48);
+            this.disabledUnitTypeIcons[i5] = new TextureRegion(i5 * 79, 1150, 78, 48);
             ++i5;
         }
         i5 = 0;
@@ -80,21 +80,21 @@ extends Container {
         widget.setX(176.0f);
         widget.setY(0.0f);
         this.addChild(widget);
-        this.f = new Image[domains.length];
-        this.g = new Image[domains.length];
+        this.damageAgainstIcons = new Image[domains.length];
+        this.damageFromIcons = new Image[domains.length];
         int n2 = 0;
         while (n2 < domains.length) {
             int n3 = 96 + n2 * 19;
-            this.f[n2] = new Image(new TextureRegion(0, 366, 12, 14));
-            this.f[n2].setX(n3);
-            this.f[n2].setY(50.0f);
-            this.addChild(this.f[n2]);
-            this.f[n2].setVisible(false);
-            this.g[n2] = new Image(new TextureRegion(0, 381, 12, 14));
-            this.g[n2].setX(n3);
-            this.g[n2].setY(65.0f);
-            this.addChild(this.g[n2]);
-            this.g[n2].setVisible(false);
+            this.damageAgainstIcons[n2] = new Image(new TextureRegion(0, 366, 12, 14));
+            this.damageAgainstIcons[n2].setX(n3);
+            this.damageAgainstIcons[n2].setY(50.0f);
+            this.addChild(this.damageAgainstIcons[n2]);
+            this.damageAgainstIcons[n2].setVisible(false);
+            this.damageFromIcons[n2] = new Image(new TextureRegion(0, 381, 12, 14));
+            this.damageFromIcons[n2].setX(n3);
+            this.damageFromIcons[n2].setY(65.0f);
+            this.addChild(this.damageFromIcons[n2]);
+            this.damageFromIcons[n2].setVisible(false);
             ++n2;
         }
         this.infoContainer = new Container();

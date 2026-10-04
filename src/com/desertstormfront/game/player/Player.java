@@ -28,7 +28,7 @@ public strictfp final class Player {
     private Faction faction;
     private Team team;
     private long resources;
-    private long h;
+    private long incomePerBuilding;
     private UnitTypeList availableUnitTypes;
     private FogOfWar fogOfWar;
     private UnitGroupSet unitGroups;
@@ -150,11 +150,11 @@ public strictfp final class Player {
     }
 
     public long getIncomePerBuilding() {
-        return this.h;
+        return this.incomePerBuilding;
     }
 
     public void setIncomePerBuilding(long l1) {
-        this.h = l1;
+        this.incomePerBuilding = l1;
     }
 
     public final boolean isExplorationEnabled() {

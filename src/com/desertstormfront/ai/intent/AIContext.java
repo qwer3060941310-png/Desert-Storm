@@ -29,13 +29,13 @@ import java.util.Collection;
 public strictfp final class AIContext {
     private Player player;
     private World world;
-    private UnitList c;
+    private UnitList allImmobileUnits;
     private UnitList d;
-    private UnitList e;
-    private UnitList f;
-    private UnitList g;
-    private UnitList h;
-    private UnitList i;
+    private UnitList ownImmobileCache;
+    private UnitList visibleEnemyCache;
+    private UnitList visibleEnemyOrNeutralCache;
+    private UnitList ownMobileCache;
+    private UnitList visibleEnemyBuffer;
     private UnitList ownImmobileUnits;
     private UnitList visibleEnemyUnits;
     private UnitList l;
@@ -49,23 +49,23 @@ public strictfp final class AIContext {
         aIContext.player = unitCommander.getPlayer();
         aIContext.world = unitCommander.getWorld();
         aIContext.intents = new IntentList();
-        aIContext.c = new UnitList(128);
+        aIContext.allImmobileUnits = new UnitList(128);
         UnitList unitList = aIContext.world.getUnits();
         int i3 = unitList.size();
         int i4 = 0;
         while (i4 < i3) {
             Unit unit = (Unit)unitList.get(i4);
             if (unit.isImmobile()) {
-                aIContext.c.add(unit);
+                aIContext.allImmobileUnits.add(unit);
             }
             ++i4;
         }
         aIContext.d = new UnitList(128);
-        aIContext.e = new UnitList(128);
-        aIContext.f = new UnitList(128);
-        aIContext.g = new UnitList(128);
-        aIContext.h = new UnitList(512);
-        aIContext.i = new UnitList(512);
+        aIContext.ownImmobileCache = new UnitList(128);
+        aIContext.visibleEnemyCache = new UnitList(128);
+        aIContext.visibleEnemyOrNeutralCache = new UnitList(128);
+        aIContext.ownMobileCache = new UnitList(512);
+        aIContext.visibleEnemyBuffer = new UnitList(512);
         aIContext.ownImmobileUnits = new UnitList(512);
         aIContext.visibleEnemyUnits = new UnitList(512);
         aIContext.l = new UnitList(512);
@@ -211,50 +211,50 @@ public strictfp final class AIContext {
     }
 
     public final UnitList getOwnImmobileUnits() {
-        this.e.clear();
-        UnitList unitList = this.c;
+        this.ownImmobileCache.clear();
+        UnitList unitList = this.allImmobileUnits;
         int i2 = unitList.size();
         int i3 = 0;
         while (i3 < i2) {
             Unit unit = (Unit)unitList.get(i3);
             if (unit.getOwner() == this.player) {
-                this.e.add(unit);
+                this.ownImmobileCache.add(unit);
             }
             ++i3;
         }
-        return this.e;
+        return this.ownImmobileCache;
     }
 
     public final UnitList getVisibleEnemyUnits() {
-        this.f.clear();
+        this.visibleEnemyCache.clear();
         FogOfWar fogOfWar = this.player.getFogOfWar();
-        UnitList unitList = this.c;
+        UnitList unitList = this.allImmobileUnits;
         int i3 = unitList.size();
         int i4 = 0;
         while (i4 < i3) {
             Unit unit = (Unit)unitList.get(i4);
             if (unit.getOwner() != null && unit.getOwner().isEnemyOf(this.player) && fogOfWar.isUnitVisible(unit)) {
-                this.f.add(unit);
+                this.visibleEnemyCache.add(unit);
             }
             ++i4;
         }
-        return this.f;
+        return this.visibleEnemyCache;
     }
 
     public final UnitList getVisibleEnemyOrNeutralUnits() {
-        this.g.clear();
+        this.visibleEnemyOrNeutralCache.clear();
         FogOfWar fogOfWar = this.player.getFogOfWar();
-        UnitList unitList = this.c;
+        UnitList unitList = this.allImmobileUnits;
         int i3 = unitList.size();
         int i4 = 0;
         while (i4 < i3) {
             Unit unit = (Unit)unitList.get(i4);
             if (unit.getOwner() == null || unit.getOwner().isEnemyOf(this.player) && fogOfWar.isUnitVisible(unit)) {
-                this.g.add(unit);
+                this.visibleEnemyOrNeutralCache.add(unit);
             }
             ++i4;
         }
-        return this.g;
+        return this.visibleEnemyOrNeutralCache;
     }
 
     public final boolean hasProducer() {
@@ -281,22 +281,22 @@ public strictfp final class AIContext {
     }
 
     public final UnitList getOwnMobileUnits() {
-        this.h.clear();
+        this.ownMobileCache.clear();
         UnitList unitList = this.world.getUnits();
         int i2 = unitList.size();
         int i3 = 0;
         while (i3 < i2) {
             Unit unit = (Unit)unitList.get(i3);
             if (!unit.isImmobile() && unit.getOwner() == this.player) {
-                this.h.add(unit);
+                this.ownMobileCache.add(unit);
             }
             ++i3;
         }
-        return this.h;
+        return this.ownMobileCache;
     }
 
     public final UnitList getVisibleEnemyUnitsAtTile(int i1, int i2) {
-        this.i.clear();
+        this.visibleEnemyBuffer.clear();
         FogOfWar fogOfWar = this.player.getFogOfWar();
         UnitList unitList = this.world.getTerrainGrid().getUnitsAtTile(i1, i2);
         int i5 = unitList.size();
@@ -306,15 +306,15 @@ public strictfp final class AIContext {
             // Neutral units have no owner; without the guard every influence-map update
             // crashed on the first map with a neutral unit (see getVisibleEnemyUnits below).
             if (unit.getPosition().getUnit() == null && unit.getOwner() != null && unit.getOwner().isEnemyOf(this.player) && fogOfWar.isUnitVisible(unit)) {
-                this.i.add(unit);
+                this.visibleEnemyBuffer.add(unit);
             }
             ++i6;
         }
-        return this.i;
+        return this.visibleEnemyBuffer;
     }
 
     public final UnitList getVisibleEnemyMobileUnits() {
-        this.i.clear();
+        this.visibleEnemyBuffer.clear();
         FogOfWar fogOfWar = this.player.getFogOfWar();
         UnitList unitList = this.world.getUnits();
         int i3 = unitList.size();
@@ -322,11 +322,11 @@ public strictfp final class AIContext {
         while (i4 < i3) {
             Unit unit = (Unit)unitList.get(i4);
             if (!unit.isImmobile() && unit.getPosition().getUnit() == null && unit.getOwner() != null && unit.getOwner().isEnemyOf(this.player) && fogOfWar.isUnitVisible(unit)) {
-                this.i.add(unit);
+                this.visibleEnemyBuffer.add(unit);
             }
             ++i4;
         }
-        return this.i;
+        return this.visibleEnemyBuffer;
     }
 
     public final UnitList getOwnUnits() {

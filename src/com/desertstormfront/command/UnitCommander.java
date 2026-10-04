@@ -241,7 +241,7 @@ public strictfp abstract class UnitCommander {
         }
         if (!unit.getUnitType().isFlying()) {
             if (!bl) {
-                unit.setOrderMode(UnitOrderMode.a);
+                unit.setOrderMode(UnitOrderMode.guard);
                 unit.guardPosition(f3, f4);
                 unit.clearRally();
             }
@@ -255,7 +255,7 @@ public strictfp abstract class UnitCommander {
                 f4 = f9 + (f4 - f9) * f10 / f;
             }
             if (!bl) {
-                unit.setOrderMode(UnitOrderMode.a);
+                unit.setOrderMode(UnitOrderMode.guard);
                 unit.guardPosition(f3, f4);
                 if (unit.getPosition().getUnit() != null) {
                     unit.setRallyToUnit(unit.getPosition().getUnit());
@@ -397,7 +397,7 @@ public strictfp abstract class UnitCommander {
         float f10 = unit.getUnitType().getVerticalOffset();
         if (!unit.getUnitType().isFlying() || f8 < f9 - f10 || unit2.canEmbark(unit) && f8 < f9) {
             if (!bl) {
-                unit.setOrderMode(UnitOrderMode.a);
+                unit.setOrderMode(UnitOrderMode.guard);
                 unit.guardUnit(unit2);
                 unit.clearRally();
             }
@@ -427,7 +427,7 @@ public strictfp abstract class UnitCommander {
             return false;
         }
         if (!bl) {
-            unit.setOrderMode(UnitOrderMode.b);
+            unit.setOrderMode(UnitOrderMode.rally);
             if (unit.getPosition().getUnit() != null) {
                 unit.setRallyToUnit(unit.getPosition().getUnit());
             } else {
@@ -459,7 +459,7 @@ public strictfp abstract class UnitCommander {
             return false;
         }
         if (!bl) {
-            unit.setOrderMode(UnitOrderMode.b);
+            unit.setOrderMode(UnitOrderMode.rally);
             if (unit.getPosition().getUnit() != null) {
                 unit.setRallyToUnit(unit.getPosition().getUnit());
             } else {
@@ -485,7 +485,7 @@ public strictfp abstract class UnitCommander {
         if (unit.getUnitType().isFlying()) {
             return false;
         }
-        if (unit.getPosition().getUnit() != null || unit.getOrderMode() == UnitOrderMode.c) {
+        if (unit.getPosition().getUnit() != null || unit.getOrderMode() == UnitOrderMode.repair) {
             return false;
         }
         TerrainGrid terrainGrid = world.getTerrainGrid();
@@ -540,7 +540,7 @@ public strictfp abstract class UnitCommander {
             unit.setUnitGroup((UnitGroup)null);
         }
         UnitCommander.targetUnit(world, player, unit, unit2);
-        unit.setOrderMode(UnitOrderMode.c);
+        unit.setOrderMode(UnitOrderMode.repair);
         return true;
     }
 
@@ -566,7 +566,7 @@ public strictfp abstract class UnitCommander {
         if (unit.getOwner() != player) {
             return false;
         }
-        return unit.getOrderMode() != UnitOrderMode.d;
+        return unit.getOrderMode() != UnitOrderMode.auto;
     }
 
     static final boolean setAuto(World world, Player player, Unit unit) {
@@ -576,7 +576,7 @@ public strictfp abstract class UnitCommander {
             }
             return false;
         }
-        unit.setOrderMode(UnitOrderMode.d);
+        unit.setOrderMode(UnitOrderMode.auto);
         if (!unit.getUnitType().isFlying()) {
             unit.stopGuarding();
             unit.clearRally();
@@ -623,10 +623,10 @@ public strictfp abstract class UnitCommander {
         int n = 0;
         while (n < unitList.size()) {
             Unit unit2 = (Unit)unitList.get(n);
-            if (i3 && unit2.getOrderMode() != UnitOrderMode.d && unit2.isCountZero()) {
-                unit2.setOrderMode(UnitOrderMode.d);
-            } else if (!i3 && unit2.getOrderMode() == UnitOrderMode.d) {
-                unit2.setOrderMode(UnitOrderMode.a);
+            if (i3 && unit2.getOrderMode() != UnitOrderMode.auto && unit2.isCountZero()) {
+                unit2.setOrderMode(UnitOrderMode.auto);
+            } else if (!i3 && unit2.getOrderMode() == UnitOrderMode.auto) {
+                unit2.setOrderMode(UnitOrderMode.guard);
             }
             ++n;
         }
@@ -635,10 +635,10 @@ public strictfp abstract class UnitCommander {
         while (n2 < unitList2.size()) {
             Unit unit3 = (Unit)unitList2.get(n2);
             if (unit.canEmbark(unit3) && (unit3.getGuardPositionOrNull() != null && unit3.getGuardPositionOrNull().getUnit() == unit || unit3.getRallyPositionOrNull() != null && unit3.getRallyPositionOrNull().getUnit() == unit)) {
-                if (i3 && unit3.getOrderMode() != UnitOrderMode.d && unit3.isCountZero()) {
-                    unit3.setOrderMode(UnitOrderMode.d);
-                } else if (!i3 && unit3.getOrderMode() == UnitOrderMode.d) {
-                    unit3.setOrderMode(UnitOrderMode.a);
+                if (i3 && unit3.getOrderMode() != UnitOrderMode.auto && unit3.isCountZero()) {
+                    unit3.setOrderMode(UnitOrderMode.auto);
+                } else if (!i3 && unit3.getOrderMode() == UnitOrderMode.auto) {
+                    unit3.setOrderMode(UnitOrderMode.guard);
                 }
             }
             ++n2;
@@ -679,10 +679,10 @@ public strictfp abstract class UnitCommander {
         if (unit.getOwner() != player) {
             return false;
         }
-        if (unit.getOrderMode() != UnitOrderMode.d && !unit.isDeployed()) {
+        if (unit.getOrderMode() != UnitOrderMode.auto && !unit.isDeployed()) {
             return false;
         }
-        return unit.getOrderMode() == UnitOrderMode.d || unit.getGuardPositionOrNull() != null && (!unit.getUnitType().isFlying() || unit.getOrderMode() != UnitOrderMode.a);
+        return unit.getOrderMode() == UnitOrderMode.auto || unit.getGuardPositionOrNull() != null && (!unit.getUnitType().isFlying() || unit.getOrderMode() != UnitOrderMode.guard);
     }
 
     static final boolean canStopAny(World world, Player player, UnitList unitList) {
@@ -703,7 +703,7 @@ public strictfp abstract class UnitCommander {
             }
             return false;
         }
-        unit.setOrderMode(UnitOrderMode.a);
+        unit.setOrderMode(UnitOrderMode.guard);
         if (!unit.getUnitType().isFlying()) {
             unit.stopGuarding();
             unit.clearRally();

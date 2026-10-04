@@ -19,8 +19,8 @@ import java.util.Arrays;
 
 public strictfp class TsfRuleset
 extends MapDefinition {
-    private final FactionList a = new FactionList(Arrays.asList(new Faction(0, "USA[i18n]: USA", "USA"), new Faction(1, "China[i18n]: China", "CHINA"), new Faction(2, "Russia[i18n]: Russia", "RUSSIA"), new Faction(3, "England[i18n]: England", "ENGLAND"), new Faction(4, "Germany[i18n]: Germany", "GERMANY"), new Faction(5, "India[i18n]: India", "INDIA"), new Faction(6, "Japan[i18n]: Japan", "JAPAN"), new Faction(7, "Brazil[i18n]: Brazil", "BRAZIL")));
-    private final FactionList b = new FactionList(Arrays.asList(new Faction(0, "BlueLeader[i18n]: Blue Leader", "USA"), new Faction(1, "RedLeader[i18n]: Red Leader", "CHINA"), new Faction(2, "BlueGold[i18n]: Blue/Gold", "RUSSIA"), new Faction(3, "BlueWhite[i18n]: Blue/White", "ENGLAND"), new Faction(4, "RedGold[i18n]: Red/Gold", "GERMANY"), new Faction(5, "OrangeBlack[i18n]: Orange/Black", "INDIA"), new Faction(6, "RedBlack[i18n]: Red/Black", "JAPAN"), new Faction(7, "OrangeWhite[i18n]: Orange/White", "BRAZIL")));
+    private final FactionList nations = new FactionList(Arrays.asList(new Faction(0, "USA[i18n]: USA", "USA"), new Faction(1, "China[i18n]: China", "CHINA"), new Faction(2, "Russia[i18n]: Russia", "RUSSIA"), new Faction(3, "England[i18n]: England", "ENGLAND"), new Faction(4, "Germany[i18n]: Germany", "GERMANY"), new Faction(5, "India[i18n]: India", "INDIA"), new Faction(6, "Japan[i18n]: Japan", "JAPAN"), new Faction(7, "Brazil[i18n]: Brazil", "BRAZIL")));
+    private final FactionList teams = new FactionList(Arrays.asList(new Faction(0, "BlueLeader[i18n]: Blue Leader", "USA"), new Faction(1, "RedLeader[i18n]: Red Leader", "CHINA"), new Faction(2, "BlueGold[i18n]: Blue/Gold", "RUSSIA"), new Faction(3, "BlueWhite[i18n]: Blue/White", "ENGLAND"), new Faction(4, "RedGold[i18n]: Red/Gold", "GERMANY"), new Faction(5, "OrangeBlack[i18n]: Orange/Black", "INDIA"), new Faction(6, "RedBlack[i18n]: Red/Black", "JAPAN"), new Faction(7, "OrangeWhite[i18n]: Orange/White", "BRAZIL")));
     private final TerrainTypeList terrainTypes = new TerrainTypeList(Arrays.asList(new TerrainType(0, "Flora[i18n]: Flora", "FLORA", 'X', 16), new TerrainType(1, "Mountain[i18n]: Mountain", "MOUNTAIN", 'M', 3), new TerrainType(2, "Volcano[i18n]: Volcano", "VOLCANO", 'K', 1), new TerrainType(3, "Island[i18n]: Island", "ISLAND", 'I', 3), new TerrainType(4, "Cliff[i18n]: Cliff", "CLIFF", 'C', 1)));
     private UnitType general = new UnitType(0, "General[i18n]: General", "GENERAL", 'H', 500L, false, Layer.Base, Domain.Ground, 0.32f, 0.17f, 0.34f, 0.0f, false, false, AmmoType.Bullets, 0.2f, 0.2f, 0, 1.0f, true, false, false, false, false, 2, 2, 4.0f, new UnitTypeList(), new UnitTypeList(), 0, false);
     private UnitType battleTank = new UnitType(1, "BattleTank[i18n]: Battle Tank", "BATTLE_TANK", 'I', 100L, false, Layer.Base, Domain.Ground, 0.32f, 0.17f, 0.2f, 0.0f, false, true, AmmoType.Shell, 0.15f, 0.35f, 0, 1.2f, false, true, false, false, false, 1, 2, 4.0f, new UnitTypeList(), new UnitTypeList(), 0, false);
@@ -235,7 +235,7 @@ extends MapDefinition {
 
     @Override
     public FactionList getFactions() {
-        return GameConfig.cleanContent ? this.b : this.a;
+        return GameConfig.cleanContent ? this.teams : this.nations;
     }
 
     @Override

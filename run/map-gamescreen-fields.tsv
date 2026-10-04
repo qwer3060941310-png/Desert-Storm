@@ -1,0 +1,25 @@
+﻿# GameScreen fields (F) from synthetic bridge accessors + layout/draw/touch gate logic.
+com.desertstormfront.screen.GameScreen	F	b	I	
+com.desertstormfront.screen.GameScreen	F	c	F	
+com.desertstormfront.screen.GameScreen	F	d	F	
+com.desertstormfront.screen.GameScreen	F	w	J	
+com.desertstormfront.screen.GameScreen	F	L	F	
+com.desertstormfront.screen.GameScreen	F	M	F	
+com.desertstormfront.screen.GameScreen	F	N	F	
+com.desertstormfront.screen.GameScreen	F	X	J	lastBuildActionTime
+com.desertstormfront.screen.GameScreen	F	ae	F	
+com.desertstormfront.screen.GameScreen	F	at	F	cameraMinX
+com.desertstormfront.screen.GameScreen	F	au	F	cameraMaxX
+com.desertstormfront.screen.GameScreen	F	av	I	tileWidth
+com.desertstormfront.screen.GameScreen	F	aw	I	tileHeight
+com.desertstormfront.screen.GameScreen	F	aC	S	
+com.desertstormfront.screen.GameScreen	F	bJ	I	
+com.desertstormfront.screen.GameScreen	F	bM	J	lastTickTime
+com.desertstormfront.screen.GameScreen	F	cd	Z	pointerReleased
+com.desertstormfront.screen.GameScreen	F	ce	Z	touchUp
+com.desertstormfront.screen.GameScreen	F	cf	Z	commandRelease
+com.desertstormfront.screen.GameScreen	F	cl	J	
+com.desertstormfront.screen.GameScreen	F	cp	[I	
+com.desertstormfront.screen.GameScreen	F	cq	[I	
+com.desertstormfront.screen.GameScreen	F	cr	[I	
+com.desertstormfront.screen.GameScreen	F	cs	[I	

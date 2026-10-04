@@ -10,16 +10,16 @@ import com.noblemaster.lib.log.OsfLog;
 
 public final class Site
 implements Sortable {
-    private final TerrainType a;
-    private final int b;
-    private final Vec2 c;
-    private final float d;
+    private final TerrainType terrainType;
+    private final int variantIndex;
+    private final Vec2 position;
+    private final float sortValue;
 
     private Site(TerrainType terrainType, int i2, Vec2 vec2) {
-        this.a = terrainType;
-        this.b = i2 % terrainType.getSpriteCount();
-        this.c = vec2;
-        this.d = vec2.getX() + vec2.getY();
+        this.terrainType = terrainType;
+        this.variantIndex = i2 % terrainType.getSpriteCount();
+        this.position = vec2;
+        this.sortValue = vec2.getX() + vec2.getY();
         if (i2 >= terrainType.getSpriteCount()) {
             OsfLog.error("Site index is too big for " + terrainType.getName() + ": " + i2);
         }
@@ -30,15 +30,15 @@ implements Sortable {
     }
 
     public final TerrainType getTerrainType() {
-        return this.a;
+        return this.terrainType;
     }
 
     public final int getVariantIndex() {
-        return this.b;
+        return this.variantIndex;
     }
 
     public final Vec2 getPosition() {
-        return this.c;
+        return this.position;
     }
 
     @Override
@@ -53,7 +53,7 @@ implements Sortable {
 
     @Override
     public final float getSortValue() {
-        return this.d;
+        return this.sortValue;
     }
 }
 

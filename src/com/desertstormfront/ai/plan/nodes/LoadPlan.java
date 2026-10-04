@@ -25,9 +25,9 @@ import com.noblemaster.lib.log.OsfLog;
  */
 public strictfp final class LoadPlan
 extends MonitorPlanBase {
-    private int a;
-    private float b;
-    private int c;
+    private int initialized;
+    private float startTime;
+    private int tickCount;
 
     @Override
     public String getName() {
@@ -36,7 +36,7 @@ extends MonitorPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.initialized = 0;
     }
 
     @Override
@@ -45,14 +45,14 @@ extends MonitorPlanBase {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         Intent intent = planContext.getIntent();
         IntentGroupList intentGroupList = intent.getGroupList();
-        if (this.a == 0) {
-            this.c = 0;
+        if (this.initialized == 0) {
+            this.tickCount = 0;
             i5 = 0;
             while (i5 < intentGroupList.size()) {
-                ((IntentGroup)intentGroupList.get(i5)).setMode(IntentGroupMode.a);
+                ((IntentGroup)intentGroupList.get(i5)).setMode(IntentGroupMode.hold);
                 ++i5;
             }
-            this.a = 1;
+            this.initialized = 1;
         }
         i5 = 1;
         int i6 = 0;
@@ -74,7 +74,7 @@ extends MonitorPlanBase {
                 }
                 if (unit2 != null) {
                     i5 = 0;
-                    if (intentGroup.getMode() == IntentGroupMode.a) {
+                    if (intentGroup.getMode() == IntentGroupMode.hold) {
                         i12 = 0;
                         float f = 0.0f;
                         float f14 = 0.0f;
@@ -141,7 +141,7 @@ extends MonitorPlanBase {
                         }
                         if (i12 != 0) {
                             intentGroup.setTargetPosition(f, f14);
-                            intentGroup.setMode(IntentGroupMode.c);
+                            intentGroup.setMode(IntentGroupMode.embark);
                             intentGroup.setHasMoveOrder(false);
                         } else {
                             intentGroupList.remove(i6);
@@ -155,11 +155,11 @@ extends MonitorPlanBase {
         if (i5 != 0) {
             return PlanResult.SUCCESS;
         }
-        if (this.c == 0) {
-            this.b = planContext.getAiContext().getGameTime();
+        if (this.tickCount == 0) {
+            this.startTime = planContext.getAiContext().getGameTime();
         }
-        ++this.c;
-        if ((double)this.b + 180.0 < (double)planContext.getAiContext().getGameTime() && this.c >= 5) {
+        ++this.tickCount;
+        if ((double)this.startTime + 180.0 < (double)planContext.getAiContext().getGameTime() && this.tickCount >= 5) {
             return PlanResult.FAILURE;
         }
         return null;

@@ -10,13 +10,13 @@ public enum AmmoType {
     Cannonball("Cannonball[i18n]: Cannonball", "CANNONBALL", 3.6f, 6.5973444f, 0, 0.0f),
     Torpedo("Torpedo[i18n]: Torpedo", "TORPEDO", 0.4f, 1.5707964f, 5, 0.34f);
 
-    private String g;
-    private String h;
-    private float i;
-    private float j;
-    private int k;
-    private float l;
-    public static final int f;
+    private String displayName;
+    private String key;
+    private float speed;
+    private float turnRate;
+    private int subProjectileCount;
+    private float animationDuration;
+    public static final int maxSubProjectileCount;
 
     static {
         int i0 = 0;
@@ -28,7 +28,7 @@ public enum AmmoType {
             }
             ++i1;
         }
-        f = i0;
+        maxSubProjectileCount = i0;
     }
 
     /*
@@ -36,40 +36,40 @@ public enum AmmoType {
      * WARNING - void declaration
      */
     private AmmoType(String var7_5, String var8_6, float f, float f2, int n, float f3) {
-        this.g = var7_5;
-        this.h = var8_6;
-        this.i = f;
-        this.j = f2;
-        this.k = n;
-        this.l = f3;
+        this.displayName = var7_5;
+        this.key = var8_6;
+        this.speed = f;
+        this.turnRate = f2;
+        this.subProjectileCount = n;
+        this.animationDuration = f3;
     }
 
     public final String getKey() {
-        return this.h;
+        return this.key;
     }
 
     public final float getSpeed() {
-        return this.i;
+        return this.speed;
     }
 
     public final float getTurnRate() {
-        return this.j;
+        return this.turnRate;
     }
 
     public final boolean hasSubProjectiles() {
-        return this.k > 0;
+        return this.subProjectileCount > 0;
     }
 
     public final int getSubProjectileCount() {
-        return this.k;
+        return this.subProjectileCount;
     }
 
     public final float getAnimationDuration() {
-        return this.l;
+        return this.animationDuration;
     }
 
     public final String toString() {
-        return this.g;
+        return this.displayName;
     }
 }
 

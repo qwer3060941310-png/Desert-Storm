@@ -21,7 +21,7 @@ import com.noblemaster.lib.log.OsfLog;
  */
 public strictfp final class UnloadPlan
 extends MonitorPlanBase {
-    private int a;
+    private int initialized;
 
     @Override
     public String getName() {
@@ -30,7 +30,7 @@ extends MonitorPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.initialized = 0;
     }
 
     @Override
@@ -38,7 +38,7 @@ extends MonitorPlanBase {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         Intent intent = planContext.getIntent();
         IntentGroupList intentGroupList = intent.getGroupList();
-        if (this.a == 0) {
+        if (this.initialized == 0) {
             int i5 = 0;
             while (i5 < intentGroupList.size()) {
                 IntentGroup intentGroup = (IntentGroup)intentGroupList.get(i5);
@@ -47,11 +47,11 @@ extends MonitorPlanBase {
                     UnitType unitType = unit.getUnitType();
                     if (unitType == mapDefinition.getUnitTypeSlots().getTransport()) {
                         intentGroup.setTargetPosition(unit.getPosition().getX(), unit.getPosition().getY());
-                        intentGroup.setMode(IntentGroupMode.d);
+                        intentGroup.setMode(IntentGroupMode.deploy);
                         intentGroup.setHasMoveOrder(false);
                     } else if (unitType == mapDefinition.getUnitTypeSlots().getAirTransport()) {
                         intentGroup.setTargetPosition(unit.getPosition().getX(), unit.getPosition().getY());
-                        intentGroup.setMode(IntentGroupMode.d);
+                        intentGroup.setMode(IntentGroupMode.deploy);
                         intentGroup.setHasMoveOrder(false);
                     } else if (unitType == mapDefinition.getUnitTypeSlots().getCarrier()) {
                         Unit unit2;
@@ -59,7 +59,7 @@ extends MonitorPlanBase {
                         Unit unit4 = unit2 = unit.getSubUnits().size() > 0 ? (Unit)unit.getSubUnits().get(0) : null;
                         if (unit3 != null && unit2 != null && unit3.canEmbark(unit2)) {
                             intentGroup.setTargetUnit(unit3);
-                            intentGroup.setMode(IntentGroupMode.d);
+                            intentGroup.setMode(IntentGroupMode.deploy);
                             intentGroup.setHasMoveOrder(false);
                         }
                     } else {
@@ -68,7 +68,7 @@ extends MonitorPlanBase {
                 }
                 ++i5;
             }
-            this.a = 1;
+            this.initialized = 1;
             return null;
         }
         int i5 = 0;

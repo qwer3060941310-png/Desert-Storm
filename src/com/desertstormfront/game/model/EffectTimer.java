@@ -4,7 +4,7 @@
 package com.desertstormfront.game.model;
 
 public strictfp final class EffectTimer {
-    private float a;
+    private float time;
 
     static final EffectTimer create() {
         EffectTimer effectTimer = new EffectTimer();
@@ -12,11 +12,11 @@ public strictfp final class EffectTimer {
     }
 
     public final float getTime() {
-        return this.a;
+        return this.time;
     }
 
     public final void setTime(float f1) {
-        this.a = f1;
+        this.time = f1;
     }
 }
 

@@ -12,7 +12,7 @@ import com.noblemaster.lib.i18n.Messages;
 
 public strictfp final class AnnihilationMode
 extends GameMode {
-    private long b;
+    private long requiredHealth;
 
     public static final AnnihilationMode create() {
         AnnihilationMode annihilationMode = new AnnihilationMode();
@@ -21,11 +21,11 @@ extends GameMode {
     }
 
     public long getHealthThreshold() {
-        return this.b;
+        return this.requiredHealth;
     }
 
     public void setHealthThreshold(long l1) {
-        this.b = l1;
+        this.requiredHealth = l1;
     }
 
     @Override
@@ -47,7 +47,7 @@ extends GameMode {
                     }
                     ++i9;
                 }
-                if (l7 >= this.b) {
+                if (l7 >= this.requiredHealth) {
                     ++i1;
                 }
             }
@@ -75,7 +75,7 @@ extends GameMode {
                     }
                     ++i9;
                 }
-                if (l7 >= this.b) {
+                if (l7 >= this.requiredHealth) {
                     playerList.add((Player)playerList2.get(i5));
                 }
             }

@@ -9,28 +9,28 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class DrawQueue {
-    private DrawQueueNode a = new DrawQueueNode(null);
-    private int b;
-    private List c;
+    private DrawQueueNode head = new DrawQueueNode(null);
+    private int size;
+    private List nodePool;
 
     public DrawQueue(int i1) {
-        this.c = new ArrayList(i1);
+        this.nodePool = new ArrayList(i1);
         int i2 = 0;
         while (i2 < i1) {
-            this.c.add(new DrawQueueNode(null));
+            this.nodePool.add(new DrawQueueNode(null));
             ++i2;
         }
     }
 
     public final Sortable poll() {
-        if (this.b > 0) {
-            DrawQueueNode drawQueueNode = DrawQueueNode.getNext(this.a);
-            DrawQueueNode.setNext(this.a, DrawQueueNode.getNext(drawQueueNode));
+        if (this.size > 0) {
+            DrawQueueNode drawQueueNode = DrawQueueNode.getNext(this.head);
+            DrawQueueNode.setNext(this.head, DrawQueueNode.getNext(drawQueueNode));
             DrawQueueNode.setNext(drawQueueNode, (DrawQueueNode)null);
             Sortable sortable = DrawQueueNode.getValue(drawQueueNode);
             DrawQueueNode.setNext(drawQueueNode, (DrawQueueNode)null);
-            --this.b;
-            this.c.add(drawQueueNode);
+            --this.size;
+            this.nodePool.add(drawQueueNode);
             return sortable;
         }
         return null;
@@ -38,26 +38,26 @@ public final class DrawQueue {
 
     public final void add(Sortable sortable) {
         float f2 = sortable.getSortValue();
-        DrawQueueNode drawQueueNode = this.a;
+        DrawQueueNode drawQueueNode = this.head;
         DrawQueueNode drawQueueNode2 = DrawQueueNode.getNext(drawQueueNode);
         int n = 0;
-        while (n < this.b) {
+        while (n < this.size) {
             if (f2 <= DrawQueueNode.getValue(drawQueueNode2).getSortValue()) {
-                DrawQueueNode drawQueueNode3 = this.c.size() > 0 ? (DrawQueueNode)this.c.remove(this.c.size() - 1) : new DrawQueueNode(null);
+                DrawQueueNode drawQueueNode3 = this.nodePool.size() > 0 ? (DrawQueueNode)this.nodePool.remove(this.nodePool.size() - 1) : new DrawQueueNode(null);
                 DrawQueueNode.setNext(drawQueueNode3, drawQueueNode2);
                 DrawQueueNode.setValue(drawQueueNode3, sortable);
                 DrawQueueNode.setNext(drawQueueNode, drawQueueNode3);
-                ++this.b;
+                ++this.size;
                 return;
             }
             drawQueueNode = drawQueueNode2;
             drawQueueNode2 = DrawQueueNode.getNext(drawQueueNode);
             ++n;
         }
-        DrawQueueNode drawQueueNode4 = this.c.size() > 0 ? (DrawQueueNode)this.c.remove(this.c.size() - 1) : new DrawQueueNode(null);
+        DrawQueueNode drawQueueNode4 = this.nodePool.size() > 0 ? (DrawQueueNode)this.nodePool.remove(this.nodePool.size() - 1) : new DrawQueueNode(null);
         DrawQueueNode.setValue(drawQueueNode4, sortable);
         DrawQueueNode.setNext(drawQueueNode, drawQueueNode4);
-        ++this.b;
+        ++this.size;
     }
 }
 

@@ -413,7 +413,7 @@ public final class WorldSimulator {
                                     f28 = (float)((int)f28) + neighbor.getEdgeOffsetX();
                                     f27 = (float)((int)f27) + neighbor.getEdgeOffsetY();
                                 } else if (MathHelper.abs((int)f4 - (int)f28) <= 1 && MathHelper.abs((int)f29 - (int)f27) <= 1) {
-                                    neighbor = Neighbor.of((int)f4 - (int)f28, (int)f29 - (int)f27);
+                                    neighbor = Neighbor.fromDelta((int)f4 - (int)f28, (int)f29 - (int)f27);
                                     f28 = (float)((int)f28) + neighbor.getEdgeOffsetX();
                                     f27 = (float)((int)f27) + neighbor.getEdgeOffsetY();
                                 }
@@ -538,15 +538,15 @@ public final class WorldSimulator {
                     if (!unit.isDestroyed()) {
                         if (f25 != null && (f25.isDestroyed() || !unit.canInteractWith(f25))) {
                             if (unitType.isFlying() || !f25.canProduceOrCarry(unit)) {
-                                if (unit.getOrderMode() == UnitOrderMode.b) {
-                                    unit.setOrderMode(UnitOrderMode.a);
+                                if (unit.getOrderMode() == UnitOrderMode.rally) {
+                                    unit.setOrderMode(UnitOrderMode.guard);
                                     unit.executeOrder();
-                                } else if (unit.getOrderMode() == UnitOrderMode.c) {
+                                } else if (unit.getOrderMode() == UnitOrderMode.repair) {
                                     Unit unit4 = WorldSimulator.findEmbarkTarget(world, unit);
                                     if (unit4 != null) {
                                         unit.guardUnit(unit4);
                                     } else {
-                                        unit.setOrderMode(UnitOrderMode.a);
+                                        unit.setOrderMode(UnitOrderMode.guard);
                                         unit.stopGuarding();
                                         unit.clearRally();
                                     }
@@ -556,8 +556,8 @@ public final class WorldSimulator {
                             }
                         } else if (((UnitPosition)object4).equals(unit.getGuardPositionOrNull()) && !unit.hasFriendlyGuardTarget() && !unit.hasAttackableGuardTarget() && !unit.hasCapturableGuardTarget()) {
                             unit.executeOrder();
-                            if (!unit.isGuarding() && unit.getOrderMode() == UnitOrderMode.c) {
-                                unit.setOrderMode(UnitOrderMode.a);
+                            if (!unit.isGuarding() && unit.getOrderMode() == UnitOrderMode.repair) {
+                                unit.setOrderMode(UnitOrderMode.guard);
                             }
                         }
                     }
@@ -579,14 +579,14 @@ public final class WorldSimulator {
                                 if (unit8 != null && unit8.canEmbark(unit)) {
                                     unit.executeOrder();
                                 } else {
-                                    if (unit.getOrderMode() == UnitOrderMode.b) {
-                                        unit.setOrderMode(UnitOrderMode.a);
+                                    if (unit.getOrderMode() == UnitOrderMode.rally) {
+                                        unit.setOrderMode(UnitOrderMode.guard);
                                     }
                                     unit.executeOrder();
                                 }
                             } else if (unit7 != null) {
-                                if (unit.getOrderMode() == UnitOrderMode.b) {
-                                    unit.setOrderMode(UnitOrderMode.a);
+                                if (unit.getOrderMode() == UnitOrderMode.rally) {
+                                    unit.setOrderMode(UnitOrderMode.guard);
                                 }
                                 unit.stopGuarding();
                                 unit.clearRally();
@@ -630,7 +630,7 @@ public final class WorldSimulator {
                         block195: {
                             object2 = (Unit)unitList.get(n10);
                             if ((((Unit)object2).getId() & n8) != n9) break block192;
-                            if (((Unit)object2).getOrderMode() != UnitOrderMode.d || ((Unit)object2).getGuardPositionOrNull() != null || !((Unit)object2).isCountZero() || !((Unit)object2).isDeployed()) break block193;
+                            if (((Unit)object2).getOrderMode() != UnitOrderMode.auto || ((Unit)object2).getGuardPositionOrNull() != null || !((Unit)object2).isCountZero() || !((Unit)object2).isDeployed()) break block193;
                             UnitPosition unitPosition = ((Unit)object2).getPosition();
                             if (unitPosition.getUnit() == null || unitPosition.getUnit().getPosition().getUnit() != null) break block194;
                             FogOfWar fogOfWar = ((Unit)object2).getOwner().getFogOfWar();
@@ -680,8 +680,8 @@ public final class WorldSimulator {
                         int n18 = 0;
                         while (n18 < unitList4.size()) {
                             Unit unit = (Unit)unitList4.get(n18);
-                            if (unit.getOrderMode() != UnitOrderMode.d && unit.isCountZero()) {
-                                unit.setOrderMode(UnitOrderMode.d);
+                            if (unit.getOrderMode() != UnitOrderMode.auto && unit.isCountZero()) {
+                                unit.setOrderMode(UnitOrderMode.auto);
                             }
                             ++n18;
                         }
@@ -919,7 +919,7 @@ public final class WorldSimulator {
             unit.setUnitGroup((UnitGroup)null);
         }
         unit.setHostedAuto(false);
-        unit.setOrderMode(UnitOrderMode.a);
+        unit.setOrderMode(UnitOrderMode.guard);
         unit.stopGuarding();
         unit.clearRally();
         unit.clearMoveTarget();

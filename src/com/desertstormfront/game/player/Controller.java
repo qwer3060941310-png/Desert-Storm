@@ -12,19 +12,19 @@ public enum Controller {
     AiHard("AI[i18n]: AI", Difficulty.Hard),
     AiExtreme("AI[i18n]: AI", Difficulty.Extreme);
 
-    private String f;
-    private Difficulty g;
+    private String controllerType;
+    private Difficulty difficulty;
 
     /*
      * WARNING - void declaration
      */
     private Controller(String var3_1, Difficulty var4_2) {
-        this.f = var3_1;
-        this.g = var4_2;
+        this.controllerType = var3_1;
+        this.difficulty = var4_2;
     }
 
     public final Difficulty getDifficulty() {
-        return this.g;
+        return this.difficulty;
     }
 
     public static final Controller fromDifficulty(Difficulty difficulty) {
@@ -40,7 +40,7 @@ public enum Controller {
     }
 
     public final String toString() {
-        return this.f;
+        return this.controllerType;
     }
 }
 

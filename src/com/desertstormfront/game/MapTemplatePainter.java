@@ -9,18 +9,18 @@ import com.desertstormfront.game.model.UnitList;
 import com.desertstormfront.world.TerrainGrid;
 
 strictfp final class MapTemplatePainter {
-    private World a;
+    private World world;
 
     MapTemplatePainter(World world) {
-        this.a = world;
+        this.world = world;
     }
 
     private UnitList paintTemplate(int i1, int i2, String[] stringArray) {
-        TerrainGrid terrainGrid = this.a.getTerrainGrid();
+        TerrainGrid terrainGrid = this.world.getTerrainGrid();
         UnitList unitList = new UnitList();
         int i6 = (stringArray.length - 1) / 2;
-        boolean i7 = this.a.getRandom().nextBoolean();
-        boolean i8 = this.a.getRandom().nextBoolean();
+        boolean i7 = this.world.getRandom().nextBoolean();
+        boolean i8 = this.world.getRandom().nextBoolean();
         int i9 = 0;
         while (i9 < i6) {
             int i10 = 0;
@@ -35,9 +35,9 @@ strictfp final class MapTemplatePainter {
                 char i14 = stringArray[2 * i9 + 1].charAt(4 * i10 + 2);
                 char i15 = stringArray[2 * i9 + 1].charAt(4 * i10 + 3);
                 if (i13 == ' ') {
-                    this.a.getMapDefinition().paintSite(this.a, i11, i12, i7, i8, i14, i15);
+                    this.world.getMapDefinition().paintSite(this.world, i11, i12, i7, i8, i14, i15);
                 } else {
-                    Unit unit = this.a.getMapDefinition().paintUnit(this.a, i11, i12, i7, i8, i13, i14, i15);
+                    Unit unit = this.world.getMapDefinition().paintUnit(this.world, i11, i12, i7, i8, i13, i14, i15);
                     if (unit != null) {
                         unitList.add(unit);
                     }

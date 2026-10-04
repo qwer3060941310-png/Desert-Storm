@@ -12,37 +12,37 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class MusicPlaylist {
-    private static float a = 0.5f;
-    private List b;
-    private boolean c;
-    private int d;
-    private Music e;
-    private float f;
+    private static float masterVolume = 0.5f;
+    private List tracks;
+    private boolean paused;
+    private int currentTrackIndex;
+    private Music currentMusic;
+    private float appliedVolume;
 
     public MusicPlaylist(GameFile gameFile) {
         this(Arrays.asList(gameFile));
     }
 
     public MusicPlaylist(List list) {
-        this.b = list;
-        this.c = true;
-        this.d = 0;
+        this.tracks = list;
+        this.paused = true;
+        this.currentTrackIndex = 0;
     }
 
     public static final void setMasterVolume(float f0) {
-        a = f0;
+        masterVolume = f0;
     }
 
     public final void shuffle() {
-        if (this.b != null) {
+        if (this.tracks != null) {
             int i1 = 0;
             while (i1 < 3) {
                 int i2 = 0;
-                while (i2 < this.b.size()) {
-                    int i3 = (int)(MathHelper.randomFloat() * (float)this.b.size());
-                    GameFile gameFile = (GameFile)this.b.get(i2);
-                    this.b.set(i2, (GameFile)this.b.get(i3));
-                    this.b.set(i3, gameFile);
+                while (i2 < this.tracks.size()) {
+                    int i3 = (int)(MathHelper.randomFloat() * (float)this.tracks.size());
+                    GameFile gameFile = (GameFile)this.tracks.get(i2);
+                    this.tracks.set(i2, (GameFile)this.tracks.get(i3));
+                    this.tracks.set(i3, gameFile);
                     ++i2;
                 }
                 ++i1;
@@ -51,11 +51,11 @@ public final class MusicPlaylist {
     }
 
     public final void resume() {
-        if (this.b.size() > 0) {
-            this.c = false;
-            if (this.e != null) {
+        if (this.tracks.size() > 0) {
+            this.paused = false;
+            if (this.currentMusic != null) {
                 try {
-                    this.e.play();
+                    this.currentMusic.play();
                 }
                 catch (Exception exception) {
                     OsfLog.info("Cannot play audio: " + exception);
@@ -66,10 +66,10 @@ public final class MusicPlaylist {
     }
 
     public final void pause() {
-        this.c = true;
-        if (this.e != null) {
+        this.paused = true;
+        if (this.currentMusic != null) {
             try {
-                this.e.pause();
+                this.currentMusic.pause();
             }
             catch (Exception exception) {
                 OsfLog.info("Cannot pause audio: " + exception);
@@ -79,64 +79,64 @@ public final class MusicPlaylist {
     }
 
     public final void update() {
-        if (!this.c) {
-            if (this.e == null) {
-                if (a > 0.0f) {
+        if (!this.paused) {
+            if (this.currentMusic == null) {
+                if (masterVolume > 0.0f) {
                     try {
-                        this.e = Gdx.audio.newMusic(((GameFile)this.b.get(this.d)).getFileHandle());
-                        this.e.setVolume(a);
-                        this.f = a;
-                        this.e.play();
+                        this.currentMusic = Gdx.audio.newMusic(((GameFile)this.tracks.get(this.currentTrackIndex)).getFileHandle());
+                        this.currentMusic.setVolume(masterVolume);
+                        this.appliedVolume = masterVolume;
+                        this.currentMusic.play();
                     }
                     catch (Exception exception) {
-                        OsfLog.info("Cannot load music: " + this.b.get(this.d));
-                        this.e = null;
-                        this.d = (this.d + 1) % this.b.size();
+                        OsfLog.info("Cannot load music: " + this.tracks.get(this.currentTrackIndex));
+                        this.currentMusic = null;
+                        this.currentTrackIndex = (this.currentTrackIndex + 1) % this.tracks.size();
                     }
                 }
-            } else if (!this.e.isPlaying()) {
+            } else if (!this.currentMusic.isPlaying()) {
                 try {
-                    this.e.stop();
-                    this.e.dispose();
+                    this.currentMusic.stop();
+                    this.currentMusic.dispose();
                 }
                 catch (Exception exception) {
-                    OsfLog.info("Cannot dispose music: " + this.b.get(this.d));
-                    this.e = null;
+                    OsfLog.info("Cannot dispose music: " + this.tracks.get(this.currentTrackIndex));
+                    this.currentMusic = null;
                 }
-                this.e = null;
-                this.d = (this.d + 1) % this.b.size();
+                this.currentMusic = null;
+                this.currentTrackIndex = (this.currentTrackIndex + 1) % this.tracks.size();
             }
         }
-        if (this.e != null && this.f != a) {
-            if (a == 0.0f) {
+        if (this.currentMusic != null && this.appliedVolume != masterVolume) {
+            if (masterVolume == 0.0f) {
                 try {
-                    this.e.stop();
-                    this.e.dispose();
+                    this.currentMusic.stop();
+                    this.currentMusic.dispose();
                 }
                 catch (Exception exception) {
                     OsfLog.info("Error closing music player: " + exception);
                     OsfLog.logException(exception);
                 }
-                this.e = null;
+                this.currentMusic = null;
             } else {
-                this.e.setVolume(a);
-                this.f = a;
+                this.currentMusic.setVolume(masterVolume);
+                this.appliedVolume = masterVolume;
             }
         }
     }
 
     public final void dispose() {
         this.pause();
-        if (this.e != null) {
+        if (this.currentMusic != null) {
             try {
-                this.e.stop();
-                this.e.dispose();
+                this.currentMusic.stop();
+                this.currentMusic.dispose();
             }
             catch (Exception exception) {
                 OsfLog.info("Error closing music player: " + exception);
                 OsfLog.logException(exception);
             }
-            this.e = null;
+            this.currentMusic = null;
         }
     }
 }

@@ -12,7 +12,7 @@ import com.noblemaster.lib.i18n.Messages;
 
 public strictfp final class SupremacyMode
 extends GameMode {
-    private float b;
+    private float structureRatio;
 
     public static final SupremacyMode create() {
         SupremacyMode supremacyMode = new SupremacyMode();
@@ -21,11 +21,11 @@ extends GameMode {
     }
 
     public final float getStructureRatio() {
-        return this.b;
+        return this.structureRatio;
     }
 
     public final void setStructureRatio(float f1) {
-        this.b = f1;
+        this.structureRatio = f1;
     }
 
     @Override
@@ -110,7 +110,7 @@ extends GameMode {
             }
             ++i4;
         }
-        return Math.round((float)i3 * this.b);
+        return Math.round((float)i3 * this.structureRatio);
     }
 }
 

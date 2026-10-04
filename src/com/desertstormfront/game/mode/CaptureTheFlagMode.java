@@ -11,9 +11,9 @@ import com.noblemaster.lib.i18n.Messages;
 
 public strictfp final class CaptureTheFlagMode
 extends GameMode {
-    private Unit b;
-    private float c;
-    private float d;
+    private Unit flag;
+    private float holdSeconds;
+    private float holdStartTime;
 
     public static final CaptureTheFlagMode create() {
         CaptureTheFlagMode captureTheFlagMode = new CaptureTheFlagMode();
@@ -22,39 +22,39 @@ extends GameMode {
     }
 
     public final Unit getFlag() {
-        return this.b;
+        return this.flag;
     }
 
     public final void setFlag(Unit unit) {
-        this.b = unit;
+        this.flag = unit;
     }
 
     public final float getHoldSeconds() {
-        return this.c;
+        return this.holdSeconds;
     }
 
     public final void setHoldSeconds(float f1) {
-        this.c = f1;
+        this.holdSeconds = f1;
     }
 
     public final float getHoldStartTime() {
-        return this.d;
+        return this.holdStartTime;
     }
 
     public final void setHoldStartTime(float f1) {
-        this.d = f1;
+        this.holdStartTime = f1;
     }
 
     @Override
     public final boolean isObjectiveComplete() {
-        return this.b.getOwner() != null && this.world.getGameTime() - this.d >= this.c;
+        return this.flag.getOwner() != null && this.world.getGameTime() - this.holdStartTime >= this.holdSeconds;
     }
 
     @Override
     public final PlayerList getPlayers() {
         PlayerList playerList = new PlayerList();
-        if (this.b.getOwner() != null) {
-            Player player = this.b.getOwner();
+        if (this.flag.getOwner() != null) {
+            Player player = this.flag.getOwner();
             PlayerList playerList2 = this.world.getPlayers();
             int i4 = 0;
             while (i4 < playerList2.size()) {
@@ -83,7 +83,7 @@ extends GameMode {
 
     @Override
     public final String getObjectiveText(Player player) {
-        return Messages.format("CaptureTheFlagGoalETC[i18n]: Hold the flag for {0} seconds.", (int)this.c);
+        return Messages.format("CaptureTheFlagGoalETC[i18n]: Hold the flag for {0} seconds.", (int)this.holdSeconds);
     }
 }
 

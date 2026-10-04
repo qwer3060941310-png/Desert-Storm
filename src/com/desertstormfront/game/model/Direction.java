@@ -13,36 +13,36 @@ public enum Direction {
     South(7, 0, -1, 4.712389f),
     SouthEast(0, 1, -1, 5.497787f);
 
-    private int i;
-    private int j;
-    private int k;
-    private float l;
+    private int index;
+    private int dx;
+    private int dy;
+    private float angle;
 
     /*
      * WARNING - Possible parameter corruption
      * WARNING - void declaration
      */
     private Direction(int var5_3, int var6_4, int var7_5, float var8_6) {
-        this.i = var5_3;
-        this.j = var6_4;
-        this.k = var7_5;
-        this.l = var8_6;
+        this.index = var5_3;
+        this.dx = var6_4;
+        this.dy = var7_5;
+        this.angle = var8_6;
     }
 
     public final int getIndex() {
-        return this.i;
+        return this.index;
     }
 
     public final int getDx() {
-        return this.j;
+        return this.dx;
     }
 
     public final int getDy() {
-        return this.k;
+        return this.dy;
     }
 
     public final float getAngle() {
-        return this.l;
+        return this.angle;
     }
 
     public final Direction getOpposite() {

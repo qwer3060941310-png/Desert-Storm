@@ -24,8 +24,8 @@ import java.util.ArrayList;
  */
 public strictfp final class AssignAirPlan
 extends UnitAssignPlanBase {
-    private int a;
-    private int b;
+    private int intentGroupIndex;
+    private int airUnitIndex;
 
     @Override
     public String getName() {
@@ -34,19 +34,19 @@ extends UnitAssignPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
-        this.b = 0;
+        this.intentGroupIndex = 0;
+        this.airUnitIndex = 0;
     }
 
     @Override
     public PlanResult run(PlanContext planContext) {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         IntentGroupList intentGroupList = planContext.getIntent().getGroupList();
-        if (this.a < intentGroupList.size()) {
+        if (this.intentGroupIndex < intentGroupList.size()) {
             Object object;
             Object object2;
             int n;
-            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.a);
+            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.intentGroupIndex);
             UnitList unitList = intentGroup.getUnits();
             UnitRequestList unitRequestList = intentGroup.getRequests();
             int n2 = 0;
@@ -93,11 +93,11 @@ extends UnitAssignPlanBase {
             } else {
                 n = 0;
             }
-            if (this.b < n) {
+            if (this.airUnitIndex < n) {
                 boolean bl = false;
                 if (n2 < n) {
                     Vec2[] vec2Array;
-                    UnitType unitType = (this.b & 1) == 0 ? mapDefinition.getUnitTypeSlots().getHelicopter() : mapDefinition.getUnitTypeSlots().getFighterPlane();
+                    UnitType unitType = (this.airUnitIndex & 1) == 0 ? mapDefinition.getUnitTypeSlots().getHelicopter() : mapDefinition.getUnitTypeSlots().getFighterPlane();
                     object = planContext.getAiContext().getUnassignedUnits();
                     Unit unit = null;
                     float f = Float.MAX_VALUE;
@@ -128,7 +128,7 @@ extends UnitAssignPlanBase {
                         }
                     }
                 }
-                this.b = bl ? ++this.b : n;
+                this.airUnitIndex = bl ? ++this.airUnitIndex : n;
                 return null;
             }
             if (n > 0) {
@@ -172,8 +172,8 @@ extends UnitAssignPlanBase {
                     }
                 }
             }
-            ++this.a;
-            this.b = 0;
+            ++this.intentGroupIndex;
+            this.airUnitIndex = 0;
             return null;
         }
         if (!intentGroupList.hasUnitOfType(mapDefinition.getUnitTypeSlots().getCarrier())) {

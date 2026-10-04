@@ -6,10 +6,10 @@ package com.desertstormfront.world;
 import com.desertstormfront.world.Neighbor;
 
 class NeighborTable {
-    private static Neighbor[] a = new Neighbor[16];
+    private static Neighbor[] table = new Neighbor[16];
 
     static /* synthetic */ Neighbor[] getTable() {
-        return a;
+        return table;
     }
 }
 

@@ -7,15 +7,15 @@ import com.desertstormfront.desktop.SystemHook$User32;
 import com.sun.jna.Native;
 
 public final class SystemHook {
-    private static boolean a = false;
+    private static boolean user32Loaded = false;
     private static SystemHook$User32 b;
     private static boolean c;
-    private static boolean d;
-    private static boolean e;
+    private static boolean windowsVersionDetected;
+    private static boolean windows8OrLater;
 
     static {
         c = false;
-        d = false;
+        windowsVersionDetected = false;
     }
 
     public static boolean isTabletMode() {
@@ -45,20 +45,20 @@ public final class SystemHook {
     }
 
     private static synchronized SystemHook$User32 getUser32() {
-        if (!a) {
+        if (!user32Loaded) {
             try {
                 b = (SystemHook$User32)Native.loadLibrary("user32", SystemHook$User32.class);
             }
             catch (Throwable throwable) {
                 System.out.println("Error obtaining user32 library: " + throwable);
             }
-            a = true;
+            user32Loaded = true;
         }
         return b;
     }
 
     private static synchronized void detectWindowsVersion() {
-        if (!d) {
+        if (!windowsVersionDetected) {
             String string = System.getProperty("os.name");
             String string2 = System.getProperty("os.version");
             int[] nArray = null;
@@ -79,14 +79,14 @@ public final class SystemHook {
             catch (Exception exception) {
                 nArray = new int[]{-1};
             }
-            e = string.toLowerCase().startsWith("win") && (nArray[0] > 6 || nArray[0] == 6 && nArray[1] >= 2);
-            d = true;
+            windows8OrLater = string.toLowerCase().startsWith("win") && (nArray[0] > 6 || nArray[0] == 6 && nArray[1] >= 2);
+            windowsVersionDetected = true;
         }
     }
 
     private static boolean isWindows8OrLater() {
         SystemHook.detectWindowsVersion();
-        return e;
+        return windows8OrLater;
     }
 }
 

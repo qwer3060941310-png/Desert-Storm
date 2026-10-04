@@ -10,9 +10,9 @@ import com.noblemaster.lib.io.GameFile;
 import com.noblemaster.lib.log.OsfLog;
 
 public final class AudioClip {
-    private static float a = 1.0f;
-    private Sound b;
-    private Music c;
+    private static float masterVolume = 1.0f;
+    private Sound sound;
+    private Music music;
 
     public AudioClip(GameFile gameFile) {
         this(gameFile, true);
@@ -21,50 +21,50 @@ public final class AudioClip {
     public AudioClip(GameFile gameFile, boolean bl) {
         if (bl) {
             try {
-                this.b = Gdx.audio.newSound(gameFile.getFileHandle());
+                this.sound = Gdx.audio.newSound(gameFile.getFileHandle());
             }
             catch (Exception exception) {
                 OsfLog.info("Cannot create sound: " + exception);
                 OsfLog.logException(exception);
-                this.b = null;
+                this.sound = null;
             }
-            this.c = null;
+            this.music = null;
         } else {
-            this.b = null;
+            this.sound = null;
             try {
-                this.c = Gdx.audio.newMusic(gameFile.getFileHandle());
-                this.c.setLooping(false);
+                this.music = Gdx.audio.newMusic(gameFile.getFileHandle());
+                this.music.setLooping(false);
             }
             catch (Exception exception) {
                 OsfLog.info("Cannot create music: " + exception);
                 OsfLog.logException(exception);
-                this.c = null;
+                this.music = null;
             }
         }
     }
 
     public static final void setMasterVolume(float f0) {
-        a = f0;
+        masterVolume = f0;
     }
 
     public final void play() {
-        this.play(a);
+        this.play(masterVolume);
     }
 
     public final void play(float f1) {
         if (f1 > 0.0f) {
-            if (this.b != null) {
+            if (this.sound != null) {
                 try {
-                    this.b.play(f1);
+                    this.sound.play(f1);
                 }
                 catch (Exception exception) {
                     OsfLog.info("Cannot play sound: " + exception);
                     OsfLog.logException(exception);
                 }
-            } else if (this.c != null) {
+            } else if (this.music != null) {
                 try {
-                    this.c.setVolume(f1);
-                    this.c.play();
+                    this.music.setVolume(f1);
+                    this.music.play();
                 }
                 catch (Exception exception) {
                     OsfLog.info("Cannot play music: " + exception);
@@ -75,26 +75,26 @@ public final class AudioClip {
     }
 
     public final void dispose() {
-        if (this.b != null) {
+        if (this.sound != null) {
             try {
-                this.b.stop();
-                this.b.dispose();
+                this.sound.stop();
+                this.sound.dispose();
             }
             catch (Exception exception) {
                 OsfLog.info("Cannot dispose sound: " + exception);
                 OsfLog.logException(exception);
             }
-            this.b = null;
-        } else if (this.c != null) {
+            this.sound = null;
+        } else if (this.music != null) {
             try {
-                this.c.stop();
-                this.c.dispose();
+                this.music.stop();
+                this.music.dispose();
             }
             catch (Exception exception) {
                 OsfLog.info("Cannot dispose music: " + exception);
                 OsfLog.logException(exception);
             }
-            this.c = null;
+            this.music = null;
         }
     }
 }

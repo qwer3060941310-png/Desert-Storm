@@ -4,30 +4,30 @@
 package com.desertstormfront.game.player;
 
 public strictfp final class Faction {
-    private int a;
-    private String b;
-    private String c;
+    private int factionId;
+    private String displayName;
+    private String key;
 
     public Faction(int i1, String string, String string2) {
-        this.a = i1;
-        this.b = string;
-        this.c = string2;
+        this.factionId = i1;
+        this.displayName = string;
+        this.key = string2;
     }
 
     public final int getId() {
-        return this.a;
+        return this.factionId;
     }
 
     public final String getName() {
-        return this.b;
+        return this.displayName;
     }
 
     public final String getKey() {
-        return this.c;
+        return this.key;
     }
 
     public final String toString() {
-        return this.b;
+        return this.displayName;
     }
 }
 

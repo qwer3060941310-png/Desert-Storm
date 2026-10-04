@@ -23,11 +23,11 @@ import com.desertstormfront.world.Vec2;
  */
 public strictfp final class MoveToTargetPlan
 extends MonitorPlanBase {
-    private int a;
+    private int phase;
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.phase = 0;
     }
 
     @Override
@@ -41,20 +41,20 @@ extends MonitorPlanBase {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         Intent intent = planContext.getIntent();
         IntentGroupList intentGroupList = intent.getGroupList();
-        if (this.a == 0) {
+        if (this.phase == 0) {
             n = 0;
             while (n < intentGroupList.size()) {
-                ((IntentGroup)intentGroupList.get(n)).setMode(IntentGroupMode.a);
+                ((IntentGroup)intentGroupList.get(n)).setMode(IntentGroupMode.hold);
                 ++n;
             }
-            this.a = 1;
+            this.phase = 1;
         }
-        if (this.a == 1) {
+        if (this.phase == 1) {
             Vec2 vec2 = intent.getTargetPosition();
             int n2 = 0;
             while (n2 < intentGroupList.size()) {
                 IntentGroup intentGroup = (IntentGroup)intentGroupList.get(n2);
-                if (intentGroup.getMode() == IntentGroupMode.a) {
+                if (intentGroup.getMode() == IntentGroupMode.hold) {
                     boolean i8 = false;
                     float f9 = 0.0f;
                     float f10 = 0.0f;
@@ -179,7 +179,7 @@ extends MonitorPlanBase {
                     }
                     if (i8) {
                         intentGroup.setTargetPosition(f9, f10);
-                        intentGroup.setMode(IntentGroupMode.b);
+                        intentGroup.setMode(IntentGroupMode.advance);
                         intentGroup.setHasMoveOrder(true);
                     } else {
                         intentGroupList.remove(n2);
@@ -188,7 +188,7 @@ extends MonitorPlanBase {
                 }
                 ++n2;
             }
-            this.a = 2;
+            this.phase = 2;
             return null;
         }
         n = 0;

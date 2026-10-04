@@ -9,21 +9,21 @@ import com.desertstormfront.ui.Widget;
 
 class ListBoxListener
 implements ActionListener {
-    final /* synthetic */ ListBox a;
+    final /* synthetic */ ListBox enclosingInstance;
 
     ListBoxListener(ListBox listBox) {
-        this.a = listBox;
+        this.enclosingInstance = listBox;
     }
 
     @Override
     public void onAction(Widget widget) {
         int i2 = (Integer)widget.getData();
         if (i2 == 0) {
-            this.a.setSelectedIndex(ListBox.getSelectedIndex(this.a) - 1);
+            this.enclosingInstance.setSelectedIndex(ListBox.getSelectedIndex(this.enclosingInstance) - 1);
         } else {
-            this.a.setSelectedIndex(ListBox.getSelectedIndex(this.a) + 1);
+            this.enclosingInstance.setSelectedIndex(ListBox.getSelectedIndex(this.enclosingInstance) + 1);
         }
-        ListBox.setChanged(this.a, true);
+        ListBox.setChanged(this.enclosingInstance, true);
     }
 }
 

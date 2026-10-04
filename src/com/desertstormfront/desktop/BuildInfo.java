@@ -7,32 +7,32 @@ import com.noblemaster.lib.data.DateTime;
 import com.noblemaster.lib.data.Version;
 
 public final class BuildInfo {
-    private static String a = "1.0.544";
-    private static String b = "20161123.1659";
-    private static String c = "dsf";
+    private static String version = "1.0.544";
+    private static String buildDate = "20161123.1659";
+    private static String productCode = "dsf";
 
     static {
-        if (a.startsWith("@")) {
-            a = "0.0.0";
+        if (version.startsWith("@")) {
+            version = "0.0.0";
         }
-        if (b.startsWith("@")) {
-            b = new DateTime().formatUtc("{yyyy}{MM}{dd}.{hh}{mm}");
+        if (buildDate.startsWith("@")) {
+            buildDate = new DateTime().formatUtc("{yyyy}{MM}{dd}.{hh}{mm}");
         }
-        if (c.startsWith("@")) {
-            c = null;
+        if (productCode.startsWith("@")) {
+            productCode = null;
         }
     }
 
     public static Version getVersion() {
-        return new Version(a);
+        return new Version(version);
     }
 
     public static DateTime getBuildDate() {
-        return DateTime.parse("{yyyy}{MM}{dd}.{hh}{mm}", b);
+        return DateTime.parse("{yyyy}{MM}{dd}.{hh}{mm}", buildDate);
     }
 
     public static String getProductCode() {
-        return c;
+        return productCode;
     }
 }
 

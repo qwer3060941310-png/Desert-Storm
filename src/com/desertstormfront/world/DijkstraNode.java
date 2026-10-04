@@ -4,18 +4,18 @@
 package com.desertstormfront.world;
 
 strictfp final class DijkstraNode {
-    private final int a;
-    private final int b;
-    private DijkstraNode c;
-    private int d;
+    private final int x;
+    private final int y;
+    private DijkstraNode next;
+    private int cost;
 
     private DijkstraNode() {
         this(0, 0);
     }
 
     private DijkstraNode(int i1, int i2) {
-        this.a = i1;
-        this.b = i2;
+        this.x = i1;
+        this.y = i2;
     }
 
     /* synthetic */ DijkstraNode(DijkstraNode dijkstraNode) {
@@ -23,15 +23,15 @@ strictfp final class DijkstraNode {
     }
 
     static /* synthetic */ DijkstraNode getNext(DijkstraNode dijkstraNode) {
-        return dijkstraNode.c;
+        return dijkstraNode.next;
     }
 
     static /* synthetic */ int getCost(DijkstraNode dijkstraNode) {
-        return dijkstraNode.d;
+        return dijkstraNode.cost;
     }
 
     static /* synthetic */ void setNext(DijkstraNode dijkstraNode, DijkstraNode dijkstraNode2) {
-        dijkstraNode.c = dijkstraNode2;
+        dijkstraNode.next = dijkstraNode2;
     }
 
     /* synthetic */ DijkstraNode(int i1, int i2, DijkstraNode dijkstraNode) {
@@ -39,15 +39,15 @@ strictfp final class DijkstraNode {
     }
 
     static /* synthetic */ void setCost(DijkstraNode dijkstraNode, int i1) {
-        dijkstraNode.d = i1;
+        dijkstraNode.cost = i1;
     }
 
     static /* synthetic */ int getY(DijkstraNode dijkstraNode) {
-        return dijkstraNode.b;
+        return dijkstraNode.y;
     }
 
     static /* synthetic */ int getX(DijkstraNode dijkstraNode) {
-        return dijkstraNode.a;
+        return dijkstraNode.x;
     }
 }
 

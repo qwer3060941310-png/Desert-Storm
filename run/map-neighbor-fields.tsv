@@ -1,0 +1,7 @@
+﻿# Neighbor enum fields - names taken from existing getters (getDx/getDy/getEdgeOffsetX/Y/isValid/getIndex).
+com.desertstormfront.world.Neighbor	F	k	I	dx
+com.desertstormfront.world.Neighbor	F	l	I	dy
+com.desertstormfront.world.Neighbor	F	m	F	edgeOffsetX
+com.desertstormfront.world.Neighbor	F	n	F	edgeOffsetY
+com.desertstormfront.world.Neighbor	F	o	Z	valid
+com.desertstormfront.world.Neighbor	F	p	I	index

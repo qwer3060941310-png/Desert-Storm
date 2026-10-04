@@ -30,6 +30,37 @@
       "D_": 5.0,
       "H_": 0,
       "I_": false
+    },
+    {
+      "_comment": "Demo custom unit: fast light recon vehicle (example). Keys follow UnitType field letters; see 16_数据外置与Mod加载.md.",
+      "d": "ReconDrone[i18n]: Recon Drone",
+      "e": "RECON_DRONE",
+      "f": "R",
+      "g": 80,
+      "h": false,
+      "i": "Base",
+      "j": "Ground",
+      "k": 0.2,
+      "l": 0.25,
+      "m": 0.35,
+      "n": 0.0,
+      "o": false,
+      "p": true,
+      "r": "Shell",
+      "s": 0.15,
+      "t": 0.4,
+      "u": 0,
+      "v": 1.0,
+      "w": false,
+      "x": false,
+      "y": false,
+      "z": false,
+      "A_": false,
+      "B_": 1,
+      "C_": 2,
+      "D_": 6.0,
+      "H_": 0,
+      "I_": false
     }
   ]
 }

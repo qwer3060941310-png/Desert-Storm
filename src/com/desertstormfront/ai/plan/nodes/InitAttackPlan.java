@@ -25,9 +25,9 @@ import java.util.List;
  */
 public strictfp final class InitAttackPlan
 extends ActionPlanNode {
-    private int a;
-    private UnitList b = new UnitList();
-    private List c = new ArrayList();
+    private int initialized;
+    private UnitList targetUnits = new UnitList();
+    private List targetScores = new ArrayList();
 
     @Override
     public String getName() {
@@ -36,14 +36,14 @@ extends ActionPlanNode {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.initialized = 0;
     }
 
     @Override
     public PlanResult run(PlanContext planContext) {
-        if (this.a == 0) {
-            this.b.clear();
-            this.c.clear();
+        if (this.initialized == 0) {
+            this.targetUnits.clear();
+            this.targetScores.clear();
             Unit unit = planContext.getAiContext().getGameMode() instanceof CaptureTheFlagMode ? ((CaptureTheFlagMode)planContext.getAiContext().getGameMode()).getFlag() : null;
             UnitList unitList = planContext.getAiContext().collectVisibleEnemyUnits();
             UnitList unitList2 = planContext.getAiContext().getOwnUnits();
@@ -67,21 +67,21 @@ extends ActionPlanNode {
                     }
                     n2 -= i9;
                     n3 = 0;
-                    while (n3 < this.b.size() && (Integer)this.c.get(n3) > n2) {
+                    while (n3 < this.targetUnits.size() && (Integer)this.targetScores.get(n3) > n2) {
                         ++n3;
                     }
-                    this.b.add(n3, unit2);
-                    this.c.add(n3, n2);
+                    this.targetUnits.add(n3, unit2);
+                    this.targetScores.add(n3, n2);
                 }
                 ++n;
             }
-            this.a = 1;
+            this.initialized = 1;
             return null;
         }
         IntentList intentList = planContext.getAiContext().getIntents();
-        int n = this.b.size() == 0 ? 0 : (intentList.count(IntentType.Attack) - 1) / this.b.size() + 1;
-        while (this.b.size() > 0) {
-            Unit unit = (Unit)this.b.remove(0);
+        int n = this.targetUnits.size() == 0 ? 0 : (intentList.count(IntentType.Attack) - 1) / this.targetUnits.size() + 1;
+        while (this.targetUnits.size() > 0) {
+            Unit unit = (Unit)this.targetUnits.remove(0);
             if (intentList.countTargeting(IntentType.Attack, unit) >= n) continue;
             UnitType unitType = unit.getUnitType();
             UnitPosition unitPosition = unit.getPosition();

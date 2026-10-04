@@ -20,8 +20,8 @@ import java.util.List;
 
 public final class NationSelectDialog
 extends MessageDialog {
-    private List a;
-    private List b;
+    private List nationList;
+    private List teamList;
 
     public NationSelectDialog(PlayerList playerList) {
         this(playerList, null);
@@ -30,8 +30,8 @@ extends MessageDialog {
     public NationSelectDialog(PlayerList playerList, String[] stringArray) {
         super(Messages.getFallback("SelectNation[i18n]: Select Nation"), true);
         boolean i3 = GameConfig.isDarkTheme();
-        this.a = new ArrayList();
-        this.b = new ArrayList();
+        this.nationList = new ArrayList();
+        this.teamList = new ArrayList();
         ButtonStyle buttonStyle = new ButtonStyle(new int[]{1358, 1261, 1164, 1067}, new int[]{51, 51, 51, 51}, 96, 96);
         int i5 = 0;
         while (i5 < playerList.size()) {
@@ -49,13 +49,13 @@ extends MessageDialog {
             label.setMaxWidth(textureRegion.width + 32);
             label.setAlign(Align.CENTER);
             this.addChild(label);
-            this.a.add(label);
+            this.nationList.add(label);
             Button button = new Button(buttonStyle);
             button.setData(i5);
             button.setX(f6 - (float)(buttonStyle.width / 2) + 1.0f);
             button.setY(f7 - (float)(buttonStyle.height / 2) + 1.0f);
             this.addChild(button);
-            this.b.add(button);
+            this.teamList.add(button);
             ++i5;
         }
         this.setPlayers(playerList, stringArray);
@@ -72,11 +72,11 @@ extends MessageDialog {
                 string = stringArray[i4];
             }
             if (string != null) {
-                ((Label)this.a.get(i4)).setText(String.valueOf(string) + "\n" + (player.getTeam() != null ? (i3 ? Messages.get(player.getTeam().getName()) : Messages.getFallback(player.getTeam().getName())) : ""));
-                ((Button)this.b.get(i4)).setEnabled(false);
+                ((Label)this.nationList.get(i4)).setText(String.valueOf(string) + "\n" + (player.getTeam() != null ? (i3 ? Messages.get(player.getTeam().getName()) : Messages.getFallback(player.getTeam().getName())) : ""));
+                ((Button)this.teamList.get(i4)).setEnabled(false);
             } else {
-                ((Label)this.a.get(i4)).setText("<open>\n" + (player.getTeam() != null ? (i3 ? Messages.get(player.getTeam().getName()) : Messages.getFallback(player.getTeam().getName())) : ""));
-                ((Button)this.b.get(i4)).setEnabled(true);
+                ((Label)this.nationList.get(i4)).setText("<open>\n" + (player.getTeam() != null ? (i3 ? Messages.get(player.getTeam().getName()) : Messages.getFallback(player.getTeam().getName())) : ""));
+                ((Button)this.teamList.get(i4)).setEnabled(true);
             }
             ++i4;
         }

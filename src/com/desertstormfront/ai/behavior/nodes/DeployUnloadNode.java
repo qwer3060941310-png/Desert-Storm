@@ -20,7 +20,7 @@ import com.noblemaster.lib.log.OsfLog;
  */
 public strictfp final class DeployUnloadNode
 extends ActionNode {
-    private static final int[][] a;
+    private static final int[][] deployOffsets;
 
     static {
         int[][] nArrayArray = new int[25][];
@@ -65,7 +65,7 @@ extends ActionNode {
         nArray8[0] = -2;
         nArrayArray[23] = nArray8;
         nArrayArray[24] = new int[]{-2, 1};
-        a = nArrayArray;
+        deployOffsets = nArrayArray;
     }
 
     @Override
@@ -89,9 +89,9 @@ extends ActionNode {
                 int i12 = 0;
                 int i13 = 0;
                 int n = 1;
-                while (n < a.length) {
-                    int n2 = i10 + a[n][0];
-                    int i16 = i11 + a[n][1];
+                while (n < deployOffsets.length) {
+                    int n2 = i10 + deployOffsets[n][0];
+                    int i16 = i11 + deployOffsets[n][1];
                     if (aIContext.isInsideGrid((float)n2, (float)i16) && aIContext.hasPathForDomain(Domain.Ground, i10, i11, n2, i16)) {
                         i12 = n;
                         if (i13 >= i9) break;
@@ -99,8 +99,8 @@ extends ActionNode {
                     }
                     ++n;
                 }
-                float f = (float)(i10 + a[i12][0]) + 0.5f;
-                float f2 = (float)(i11 + a[i12][1]) + 0.5f;
+                float f = (float)(i10 + deployOffsets[i12][0]) + 0.5f;
+                float f2 = (float)(i11 + deployOffsets[i12][1]) + 0.5f;
                 unitBlackboard.moveUnitTo(f, f2);
             } else if (unitType == mapDefinition.getUnitTypeSlots().getAirTransport()) {
                 unitBlackboard.moveUnitTo(intentGroup.getTargetPosition().getX(), intentGroup.getTargetPosition().getY());

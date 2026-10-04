@@ -17,48 +17,48 @@ public enum Neighbor {
     East(1, 0),
     NorthEast(1, 1);
 
-    private int k;
-    private int l;
-    private float m;
-    private float n;
-    private boolean o;
-    private int p;
+    private int dx;
+    private int dy;
+    private float edgeOffsetX;
+    private float edgeOffsetY;
+    private boolean valid;
+    private int index;
 
     /*
      * WARNING - void declaration
      */
     private Neighbor(int var3_1, int var4_2) {
-        this.k = var3_1;
-        this.l = var4_2;
-        this.m = var3_1 == -1 ? 0.1f : (var3_1 == 1 ? 0.9f : 0.5f);
-        this.n = var4_2 == -1 ? 0.1f : (var4_2 == 1 ? 0.9f : 0.5f);
-        this.o = var3_1 != Integer.MAX_VALUE && var4_2 != Integer.MAX_VALUE;
-        this.p = this.o ? Neighbor.toIndex((int)var3_1, (int)var4_2) : 0;
-        NeighborTable.getTable()[this.p] = this;
+        this.dx = var3_1;
+        this.dy = var4_2;
+        this.edgeOffsetX = var3_1 == -1 ? 0.1f : (var3_1 == 1 ? 0.9f : 0.5f);
+        this.edgeOffsetY = var4_2 == -1 ? 0.1f : (var4_2 == 1 ? 0.9f : 0.5f);
+        this.valid = var3_1 != Integer.MAX_VALUE && var4_2 != Integer.MAX_VALUE;
+        this.index = this.valid ? Neighbor.toIndex((int)var3_1, (int)var4_2) : 0;
+        NeighborTable.getTable()[this.index] = this;
     }
 
     public final int getDx() {
-        return this.k;
+        return this.dx;
     }
 
     public final int getDy() {
-        return this.l;
+        return this.dy;
     }
 
     public final float getEdgeOffsetX() {
-        return this.m;
+        return this.edgeOffsetX;
     }
 
     public final float getEdgeOffsetY() {
-        return this.n;
+        return this.edgeOffsetY;
     }
 
     public final boolean isValid() {
-        return this.o;
+        return this.valid;
     }
 
     final int getIndex() {
-        return this.p;
+        return this.index;
     }
 
     private static final int toIndex(int i0, int i1) {
@@ -69,7 +69,7 @@ public enum Neighbor {
         return NeighborTable.getTable()[i0];
     }
 
-    public static final Neighbor of(int i0, int i1) {
+    public static final Neighbor fromDelta(int i0, int i1) {
         return NeighborTable.getTable()[Neighbor.toIndex(i0, i1)];
     }
 }

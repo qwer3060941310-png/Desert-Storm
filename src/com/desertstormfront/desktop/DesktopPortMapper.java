@@ -10,16 +10,16 @@ import java.io.IOException;
 
 class DesktopPortMapper
 implements PortMappingCallback {
-    final /* synthetic */ DesktopApplication a;
+    final /* synthetic */ DesktopApplication application;
 
     DesktopPortMapper(DesktopApplication desktopApplication) {
-        this.a = desktopApplication;
+        this.application = desktopApplication;
     }
 
     @Override
     public String mapPort(String string, int i2) {
         try {
-            return UPnPMapper.mapPort(string, this.a.getAddressProvider().getLocalAddress(), i2);
+            return UPnPMapper.mapPort(string, this.application.getAddressProvider().getLocalAddress(), i2);
         }
         catch (IOException iOException) {
             throw new RuntimeException(iOException);

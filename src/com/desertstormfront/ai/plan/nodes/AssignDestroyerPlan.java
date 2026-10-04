@@ -21,8 +21,8 @@ import com.desertstormfront.world.Vec2;
  */
 public strictfp final class AssignDestroyerPlan
 extends UnitAssignPlanBase {
-    private int a;
-    private int b;
+    private int intentGroupIndex;
+    private int assignedCount;
 
     @Override
     public String getName() {
@@ -31,19 +31,19 @@ extends UnitAssignPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
-        this.b = 0;
+        this.intentGroupIndex = 0;
+        this.assignedCount = 0;
     }
 
     @Override
     public PlanResult run(PlanContext planContext) {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         IntentGroupList intentGroupList = planContext.getIntent().getGroupList();
-        if (this.a < intentGroupList.size()) {
+        if (this.intentGroupIndex < intentGroupList.size()) {
             Object object;
             int n;
             int i10;
-            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.a);
+            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.intentGroupIndex);
             UnitList unitList = intentGroup.getUnits();
             UnitRequestList unitRequestList = intentGroup.getRequests();
             Domain domain = intentGroup.getDomain();
@@ -88,13 +88,13 @@ extends UnitAssignPlanBase {
             } else {
                 i10 = 0;
             }
-            if (this.b < i10) {
+            if (this.assignedCount < i10) {
                 n = 0;
                 if (i9 < i10 && (object = this.findUnitForType(planContext, mapDefinition.getUnitTypeSlots().getGunboat(), vec2)) != null) {
                     i9 += planContext.getAiContext().claimUnits(unitList, (Unit)object);
                     n = 1;
                 }
-                this.b = n != 0 ? ++this.b : i10;
+                this.assignedCount = n != 0 ? ++this.assignedCount : i10;
             } else {
                 Unit unit = this.findUnitForDomain(planContext, Domain.Water, vec2, mapDefinition.getUnitTypeSlots().getGunboat().getProducer());
                 if (unit != null) {
@@ -108,11 +108,11 @@ extends UnitAssignPlanBase {
                         ++n2;
                     }
                 }
-                ++this.a;
-                this.b = 0;
+                ++this.intentGroupIndex;
+                this.assignedCount = 0;
             }
         }
-        if (this.a >= intentGroupList.size()) {
+        if (this.intentGroupIndex >= intentGroupList.size()) {
             return PlanResult.SUCCESS;
         }
         return null;

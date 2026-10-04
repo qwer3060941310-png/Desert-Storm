@@ -1,0 +1,85 @@
+﻿# Batch 7 fields (F) - final non-lib batch. Evidence from code-explorer: 50 named, 34 blank (no usage).
+com.desertstormfront.screen.GameScreen	F	b	I	
+com.desertstormfront.screen.GameScreen	F	c	F	
+com.desertstormfront.screen.GameScreen	F	d	F	
+com.desertstormfront.screen.GameScreen	F	w	J	
+com.desertstormfront.screen.GameScreen	F	L	F	
+com.desertstormfront.screen.GameScreen	F	M	F	
+com.desertstormfront.screen.GameScreen	F	N	F	
+com.desertstormfront.screen.GameScreen	F	ae	F	
+com.desertstormfront.screen.GameScreen	F	aC	S	
+com.desertstormfront.screen.GameScreen	F	bJ	I	
+com.desertstormfront.screen.GameScreen	F	cl	J	
+com.desertstormfront.screen.GameScreen	F	cp	[I	
+com.desertstormfront.screen.GameScreen	F	cq	[I	
+com.desertstormfront.screen.GameScreen	F	cr	[I	
+com.desertstormfront.screen.GameScreen	F	cs	[I	
+com.desertstormfront.screen.ZoomButtonListener	F	a	Lcom/desertstormfront/screen/GameScreen;	enclosingInstance
+com.desertstormfront.screen.UnitPanelListener	F	a	Lcom/desertstormfront/screen/GameScreen;	enclosingInstance
+com.desertstormfront.screen.SquadBarListener	F	a	Lcom/desertstormfront/screen/GameScreen;	enclosingInstance
+com.desertstormfront.ui.ShaderProgram	F	a	I	
+com.desertstormfront.ui.ShaderProgram	F	b	I	
+com.desertstormfront.ui.ShaderProgram	F	c	I	
+com.desertstormfront.ui.hud.UnitPanelBase	F	i	[Lcom/desertstormfront/ui/TextureRegion;	commandIcons
+com.desertstormfront.ui.hud.GroupBar	F	b	[Lcom/desertstormfront/ui/ButtonStyle;	buttonStyles
+com.desertstormfront.ui.hud.TimeStatusBar	F	a	Lcom/desertstormfront/ui/Label;	timeLabel
+com.desertstormfront.ui.hud.TimeStatusBar	F	b	Lcom/desertstormfront/ui/Label;	captionLabel
+com.desertstormfront.ui.hud.SquadPanel	F	i	[Lcom/desertstormfront/ui/TextureRegion;	squadSlotIcons
+com.desertstormfront.ui.hud.SquadPanel	F	m	[Lcom/desertstormfront/game/model/UnitType;	squadUnitTypes
+com.desertstormfront.ui.hud.SingleUnitPanel	F	k	Ljava/util/List;	statWidgets
+com.desertstormfront.ui.hud.SingleUnitPanel	F	l	J	
+com.desertstormfront.ui.hud.ScoreDialog	F	m	Lcom/desertstormfront/ui/Image;	
+com.desertstormfront.ui.hud.ScoreDialog	F	n	Lcom/desertstormfront/ui/Image;	
+com.desertstormfront.ui.hud.ScoreDialog	F	o	Lcom/desertstormfront/ui/Image;	
+com.desertstormfront.ui.hud.NationSelectDialog	F	a	Ljava/util/List;	nationList
+com.desertstormfront.ui.hud.NationSelectDialog	F	b	Ljava/util/List;	teamList
+com.desertstormfront.ui.hud.MinimapRenderer	F	v	I	minimapWidth
+com.desertstormfront.ui.hud.MinimapRenderer	F	w	I	minimapHeight
+com.desertstormfront.ui.hud.GuiAssets	F	o	Lcom/desertstormfront/ui/CheckboxStyle;	checkboxStyle
+com.desertstormfront.ui.ListBoxListener	F	a	Lcom/desertstormfront/ui/ListBox;	enclosingInstance
+com.desertstormfront.world.TerrainGrid	F	c	[Z	blockedGrid
+com.desertstormfront.world.TerrainGrid	F	d	I	gridWidth
+com.desertstormfront.world.TerrainGrid	F	e	I	gridHeight
+com.desertstormfront.world.TerrainGrid	F	g	[Lcom/desertstormfront/world/Vec2;	tileCenters
+com.desertstormfront.world.TerrainGrid	F	i	[Lcom/desertstormfront/world/Vec2;	renderPositions
+com.desertstormfront.world.TerrainGrid	F	j	[Lcom/desertstormfront/world/Vec2;	renderPositionsAlt
+com.desertstormfront.world.TerrainGrid	F	k	[[Lcom/desertstormfront/world/Vec2;	tileRenderLists
+com.desertstormfront.world.TerrainGrid	F	l	[I	domainSwitchMap
+com.desertstormfront.ai.intent.IntentGroup	F	a	[Lcom/desertstormfront/game/model/Domain;	domains
+com.desertstormfront.ai.intent.AIContext	F	d	Lcom/desertstormfront/game/model/UnitList;	
+com.desertstormfront.ai.intent.AIContext	F	i	Lcom/desertstormfront/game/model/UnitList;	visibleEnemyBuffer
+com.desertstormfront.ai.intent.AIContext	F	l	Lcom/desertstormfront/game/model/UnitList;	
+com.desertstormfront.ai.intent.AIContext	F	n	I	
+com.desertstormfront.map.TsfRuleset	F	a	Lcom/desertstormfront/game/player/FactionList;	nations
+com.desertstormfront.map.TsfRuleset	F	b	Lcom/desertstormfront/game/player/FactionList;	teams
+com.desertstormfront.map.MapDefinition	F	a	Ljava/util/Map;	
+com.desertstormfront.map.DsfRuleset	F	b	Lcom/desertstormfront/game/player/FactionList;	nations
+com.desertstormfront.map.DsfRuleset	F	c	Lcom/desertstormfront/game/player/FactionList;	teams
+com.desertstormfront.desktop.SystemHook	F	b	Lcom/desertstormfront/desktop/SystemHook$User32;	user32Library
+com.desertstormfront.desktop.SystemHook	F	c	Z	
+com.desertstormfront.game.player.UnitGroupSet	F	a	Ljava/util/List;	unitGroups
+com.desertstormfront.game.player.UnitGroup	F	a	I	groupId
+com.desertstormfront.game.player.UnitGroup	F	b	Lcom/desertstormfront/game/model/UnitList;	units
+com.desertstormfront.game.player.Team	F	e	Ljava/lang/String;	teamName
+com.desertstormfront.game.player.Team	F	f	Ljava/lang/String;	teamKey
+com.desertstormfront.game.player.Player	F	c	J	
+com.desertstormfront.game.player.Player	F	h	J	incomePerBuilding
+com.desertstormfront.game.player.Player	F	n	I	
+com.desertstormfront.game.player.Controller	F	f	Ljava/lang/String;	controllerType
+com.desertstormfront.game.player.Controller	F	g	Lcom/desertstormfront/game/player/Difficulty;	difficulty
+com.desertstormfront.game.player.Faction	F	a	I	factionId
+com.desertstormfront.game.player.Faction	F	b	Ljava/lang/String;	displayName
+com.desertstormfront.game.player.Faction	F	c	Ljava/lang/String;	key
+com.desertstormfront.game.player.Difficulty	F	e	Ljava/lang/String;	name
+com.desertstormfront.game.model.UnitType	F	p	Z	
+com.desertstormfront.game.MapTemplatePainter	F	a	Lcom/desertstormfront/game/World;	world
+com.desertstormfront.game.mode.AnnihilationMode	F	b	J	requiredHealth
+com.desertstormfront.game.mode.EscortMode	F	b	Lcom/desertstormfront/game/player/PlayerList;	players
+com.desertstormfront.game.mode.EscortMode	F	c	I	truckLimit
+com.desertstormfront.game.mode.EscortMode	F	d	Lcom/desertstormfront/world/Vec2;	targetPosition
+com.desertstormfront.game.mode.SurvivalMode	F	b	Lcom/desertstormfront/game/player/PlayerList;	survivors
+com.desertstormfront.game.mode.SurvivalMode	F	c	I	baseStationCount
+com.desertstormfront.game.mode.SupremacyMode	F	b	F	structureRatio
+com.desertstormfront.game.mode.CaptureTheFlagMode	F	b	Lcom/desertstormfront/game/model/Unit;	flag
+com.desertstormfront.game.mode.CaptureTheFlagMode	F	c	F	holdSeconds
+com.desertstormfront.game.mode.CaptureTheFlagMode	F	d	F	holdStartTime

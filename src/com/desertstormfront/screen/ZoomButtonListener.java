@@ -9,37 +9,37 @@ import com.desertstormfront.ui.Widget;
 
 class ZoomButtonListener
 implements ActionListener {
-    final /* synthetic */ GameScreen a;
+    final /* synthetic */ GameScreen enclosingInstance;
 
     ZoomButtonListener(GameScreen gameScreen) {
-        this.a = gameScreen;
+        this.enclosingInstance = gameScreen;
     }
 
     @Override
     public void onAction(Widget widget) {
         int i2 = (Integer)widget.getData();
         if (i2 == 100) {
-            GameScreen.getMinimapRenderer(this.a).setVisible(false);
-            GameScreen.getMinimapPanel(this.a).setExpanded(false);
+            GameScreen.getMinimapRenderer(this.enclosingInstance).setVisible(false);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setExpanded(false);
         } else if (i2 == 101) {
-            GameScreen gameScreen = this.a;
+            GameScreen gameScreen = this.enclosingInstance;
             GameScreen.setTargetZoom(gameScreen, GameScreen.getTargetZoom(gameScreen) + 0.5f);
-            if (GameScreen.getTargetZoom(this.a) > 1.0f) {
-                GameScreen.setTargetZoom(this.a, 1.0f);
+            if (GameScreen.getTargetZoom(this.enclosingInstance) > 1.0f) {
+                GameScreen.setTargetZoom(this.enclosingInstance, 1.0f);
             }
-            GameScreen.getMinimapPanel(this.a).setZoomOutEnabled(true);
-            GameScreen.getMinimapPanel(this.a).setZoomInEnabled(GameScreen.getTargetZoom(this.a) < 1.0f);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setZoomOutEnabled(true);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setZoomInEnabled(GameScreen.getTargetZoom(this.enclosingInstance) < 1.0f);
         } else if (i2 == 102) {
-            GameScreen gameScreen = this.a;
+            GameScreen gameScreen = this.enclosingInstance;
             GameScreen.setTargetZoom(gameScreen, GameScreen.getTargetZoom(gameScreen) - 0.5f);
-            if (GameScreen.getTargetZoom(this.a) < 0.5f) {
-                GameScreen.setTargetZoom(this.a, 0.5f);
+            if (GameScreen.getTargetZoom(this.enclosingInstance) < 0.5f) {
+                GameScreen.setTargetZoom(this.enclosingInstance, 0.5f);
             }
-            GameScreen.getMinimapPanel(this.a).setZoomOutEnabled(GameScreen.getTargetZoom(this.a) > 0.5f);
-            GameScreen.getMinimapPanel(this.a).setZoomInEnabled(true);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setZoomOutEnabled(GameScreen.getTargetZoom(this.enclosingInstance) > 0.5f);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setZoomInEnabled(true);
         } else if (i2 == 200) {
-            GameScreen.getMinimapRenderer(this.a).setVisible(true);
-            GameScreen.getMinimapPanel(this.a).setExpanded(true);
+            GameScreen.getMinimapRenderer(this.enclosingInstance).setVisible(true);
+            GameScreen.getMinimapPanel(this.enclosingInstance).setExpanded(true);
         }
     }
 }

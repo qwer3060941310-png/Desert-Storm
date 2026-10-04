@@ -24,9 +24,9 @@ import java.util.List;
  */
 public strictfp final class InitConquerPlan
 extends ActionPlanNode {
-    private int a;
-    private UnitList b = new UnitList();
-    private List c = new ArrayList();
+    private int initialized;
+    private UnitList targetUnits = new UnitList();
+    private List targetScores = new ArrayList();
 
     @Override
     public String getName() {
@@ -35,14 +35,14 @@ extends ActionPlanNode {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.initialized = 0;
     }
 
     @Override
     public PlanResult run(PlanContext planContext) {
-        if (this.a == 0) {
-            this.b.clear();
-            this.c.clear();
+        if (this.initialized == 0) {
+            this.targetUnits.clear();
+            this.targetScores.clear();
             Unit unit = planContext.getAiContext().getGameMode() instanceof CaptureTheFlagMode ? ((CaptureTheFlagMode)planContext.getAiContext().getGameMode()).getFlag() : null;
             UnitType unitType = planContext.getAiContext().getMapDefinition().getUnitTypeSlots().getHumvee().getProducer();
             UnitType unitType2 = planContext.getAiContext().getMapDefinition().getUnitTypeSlots().getOilField();
@@ -65,21 +65,21 @@ extends ActionPlanNode {
                 }
                 n2 -= (int)MathHelper.sqrt((float)n3);
                 n4 = 0;
-                while (n4 < this.b.size() && (Integer)this.c.get(n4) > n2) {
+                while (n4 < this.targetUnits.size() && (Integer)this.targetScores.get(n4) > n2) {
                     ++n4;
                 }
-                this.b.add(n4, unit2);
-                this.c.add(n4, n2);
+                this.targetUnits.add(n4, unit2);
+                this.targetScores.add(n4, n2);
                 ++n;
             }
-            this.a = 1;
+            this.initialized = 1;
             return null;
         }
         IntentList intentList = planContext.getAiContext().getIntents();
-        int n = this.b.size() == 0 ? 0 : (intentList.count(IntentType.Conquer) - 1) / this.b.size() + 1;
-        while (this.b.size() > 0) {
+        int n = this.targetUnits.size() == 0 ? 0 : (intentList.count(IntentType.Conquer) - 1) / this.targetUnits.size() + 1;
+        while (this.targetUnits.size() > 0) {
             Object object;
-            Unit unit = (Unit)this.b.remove(0);
+            Unit unit = (Unit)this.targetUnits.remove(0);
             if (intentList.countTargeting(IntentType.Conquer, unit) >= n) continue;
             UnitPosition unitPosition = unit.getPosition();
             UnitList unitList = planContext.getAiContext().getUnassignedUnits();

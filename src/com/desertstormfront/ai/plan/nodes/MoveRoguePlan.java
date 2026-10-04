@@ -84,7 +84,7 @@ extends MonitorPlanBase {
         while (n < intentGroupList.size()) {
             IntentGroup intentGroup = (IntentGroup)intentGroupList.get(n);
             intentGroup.setTargetPosition(intent.getTargetPosition().getX(), intent.getTargetPosition().getY());
-            intentGroup.setMode(IntentGroupMode.b);
+            intentGroup.setMode(IntentGroupMode.advance);
             intentGroup.setHasMoveOrder(false);
             ++n;
         }

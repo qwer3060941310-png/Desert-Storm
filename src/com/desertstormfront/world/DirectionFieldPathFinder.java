@@ -14,11 +14,11 @@ import com.noblemaster.lib.math.MathHelper;
 
 public strictfp final class DirectionFieldPathFinder
 implements PathFinder {
-    private byte[] a;
-    private int b;
-    private int c;
-    private int d;
-    private static /* synthetic */ int[] e;
+    private byte[] directionField;
+    private int outerStride;
+    private int midStride;
+    private int innerStride;
+    private static /* synthetic */ int[] domainSwitches;
 
     @Override
     public final void build(TerrainGridAccessor terrainGridAccessor, ProgressCallback progressCallback) {
@@ -33,10 +33,10 @@ implements PathFinder {
         }
         int i3 = terrainGridAccessor.getWidth();
         int i4 = terrainGridAccessor.getHeight();
-        this.a = new byte[i3 * i4 * i3 * i4];
-        this.b = i3 * i4 * i3;
-        this.c = i3 * i4;
-        this.d = i3;
+        this.directionField = new byte[i3 * i4 * i3 * i4];
+        this.outerStride = i3 * i4 * i3;
+        this.midStride = i3 * i4;
+        this.innerStride = i3;
         DijkstraNode[] dijkstraNodeArray = new DijkstraNode[i4 * i3];
         int n2 = 0;
         while (n2 < i4) {
@@ -181,7 +181,7 @@ implements PathFinder {
                                         }
                                         ++i22;
                                     }
-                                    neighbor = Neighbor.of(MathHelper.sign(DijkstraNode.getX(dijkstraNode4) - i18), MathHelper.sign(DijkstraNode.getY(dijkstraNode4) - n));
+                                    neighbor = Neighbor.fromDelta(MathHelper.sign(DijkstraNode.getX(dijkstraNode4) - i18), MathHelper.sign(DijkstraNode.getY(dijkstraNode4) - n));
                                 }
                                 this.writeField(i15, i18, n, i12, i11, neighbor.getIndex());
                                 ++i18;
@@ -212,7 +212,7 @@ implements PathFinder {
 
     @Override
     public final Neighbor findDirection(Domain domain, int i2, int i3, int i4, int i5) {
-        switch (DirectionFieldPathFinder.a()[domain.ordinal()]) {
+        switch (DirectionFieldPathFinder.getDomainSwitches()[domain.ordinal()]) {
             case 1: {
                 return Neighbor.fromIndex(this.readField(0, i2, i3, i4, i5));
             }
@@ -227,22 +227,22 @@ implements PathFinder {
                 return this.findDirection(Domain.Water, i2, i3, i4, i5);
             }
         }
-        return Neighbor.of(MathHelper.sign(i4 - i2), MathHelper.sign(i5 - i3));
+        return Neighbor.fromDelta(MathHelper.sign(i4 - i2), MathHelper.sign(i5 - i3));
     }
 
     private final int readField(int i1, int i2, int i3, int i4, int i5) {
-        int i6 = i5 * this.b + i4 * this.c + i3 * this.d + i2;
-        return this.a[i6] + 127 >> i1 & 0xF;
+        int i6 = i5 * this.outerStride + i4 * this.midStride + i3 * this.innerStride + i2;
+        return this.directionField[i6] + 127 >> i1 & 0xF;
     }
 
     private final void writeField(int i1, int i2, int i3, int i4, int i5, int i6) {
-        int i7 = i5 * this.b + i4 * this.c + i3 * this.d + i2;
-        this.a[i7] = (byte)((this.a[i7] + 127 & 15 << 4 - i1) + (i6 << i1) - 127);
+        int i7 = i5 * this.outerStride + i4 * this.midStride + i3 * this.innerStride + i2;
+        this.directionField[i7] = (byte)((this.directionField[i7] + 127 & 15 << 4 - i1) + (i6 << i1) - 127);
     }
 
-    static /* synthetic */ int[] a() {
-        if (e != null) {
-            return e;
+    static /* synthetic */ int[] getDomainSwitches() {
+        if (domainSwitches != null) {
+            return domainSwitches;
         }
         int[] nArray = new int[Domain.values().length];
         try {
@@ -261,7 +261,7 @@ implements PathFinder {
             nArray[Domain.Water.ordinal()] = 2;
         }
         catch (NoSuchFieldError noSuchFieldError) {}
-        e = nArray;
+        domainSwitches = nArray;
         return nArray;
     }
 }

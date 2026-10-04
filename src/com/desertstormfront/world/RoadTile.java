@@ -6,8 +6,8 @@ package com.desertstormfront.world;
 import com.desertstormfront.world.RoadMask;
 
 public strictfp final class RoadTile {
-    private RoadMask a;
-    private boolean b;
+    private RoadMask roadMask;
+    private boolean variant;
 
     public static RoadTile create(RoadMask roadMask, boolean bl) {
         RoadTile roadTile = new RoadTile();
@@ -17,19 +17,19 @@ public strictfp final class RoadTile {
     }
 
     public RoadMask getRoadMask() {
-        return this.a;
+        return this.roadMask;
     }
 
     public void setRoadMask(RoadMask roadMask) {
-        this.a = roadMask;
+        this.roadMask = roadMask;
     }
 
     public boolean b() {
-        return this.b;
+        return this.variant;
     }
 
     public void a(boolean bl) {
-        this.b = bl;
+        this.variant = bl;
     }
 }
 

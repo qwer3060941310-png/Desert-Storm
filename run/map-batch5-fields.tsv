@@ -1,0 +1,22 @@
+﻿# Batch 5 fields (F) - world + game.model remaining (UnitType.A/B excluded pending ModLoader alias check; UnitType.p blank).
+com.desertstormfront.world.NeighborTable	F	a	[Lcom/desertstormfront/world/Neighbor;	table
+com.desertstormfront.world.RoadTile	F	a	Lcom/desertstormfront/world/RoadMask;	roadMask
+com.desertstormfront.world.RoadTile	F	b	Z	variant
+com.desertstormfront.world.SortedNodeQueue	F	a	Lcom/desertstormfront/world/DijkstraNode;	head
+com.desertstormfront.world.SortedNodeQueue	F	b	I	size
+com.desertstormfront.world.UnitPosition	F	a	Lcom/desertstormfront/game/model/Unit;	unit
+com.desertstormfront.game.model.BirdType	F	c	Ljava/lang/String;	name
+com.desertstormfront.game.model.BirdType	F	d	F	speed
+com.desertstormfront.game.model.Domain	F	e	Ljava/lang/String;	name
+com.desertstormfront.game.model.DrawQueue	F	a	Lcom/desertstormfront/game/model/DrawQueueNode;	head
+com.desertstormfront.game.model.DrawQueue	F	b	I	size
+com.desertstormfront.game.model.DrawQueue	F	c	Ljava/util/List;	nodePool
+com.desertstormfront.game.model.DrawQueueNode	F	a	Lcom/desertstormfront/game/model/DrawQueueNode;	next
+com.desertstormfront.game.model.DrawQueueNode	F	b	Lcom/desertstormfront/game/model/Sortable;	value
+com.desertstormfront.game.model.EffectTimer	F	a	F	time
+com.desertstormfront.game.model.Layer	F	d	Ljava/lang/String;	name
+com.desertstormfront.game.model.Projectile	F	a	F	launchTime
+com.desertstormfront.game.model.Projectile	F	b	Z	active
+com.desertstormfront.game.model.Projectile	F	c	Lcom/desertstormfront/world/Vec3;	position
+com.desertstormfront.game.model.UnitSortProxy	F	a	Lcom/desertstormfront/game/model/Unit;	unit
+com.desertstormfront.game.model.UnitType	F	p	Z	

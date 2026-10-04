@@ -12,8 +12,8 @@ import com.noblemaster.lib.i18n.Messages;
 
 public strictfp final class SurvivalMode
 extends GameMode {
-    private PlayerList b;
-    private int c;
+    private PlayerList survivors;
+    private int baseStationCount;
 
     public static final SurvivalMode create() {
         SurvivalMode survivalMode = new SurvivalMode();
@@ -23,19 +23,19 @@ extends GameMode {
     }
 
     public PlayerList getSurvivors() {
-        return this.b;
+        return this.survivors;
     }
 
     public void setSurvivors(PlayerList playerList) {
-        this.b = playerList;
+        this.survivors = playerList;
     }
 
     public int getBaseStationCount() {
-        return this.c;
+        return this.baseStationCount;
     }
 
     public void setBaseStationCount(int i1) {
-        this.c = i1;
+        this.baseStationCount = i1;
     }
 
     @Override
@@ -45,12 +45,12 @@ extends GameMode {
         int i3 = 0;
         while (i3 < unitList.size()) {
             Unit unit = (Unit)unitList.get(i3);
-            if (unit.getUnitType() == this.world.getMapDefinition().getUnitTypeSlots().getHumvee().getProducer() && unit.getOwner() != null && this.b.contains(unit.getOwner())) {
+            if (unit.getUnitType() == this.world.getMapDefinition().getUnitTypeSlots().getHumvee().getProducer() && unit.getOwner() != null && this.survivors.contains(unit.getOwner())) {
                 ++i1;
             }
             ++i3;
         }
-        return i1 < this.c;
+        return i1 < this.baseStationCount;
     }
 
     @Override
@@ -61,25 +61,25 @@ extends GameMode {
         int n = 0;
         while (n < unitList.size()) {
             Unit unit = (Unit)unitList.get(n);
-            if (unit.getUnitType() == this.world.getMapDefinition().getUnitTypeSlots().getHumvee().getProducer() && unit.getOwner() != null && this.b.contains(unit.getOwner())) {
+            if (unit.getUnitType() == this.world.getMapDefinition().getUnitTypeSlots().getHumvee().getProducer() && unit.getOwner() != null && this.survivors.contains(unit.getOwner())) {
                 ++i2;
             }
             ++n;
         }
-        if (i2 < this.c) {
+        if (i2 < this.baseStationCount) {
             PlayerList playerList2 = this.world.getPlayers();
             int n2 = 0;
             while (n2 < playerList2.size()) {
-                if (!this.b.contains(playerList2.get(n2)) && ((Player)playerList2.get(n2)).isAlive()) {
+                if (!this.survivors.contains(playerList2.get(n2)) && ((Player)playerList2.get(n2)).isAlive()) {
                     playerList.add((Player)playerList2.get(n2));
                 }
                 ++n2;
             }
         } else {
             n = 0;
-            while (n < this.b.size()) {
-                if (((Player)this.b.get(n)).isAlive()) {
-                    playerList.add((Player)this.b.get(n));
+            while (n < this.survivors.size()) {
+                if (((Player)this.survivors.get(n)).isAlive()) {
+                    playerList.add((Player)this.survivors.get(n));
                 }
                 ++n;
             }
@@ -94,47 +94,47 @@ extends GameMode {
 
     @Override
     public final String getObjectiveText(Player player) {
-        if (this.b.contains(player)) {
-            if (this.c == 0) {
+        if (this.survivors.contains(player)) {
+            if (this.baseStationCount == 0) {
                 return Messages.get("SurvivalGoalETC[i18n]: Stay alive.");
             }
-            if (this.c == 1) {
+            if (this.baseStationCount == 1) {
                 return Messages.get("SurvivalGoalExtra1ETC[i18n]: Safeguard at least 1 base station.");
             }
-            return Messages.format("SurvivalGoalExtraXETC[i18n]: Safeguard at least {0} base stations.", this.c);
+            return Messages.format("SurvivalGoalExtraXETC[i18n]: Safeguard at least {0} base stations.", this.baseStationCount);
         }
-        if (this.c == 0) {
-            switch (this.b.size()) {
+        if (this.baseStationCount == 0) {
+            switch (this.survivors.size()) {
                 case 1: {
-                    return Messages.format("SurvivalGoalAttacker1ETC[i18n]: Defeat {0}.", Messages.get(((Player)this.b.get(0)).getName()));
+                    return Messages.format("SurvivalGoalAttacker1ETC[i18n]: Defeat {0}.", Messages.get(((Player)this.survivors.get(0)).getName()));
                 }
                 case 2: {
-                    return Messages.format("SurvivalGoalAttacker2ETC[i18n]: Defeat {0} and {1}.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()));
+                    return Messages.format("SurvivalGoalAttacker2ETC[i18n]: Defeat {0} and {1}.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()));
                 }
                 case 3: {
-                    return Messages.format("SurvivalGoalAttacker3ETC[i18n]: Defeat {0}, {1} and {2}.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()), Messages.get(((Player)this.b.get(2)).getName()));
+                    return Messages.format("SurvivalGoalAttacker3ETC[i18n]: Defeat {0}, {1} and {2}.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()), Messages.get(((Player)this.survivors.get(2)).getName()));
                 }
                 case 4: {
-                    return Messages.format("SurvivalGoalAttacker4ETC[i18n]: Defeat {0}, {1}, {2} and {3}.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()), Messages.get(((Player)this.b.get(2)).getName()), Messages.get(((Player)this.b.get(3)).getName()));
+                    return Messages.format("SurvivalGoalAttacker4ETC[i18n]: Defeat {0}, {1}, {2} and {3}.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()), Messages.get(((Player)this.survivors.get(2)).getName()), Messages.get(((Player)this.survivors.get(3)).getName()));
                 }
             }
-            return "ERROR: Invalid number of survivors: " + this.b.size();
+            return "ERROR: Invalid number of survivors: " + this.survivors.size();
         }
-        switch (this.b.size()) {
+        switch (this.survivors.size()) {
             case 1: {
-                return Messages.format("SurvivalGoalAttacker1ExtraETC[i18n]: Defeat {0} and leave them with no more than {1} base stations.", Messages.get(((Player)this.b.get(0)).getName()), this.c - 1);
+                return Messages.format("SurvivalGoalAttacker1ExtraETC[i18n]: Defeat {0} and leave them with no more than {1} base stations.", Messages.get(((Player)this.survivors.get(0)).getName()), this.baseStationCount - 1);
             }
             case 2: {
-                return Messages.format("SurvivalGoalAttacker2ExtraETC[i18n]: Defeat {0} and {1} and leave them with no more than {2} base stations.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()), this.c - 1);
+                return Messages.format("SurvivalGoalAttacker2ExtraETC[i18n]: Defeat {0} and {1} and leave them with no more than {2} base stations.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()), this.baseStationCount - 1);
             }
             case 3: {
-                return Messages.format("SurvivalGoalAttacker3ExtraETC[i18n]: Defeat {0}, {1} and {2} and leave them with no more than {3} base stations.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()), Messages.get(((Player)this.b.get(2)).getName()), this.c - 1);
+                return Messages.format("SurvivalGoalAttacker3ExtraETC[i18n]: Defeat {0}, {1} and {2} and leave them with no more than {3} base stations.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()), Messages.get(((Player)this.survivors.get(2)).getName()), this.baseStationCount - 1);
             }
             case 4: {
-                return Messages.format("SurvivalGoalAttacker4ExtraETC[i18n]: Defeat {0}, {1}, {2} and {3} and leave them with no more than {4} base stations.", Messages.get(((Player)this.b.get(0)).getName()), Messages.get(((Player)this.b.get(1)).getName()), Messages.get(((Player)this.b.get(2)).getName()), Messages.get(((Player)this.b.get(3)).getName()), this.c - 1);
+                return Messages.format("SurvivalGoalAttacker4ExtraETC[i18n]: Defeat {0}, {1}, {2} and {3} and leave them with no more than {4} base stations.", Messages.get(((Player)this.survivors.get(0)).getName()), Messages.get(((Player)this.survivors.get(1)).getName()), Messages.get(((Player)this.survivors.get(2)).getName()), Messages.get(((Player)this.survivors.get(3)).getName()), this.baseStationCount - 1);
             }
         }
-        return "ERROR: Invalid number of survivors: " + this.b.size();
+        return "ERROR: Invalid number of survivors: " + this.survivors.size();
     }
 }
 

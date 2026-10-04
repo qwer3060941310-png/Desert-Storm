@@ -22,7 +22,7 @@ import com.desertstormfront.world.Vec2;
  */
 public strictfp final class AssignCarrierPlan
 extends UnitAssignPlanBase {
-    private int a;
+    private int phase;
 
     @Override
     public String getName() {
@@ -31,7 +31,7 @@ extends UnitAssignPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.phase = 0;
     }
 
     @Override
@@ -81,7 +81,7 @@ extends UnitAssignPlanBase {
             long l15;
             int i14;
             int n2;
-            if (this.a == 0) {
+            if (this.phase == 0) {
                 Object object3;
                 boolean bl = false;
                 unitList = planContext.getAiContext().getUnassignedUnits();
@@ -126,7 +126,7 @@ extends UnitAssignPlanBase {
                     planContext.getAiContext().claimUnits(((IntentGroup)object3).getUnits(), unit);
                     return PlanResult.SUCCESS;
                 }
-                this.a = 1;
+                this.phase = 1;
                 return null;
             }
             long l = planContext.getAiContext().getPlayer().getResources();

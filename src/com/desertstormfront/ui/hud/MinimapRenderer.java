@@ -58,8 +58,8 @@ public final class MinimapRenderer {
     private int texCoordAttr;
     private int textureUniform;
     private int mvpUniform;
-    private final int v = 128;
-    private final int w = 128;
+    private final int minimapWidth = 128;
+    private final int minimapHeight = 128;
     private GlTexture minimapTexture;
     private GlBuffer vertexBuffer;
     private GlBuffer indexBuffer;

@@ -184,13 +184,13 @@ extends BaseScreen {
     private int frameCount;
     /** Sound bank (music playlist + every cue) - see {@link com.desertstormfront.audio.GameAudio}. */
     private GameAudio audio;
-    private long X;
+    private long lastBuildActionTime;
     private float ae;
     private Vec3 cameraPosition;
-    private float at;
-    private float au;
-    private final int av = 128;
-    private final int aw = 64;
+    private float cameraMinX;
+    private float cameraMaxX;
+    private final int tileWidth = 128;
+    private final int tileHeight = 64;
     private final int zPixelScale = MathHelper.round(64.0f / MathHelper.sqrt(2.0f));
     private int minimapWidth;
     private int minimapHeight;
@@ -258,7 +258,7 @@ extends BaseScreen {
     private final int bJ = Integer.MIN_VALUE;
     private long gameTimeNanos;
     private long gameTimeMillis;
-    private long bM;
+    private long lastTickTime;
     private boolean pointerDown;
     private int pointerIndex;
     private long[] pointerDownTimes;
@@ -275,9 +275,9 @@ extends BaseScreen {
     private float dragDx;
     private float dragDy;
     private boolean keyboardScrolling;
-    private boolean cd;
-    private boolean ce;
-    private boolean cf;
+    private boolean pointerReleased;
+    private boolean touchUp;
+    private boolean commandRelease;
     private int actionKeyCode;
     private DrawQueue underLayerQueue;
     private DrawQueue baseLayerQueue;
@@ -342,8 +342,8 @@ extends BaseScreen {
                     i11 = true;
                 } else {
                     i7 = false;
-                    i8 = this.pointerDown ? this.cd : false;
-                    i11 = this.pointerDown ? this.cf : false;
+                    i8 = this.pointerDown ? this.pointerReleased : false;
+                    i11 = this.pointerDown ? this.commandRelease : false;
                 }
                 i10 = this.selectedUnits.size() > 0 && (input.isKeyPressed(59) || input.isKeyPressed(60));
                 i9 = false;
@@ -355,7 +355,7 @@ extends BaseScreen {
                 i9 = this.isTouchUp();
                 if (i9) {
                     this.dragging = false;
-                } else if (this.ce) {
+                } else if (this.touchUp) {
                     this.clearSelection();
                     i7 = false;
                 }
@@ -460,7 +460,7 @@ extends BaseScreen {
                                         Unit unit3 = (Unit)((ArrayList)object).get(n14);
                                         UnitPosition unitPosition = unit3.getPosition();
                                         float f9 = unit3.getUnitType().getDomain() == Domain.Air ? unitPosition.distanceTo(this.pointerTileX + 0.9f, this.pointerTileY + 0.9f) : unitPosition.distanceTo(this.pointerTileX, this.pointerTileY);
-                                        if (f9 < f7 && (bl && unit3.getOwner().isEnemyOf(player) || unit3.getOwner() == player && unit3.getOrderMode() != UnitOrderMode.d)) {
+                                        if (f9 < f7 && (bl && unit3.getOwner().isEnemyOf(player) || unit3.getOwner() == player && unit3.getOrderMode() != UnitOrderMode.auto)) {
                                             unit = unit3;
                                             f7 = f9;
                                         }
@@ -891,9 +891,9 @@ extends BaseScreen {
         this.pointerDownTimes[this.pointerIndex] = l5;
         this.pointerX[this.pointerIndex] = i13;
         this.pointerY[this.pointerIndex] = i14;
-        this.cd = i8;
-        this.ce = i9;
-        this.cf = i11;
+        this.pointerReleased = i8;
+        this.touchUp = i9;
+        this.commandRelease = i11;
         this.timeStatusBar.setGameTime(player != null ? player.getResources() : 0L);
         if (UserConfig.isDisplayAi()) {
             this.fpsLabel.setText("FPS: " + Gdx.graphics.getFramesPerSecond());
@@ -1579,10 +1579,10 @@ extends BaseScreen {
 
     private void setCameraPosition(float f1, float f2) {
         int i3 = this.getWidth();
-        if (f1 < this.at) {
-            f1 = this.at;
-        } else if (f1 > this.au) {
-            f1 = this.au;
+        if (f1 < this.cameraMinX) {
+            f1 = this.cameraMinX;
+        } else if (f1 > this.cameraMaxX) {
+            f1 = this.cameraMaxX;
         }
         if (f2 < f1 * 64.0f / 128.0f - (float)this.minimapHeight) {
             f2 = f1 * 64.0f / 128.0f - (float)this.minimapHeight;
@@ -1616,7 +1616,7 @@ extends BaseScreen {
         }
         this.buildingSpriteTable = SpriteSheetLoader.loadBuildingSpriteTable(this.world.getMapDefinition());
         this.unitSpriteTable = SpriteSheetLoader.loadUnitSpriteTable(this.world.getMapDefinition());
-        this.X = Long.MIN_VALUE;
+        this.lastBuildActionTime = Long.MIN_VALUE;
         this.audio = new GameAudio(this.getMarket().getName());
         if (this.gameMode instanceof MultiplayerGameMode) {
             this.unitCommander = new NetworkedUnitCommander(((MultiplayerGameMode)this.gameMode).getClient());
@@ -1676,9 +1676,9 @@ extends BaseScreen {
         this.pointerX = new int[this.pointerDownTimes.length];
         this.pointerY = new int[this.pointerDownTimes.length];
         this.pointerHeld = false;
-        this.cd = false;
-        this.ce = false;
-        this.cf = false;
+        this.pointerReleased = false;
+        this.touchUp = false;
+        this.commandRelease = false;
         this.actionKeyCode = -1;
         this.dragging = false;
         this.domainCounts = new int[Domain.values().length];
@@ -2008,8 +2008,8 @@ extends BaseScreen {
         TerrainGrid terrainGrid = this.unitCommander.getWorld().getTerrainGrid();
         this.minimapWidth = 128 * (terrainGrid.getWidth() + terrainGrid.getHeight()) / 2;
         this.minimapHeight = 64 * (terrainGrid.getWidth() + terrainGrid.getHeight()) / 2;
-        this.at = 3 * i2 / 4 - this.minimapWidth / 2;
-        this.au = i2 / 4 + this.minimapWidth / 2;
+        this.cameraMinX = 3 * i2 / 4 - this.minimapWidth / 2;
+        this.cameraMaxX = i2 / 4 + this.minimapWidth / 2;
         this.hudRenderer.setViewportSize(i2, i3);
         this.minimapRenderer.setViewport(i2, i3, this.minimapWidth, this.minimapHeight);
         this.tutorialHintBox.setSize(i2, i3);
@@ -2526,7 +2526,7 @@ extends BaseScreen {
             this.drawSprite(i8 - 48, i9 - 24, n2, n, 96, 48);
         }
         if (bl2) {
-            if (bl3 && (unit.getOrderMode() == UnitOrderMode.b || unit.getOrderMode() == UnitOrderMode.c) && unit.getGuardPositionOrNull() != null && unit.getRallyPositionOrNull() != null) {
+            if (bl3 && (unit.getOrderMode() == UnitOrderMode.rally || unit.getOrderMode() == UnitOrderMode.repair) && unit.getGuardPositionOrNull() != null && unit.getRallyPositionOrNull() != null) {
                 Domain domain = unitType.getDomain();
                 float f = unit.getRallyPositionOrNull().getX();
                 float f2 = unit.getRallyPositionOrNull().getY();
@@ -2711,11 +2711,11 @@ extends BaseScreen {
                     if (unit.isHighValue()) {
                         this.drawSprite(n + 6, i13 - 9, 144, 1296, 16, 16);
                     } else if (unit.getOwner() == player) {
-                        if (unit.getOrderMode() == UnitOrderMode.b) {
+                        if (unit.getOrderMode() == UnitOrderMode.rally) {
                             this.drawSprite(n + 6, i13 - 9, 256, 1312, 16, 16);
-                        } else if (unit.getOrderMode() == UnitOrderMode.c) {
+                        } else if (unit.getOrderMode() == UnitOrderMode.repair) {
                             this.drawSprite(n + 6, i13 - 9, 272, 1312, 16, 16);
-                        } else if (unit.getOrderMode() == UnitOrderMode.d || unit.isHostedAuto()) {
+                        } else if (unit.getOrderMode() == UnitOrderMode.auto || unit.isHostedAuto()) {
                             this.drawSprite(n + 6, i13 - 9, 304, 1312, 16, 16);
                         }
                     }
@@ -2758,8 +2758,8 @@ extends BaseScreen {
                         i19 = (int)(unitType.getMoveFactor() * (float)this.zPixelScale);
                         this.drawSprite(i8 - 27, i9 - 87 - i19, 1984, 1664 + i18, 64, 64);
                     }
-                    if (unit.getUnitType().isBuilding() && unit.getOwner() == player && this.bM > this.gameTimeNanos - 1000000000L) {
-                        i18 = (int)((this.gameTimeNanos - this.bM) / 20000000L);
+                    if (unit.getUnitType().isBuilding() && unit.getOwner() == player && this.lastTickTime > this.gameTimeNanos - 1000000000L) {
+                        i18 = (int)((this.gameTimeNanos - this.lastTickTime) / 20000000L);
                         this.drawSprite(i8 - 32, i9 - 64 - i18, 1024 + i18 / 2 % 2 * 64, 1072, 64, 64);
                     }
                 }
@@ -3500,7 +3500,7 @@ extends BaseScreen {
     }
 
     static /* synthetic */ void setLastTickTime(GameScreen gameScreen, long l1) {
-        gameScreen.bM = l1;
+        gameScreen.lastTickTime = l1;
     }
 
     static /* synthetic */ MinimapRenderer getMinimapRenderer(GameScreen gameScreen) {
@@ -3532,12 +3532,12 @@ extends BaseScreen {
     }
 
     static /* synthetic */ long getLastBuildActionTime(GameScreen gameScreen) {
-        return gameScreen.X;
+        return gameScreen.lastBuildActionTime;
     }
 
 
     static /* synthetic */ void setLastBuildActionTime(GameScreen gameScreen, long l1) {
-        gameScreen.X = l1;
+        gameScreen.lastBuildActionTime = l1;
     }
 
     static /* synthetic */ UnitList getMultiSelectBuffer(GameScreen gameScreen) {

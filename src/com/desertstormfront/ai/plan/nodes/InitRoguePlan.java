@@ -19,7 +19,7 @@ import java.util.ArrayList;
  */
 public strictfp final class InitRoguePlan
 extends ActionPlanNode {
-    private UnitList a = new UnitList();
+    private UnitList producerUnits = new UnitList();
 
     @Override
     public String getName() {
@@ -28,7 +28,7 @@ extends ActionPlanNode {
 
     @Override
     public void reset() {
-        this.a.clear();
+        this.producerUnits.clear();
     }
 
     @Override
@@ -52,12 +52,12 @@ extends ActionPlanNode {
             int n = 0;
             while (n < ((ArrayList)object).size()) {
                 if (((Unit)((ArrayList)object).get(n)).getUnitType() == planContext.getAiContext().getMapDefinition().getUnitTypeSlots().getShipyard()) {
-                    this.a.add((Unit)((ArrayList)object).get(n));
+                    this.producerUnits.add((Unit)((ArrayList)object).get(n));
                 }
                 ++n;
             }
-            if (this.a.size() > 0) {
-                Unit unit = (Unit)this.a.get(planContext.getAiContext().getRandom().nextInt(this.a.size()));
+            if (this.producerUnits.size() > 0) {
+                Unit unit = (Unit)this.producerUnits.get(planContext.getAiContext().getRandom().nextInt(this.producerUnits.size()));
                 if (planContext.canBuild(unit, unitType)) {
                     planContext.build(unit, unitType);
                     IntentGroup intentGroup = IntentGroup.create();

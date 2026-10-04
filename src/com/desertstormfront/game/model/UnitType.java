@@ -48,8 +48,8 @@ public strictfp class UnitType {
     private boolean canCapture;
     private boolean capturable;
     private boolean canRepair;
-    private boolean A;
-    private int B;
+    private boolean truck;
+    private int visionRadiusInTiles;
     private int rangeInTiles;
     private float sightRange;
     private UnitType producer;
@@ -83,8 +83,8 @@ public strictfp class UnitType {
         this.canCapture = bl5;
         this.capturable = bl6;
         this.canRepair = bl7;
-        this.A = bl8;
-        this.B = i26;
+        this.truck = bl8;
+        this.visionRadiusInTiles = i26;
         this.rangeInTiles = i27;
         this.sightRange = f28;
         this.producedBy = unitTypeList;
@@ -129,7 +129,7 @@ public strictfp class UnitType {
         if (this.isGeneral) {
             this.sortWeight += 15000;
         }
-        if (this.A) {
+        if (this.truck) {
             this.sortWeight += 14000;
         }
         if (this.canRepair) {
@@ -268,11 +268,11 @@ public strictfp class UnitType {
     }
 
     public final boolean isTruck() {
-        return this.A;
+        return this.truck;
     }
 
     public final int getVisionRadiusInTiles() {
-        return this.B;
+        return this.visionRadiusInTiles;
     }
 
     public final int getRangeInTiles() {

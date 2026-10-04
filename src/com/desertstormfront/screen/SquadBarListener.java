@@ -9,16 +9,16 @@ import com.desertstormfront.ui.Widget;
 
 class SquadBarListener
 implements ActionListener {
-    final /* synthetic */ GameScreen a;
+    final /* synthetic */ GameScreen enclosingInstance;
 
     SquadBarListener(GameScreen gameScreen) {
-        this.a = gameScreen;
+        this.enclosingInstance = gameScreen;
     }
 
     @Override
     public void onAction(Widget widget) {
         int i2 = (Integer)widget.getData();
-        GameScreen.invokeSelectUnitGroup(this.a, i2);
+        GameScreen.invokeSelectUnitGroup(this.enclosingInstance, i2);
     }
 }
 

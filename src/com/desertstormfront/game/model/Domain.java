@@ -9,18 +9,18 @@ public enum Domain {
     Air("Air[i18n]: Air"),
     Amphibian("Amphibian[i18n]: Amphibian");
 
-    private String e;
+    private String name;
 
     /*
      * WARNING - Possible parameter corruption
      * WARNING - void declaration
      */
     private Domain(String var3_1) {
-        this.e = var3_1;
+        this.name = var3_1;
     }
 
     public final String toString() {
-        return this.e;
+        return this.name;
     }
 }
 

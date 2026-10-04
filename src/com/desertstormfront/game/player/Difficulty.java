@@ -9,22 +9,22 @@ public enum Difficulty {
     Hard("Hard[i18n]: Hard"),
     Extreme("Extreme[i18n]: Extreme");
 
-    private String e;
+    private String name;
 
     /*
      * WARNING - Possible parameter corruption
      * WARNING - void declaration
      */
     private Difficulty(String var3_1) {
-        this.e = var3_1;
+        this.name = var3_1;
     }
 
     public final String getName() {
-        return this.e;
+        return this.name;
     }
 
     public final String toString() {
-        return this.e;
+        return this.name;
     }
 }
 

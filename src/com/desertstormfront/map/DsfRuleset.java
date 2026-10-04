@@ -20,8 +20,8 @@ import java.util.Arrays;
 
 public strictfp class DsfRuleset
 extends MapDefinition {
-    private final FactionList b;
-    private final FactionList c;
+    private final FactionList nations;
+    private final FactionList teams;
     private final TerrainTypeList terrainTypes;
     private UnitType general;
     private UnitType humvee;
@@ -57,8 +57,8 @@ extends MapDefinition {
     private UnitType infantry = PatchHelper.makeInfantry();
 
     DsfRuleset() {
-        this.b = new FactionList(Arrays.asList(new Faction(0, "USA[i18n]: USA", "USA"), new Faction(1, "Afghanistan[i18n]: Afghanistan", "AFGHANISTAN"), new Faction(2, "France[i18n]: France", "FRANCE"), new Faction(3, "England[i18n]: England", "ENGLAND"), new Faction(4, "Italy[i18n]: Italy", "ITALY"), new Faction(5, "SaudiArabia[i18n]: Saudi Arabia", "SAUDI_ARABIA"), new Faction(6, "Iraq[i18n]: Iraq", "IRAQ"), new Faction(7, "Iran[i18n]: Iran", "IRAN"), new Faction(8, "Egypt[i18n]: Egypt", "EGYPT"), new Faction(9, "Rebels[i18n]: Rebels", "REBELS")));
-        this.c = new FactionList(Arrays.asList(new Faction(0, "BlueLeader[i18n]: Blue Leader", "USA"), new Faction(1, "OrangeBlack[i18n]: Orange/Black", "AFGHANISTAN"), new Faction(2, "BlueGold[i18n]: Blue/Gold", "FRANCE"), new Faction(3, "BlueWhite[i18n]: Blue/White", "ENGLAND"), new Faction(4, "OrangeWhite[i18n]: Orange/White", "ITALY"), new Faction(5, "RedGold[i18n]: Red/Gold", "SAUDI_ARABIA"), new Faction(6, "RedBlack[i18n]: Red/Black", "IRAQ"), new Faction(7, "RedLeader[i18n]: Red Leader", "IRAN"), new Faction(8, "OrangeWhiteStriped[i18n]: Orange/White Striped", "EGYPT"), new Faction(9, "OrangeBlackStriped[i18n]: Orange/Black Striped", "REBELS")));
+        this.nations = new FactionList(Arrays.asList(new Faction(0, "USA[i18n]: USA", "USA"), new Faction(1, "Afghanistan[i18n]: Afghanistan", "AFGHANISTAN"), new Faction(2, "France[i18n]: France", "FRANCE"), new Faction(3, "England[i18n]: England", "ENGLAND"), new Faction(4, "Italy[i18n]: Italy", "ITALY"), new Faction(5, "SaudiArabia[i18n]: Saudi Arabia", "SAUDI_ARABIA"), new Faction(6, "Iraq[i18n]: Iraq", "IRAQ"), new Faction(7, "Iran[i18n]: Iran", "IRAN"), new Faction(8, "Egypt[i18n]: Egypt", "EGYPT"), new Faction(9, "Rebels[i18n]: Rebels", "REBELS")));
+        this.teams = new FactionList(Arrays.asList(new Faction(0, "BlueLeader[i18n]: Blue Leader", "USA"), new Faction(1, "OrangeBlack[i18n]: Orange/Black", "AFGHANISTAN"), new Faction(2, "BlueGold[i18n]: Blue/Gold", "FRANCE"), new Faction(3, "BlueWhite[i18n]: Blue/White", "ENGLAND"), new Faction(4, "OrangeWhite[i18n]: Orange/White", "ITALY"), new Faction(5, "RedGold[i18n]: Red/Gold", "SAUDI_ARABIA"), new Faction(6, "RedBlack[i18n]: Red/Black", "IRAQ"), new Faction(7, "RedLeader[i18n]: Red Leader", "IRAN"), new Faction(8, "OrangeWhiteStriped[i18n]: Orange/White Striped", "EGYPT"), new Faction(9, "OrangeBlackStriped[i18n]: Orange/Black Striped", "REBELS")));
         this.terrainTypes = new TerrainTypeList(Arrays.asList(new TerrainType(0, "Flora[i18n]: Flora", "FLORA", 'X', 7), new TerrainType(1, "BeachFlora[i18n]: Beach Flora", "FLORA_BEACH", 'x', 7), new TerrainType(2, "Farmland[i18n]: Farmland", "FARMLAND", 'F', 2), new TerrainType(3, "Buildings[i18n]: Buildings", "BUILDINGS", 'B', 7), new TerrainType(4, "DestroyedBuildings[i18n]: Destroyed Buildings", "BUILDINGS_DESTROYED", 'Y', 4), new TerrainType(5, "Mosque[i18n]: Mosque", "MOSQUE", 'R', 2), new TerrainType(6, "Bridge[i18n]: Bridge", "BRIDGE", 'G', 2), new TerrainType(7, "Cliff[i18n]: Cliff", "CLIFF", 'C', 1), new TerrainType(8, "Oasis[i18n]: Oasis", "OASIS", 'S', 1), new TerrainType(9, "Warehouse[i18n]: Warehouse", "WAREHOUSE", 'W', 6), new TerrainType(10, "Mountain[i18n]: Mountain", "MOUNTAIN", 'M', 7), new TerrainType(11, "Ravine[i18n]: Ravine", "RAVINE", 'N', 8)));
         this.general = new UnitType(0, "General[i18n]: General", "GENERAL", 'H', 500L, false, Layer.Base, Domain.Ground, 0.34f, 0.17f, 0.34f, 0.0f, false, false, AmmoType.Bullets, 0.2f, 0.2f, 0, 1.0f, true, false, false, false, false, 2, 2, 4.0f, new UnitTypeList(), new UnitTypeList(), 0, false);
         this.humvee = new UnitType(1, "Humvee[i18n]: Humvee", "HUMVEE", 'G', 100L, false, Layer.Base, Domain.Ground, 0.36f, 0.17f, 0.34f, 0.0f, false, false, AmmoType.Bullets, 0.2f, 0.2f, 0, 1.0f, false, true, false, false, false, 1, 2, 4.0f, new UnitTypeList(), new UnitTypeList(), 0, false);
@@ -439,7 +439,7 @@ extends MapDefinition {
 
     @Override
     public FactionList getFactions() {
-        return GameConfig.cleanContent ? this.c : this.b;
+        return GameConfig.cleanContent ? this.teams : this.nations;
     }
 
     @Override

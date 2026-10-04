@@ -1,0 +1,6 @@
+﻿# world method deobfuscation batch (semantic fill of run\now-world-methods.tsv)
+# Columns: owner <TAB> kind <TAB> old <TAB> descriptor <TAB> new
+com.desertstormfront.world.DirectionFieldPathFinder	M	a	()[I	getDomainSwitches
+com.desertstormfront.world.Neighbor	M	of	(II)Lcom/desertstormfront/world/Neighbor;	fromDelta
+com.desertstormfront.world.RoadTile	M	b	()Z	
+com.desertstormfront.world.RoadTile	M	a	(Z)V	

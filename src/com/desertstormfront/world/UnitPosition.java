@@ -8,38 +8,38 @@ import com.desertstormfront.world.Vec2;
 
 public strictfp final class UnitPosition
 extends Vec2 {
-    private Unit a;
+    private Unit unit;
 
     public final void bindTo(Unit unit) {
-        this.a = unit;
+        this.unit = unit;
     }
 
     public final Unit getUnit() {
-        return this.a;
+        return this.unit;
     }
 
     @Override
     public final float getX() {
-        return this.a != null ? this.a.getPosition().getX() : super.getX();
+        return this.unit != null ? this.unit.getPosition().getX() : super.getX();
     }
 
     @Override
     public final void setX(float f1) {
-        if (this.a != null) {
-            this.a = null;
+        if (this.unit != null) {
+            this.unit = null;
         }
         super.setX(f1);
     }
 
     @Override
     public final float getY() {
-        return this.a != null ? this.a.getPosition().getY() : super.getY();
+        return this.unit != null ? this.unit.getPosition().getY() : super.getY();
     }
 
     @Override
     public final void setY(float f1) {
-        if (this.a != null) {
-            this.a = null;
+        if (this.unit != null) {
+            this.unit = null;
         }
         super.setY(f1);
     }
@@ -53,8 +53,8 @@ extends Vec2 {
     public final boolean equals(Object object) {
         if (object != null && object instanceof UnitPosition) {
             UnitPosition unitPosition = (UnitPosition)object;
-            if (this.a != null) {
-                return this.a == unitPosition.a;
+            if (this.unit != null) {
+                return this.unit == unitPosition.unit;
             }
             return super.equals(unitPosition);
         }
@@ -63,8 +63,8 @@ extends Vec2 {
 
     @Override
     public final String toString() {
-        if (this.a != null) {
-            return this.a.getUnitType() + super.toString();
+        if (this.unit != null) {
+            return this.unit.getUnitType() + super.toString();
         }
         return super.toString();
     }

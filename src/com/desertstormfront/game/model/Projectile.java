@@ -6,9 +6,9 @@ package com.desertstormfront.game.model;
 import com.desertstormfront.world.Vec3;
 
 public strictfp final class Projectile {
-    private float a;
-    private boolean b;
-    private Vec3 c;
+    private float launchTime;
+    private boolean active;
+    private Vec3 position;
 
     static final Projectile create() {
         Projectile projectile = new Projectile();
@@ -24,27 +24,27 @@ public strictfp final class Projectile {
     }
 
     public final float getLaunchTime() {
-        return this.a;
+        return this.launchTime;
     }
 
     public final void setLaunchTime(float f1) {
-        this.a = f1;
+        this.launchTime = f1;
     }
 
     public final boolean isActive() {
-        return this.b;
+        return this.active;
     }
 
     public final void setActive(boolean bl) {
-        this.b = bl;
+        this.active = bl;
     }
 
     public final Vec3 getPosition() {
-        return this.c;
+        return this.position;
     }
 
     public final void setPosition(Vec3 vec3) {
-        this.c = vec3;
+        this.position = vec3;
     }
 }
 

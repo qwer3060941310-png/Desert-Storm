@@ -46,7 +46,7 @@ import org.lwjgl.input.Cursor;
 import org.lwjgl.input.Mouse;
 
 public final class DesktopLauncher {
-    private static boolean a = false;
+    private static boolean exitRequested = false;
 
     private DesktopLauncher() {
     }
@@ -167,7 +167,7 @@ public final class DesktopLauncher {
             ++n2;
         }
         Runtime.getRuntime().addShutdownHook(new ShutdownHookThread());
-        while (!a) {
+        while (!exitRequested) {
             try {
                 Thread.sleep(100L);
             }
@@ -216,7 +216,7 @@ public final class DesktopLauncher {
         }
         DesktopCursor desktopCursor = new DesktopCursor();
         try {
-            desktopCursor.a = new Cursor(i4, i5, i0, i5 - i1, pixmapArray.length, intBuffer, intBuffer2);
+            desktopCursor.cursor = new Cursor(i4, i5, i0, i5 - i1, pixmapArray.length, intBuffer, intBuffer2);
         }
         catch (LWJGLException lWJGLException) {
             Gdx.app.error("Cursor", "Cannot create cursor via LWJGL.", lWJGLException);
@@ -226,7 +226,7 @@ public final class DesktopLauncher {
 
     private static void applyNativeCursor(PlatformCursor platformCursor) {
         try {
-            Mouse.setNativeCursor(((DesktopCursor)platformCursor).a);
+            Mouse.setNativeCursor(((DesktopCursor)platformCursor).cursor);
         }
         catch (LWJGLException lWJGLException) {
             Gdx.app.error("Cursor", "Cannot display cursor via LWJGL.", lWJGLException);
@@ -242,7 +242,7 @@ public final class DesktopLauncher {
     }
 
     static /* synthetic */ void setExitRequested(boolean bl) {
-        a = bl;
+        exitRequested = bl;
     }
 }
 

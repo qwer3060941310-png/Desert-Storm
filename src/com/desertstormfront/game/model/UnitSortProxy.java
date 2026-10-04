@@ -9,15 +9,15 @@ import com.desertstormfront.world.UnitPosition;
 
 strictfp class UnitSortProxy
 extends PositionedSortable {
-    final /* synthetic */ Unit a;
+    final /* synthetic */ Unit unit;
 
     UnitSortProxy(Unit unit) {
-        this.a = unit;
+        this.unit = unit;
     }
 
     @Override
     public UnitPosition getPosition() {
-        return Unit.k(this.a);
+        return Unit.k(this.unit);
     }
 }
 

@@ -23,7 +23,7 @@ import java.util.ArrayList;
  */
 public strictfp final class AssignCruiserPlan
 extends UnitAssignPlanBase {
-    private int a;
+    private int phase;
 
     @Override
     public String getName() {
@@ -32,7 +32,7 @@ extends UnitAssignPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
+        this.phase = 0;
     }
 
     @Override
@@ -79,7 +79,7 @@ extends UnitAssignPlanBase {
         }
         if (i3) {
             long l;
-            if (this.a == 0) {
+            if (this.phase == 0) {
                 object2 = this.findUnitForType(planContext, mapDefinition.getUnitTypeSlots().getCruiser(), vec2);
                 if (object2 != null) {
                     object = IntentGroup.create();
@@ -87,7 +87,7 @@ extends UnitAssignPlanBase {
                     planContext.getAiContext().claimUnits(((IntentGroup)object).getUnits(), (Unit)object2);
                     return PlanResult.SUCCESS;
                 }
-                this.a = 1;
+                this.phase = 1;
                 return null;
             }
             long l2 = planContext.getAiContext().getPlayer().getResources();

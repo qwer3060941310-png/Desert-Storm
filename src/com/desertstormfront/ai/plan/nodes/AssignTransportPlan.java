@@ -23,8 +23,8 @@ import com.noblemaster.lib.log.OsfLog;
  */
 public strictfp final class AssignTransportPlan
 extends UnitAssignPlanBase {
-    private int a;
-    private int b;
+    private int intentGroupIndex;
+    private int groupPhase;
 
     @Override
     public String getName() {
@@ -33,22 +33,22 @@ extends UnitAssignPlanBase {
 
     @Override
     public void reset() {
-        this.a = 0;
-        this.b = 0;
+        this.intentGroupIndex = 0;
+        this.groupPhase = 0;
     }
 
     @Override
     public PlanResult run(PlanContext planContext) {
         MapDefinition mapDefinition = planContext.getAiContext().getMapDefinition();
         IntentGroupList intentGroupList = planContext.getIntent().getGroupList();
-        if (this.a < intentGroupList.size()) {
-            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.a);
+        if (this.intentGroupIndex < intentGroupList.size()) {
+            IntentGroup intentGroup = (IntentGroup)intentGroupList.get(this.intentGroupIndex);
             UnitList unitList = intentGroup.getUnits();
             UnitRequestList unitRequestList = intentGroup.getRequests();
             Domain domain = intentGroup.getDomain();
             Vec2 vec2 = intentGroup.getAnchorPosition();
             if (domain == Domain.Ground || domain == Domain.Air) {
-                if (this.b == 0) {
+                if (this.groupPhase == 0) {
                     if (planContext.getAiContext().hasPathForDomain(domain, vec2.getX(), vec2.getY(), planContext.getIntent().getTargetPosition().getX(), planContext.getIntent().getTargetPosition().getY())) {
                         boolean bl;
                         if (domain == Domain.Air) {
@@ -83,15 +83,15 @@ extends UnitAssignPlanBase {
                             bl = true;
                         }
                         if (bl) {
-                            ++this.a;
-                            this.b = 0;
+                            ++this.intentGroupIndex;
+                            this.groupPhase = 0;
                         } else {
-                            this.b = 1;
+                            this.groupPhase = 1;
                         }
                     } else {
-                        this.b = 1;
+                        this.groupPhase = 1;
                     }
-                } else if (this.b == 1) {
+                } else if (this.groupPhase == 1) {
                     UnitList unitList2 = planContext.getAiContext().getUnassignedUnits();
                     Vec2 vec22 = planContext.getIntent().getTargetPosition();
                     Unit unit = null;
@@ -109,10 +109,10 @@ extends UnitAssignPlanBase {
                     }
                     if (unit != null) {
                         planContext.getAiContext().claimUnits(unitList, unit);
-                        ++this.a;
-                        this.b = 0;
+                        ++this.intentGroupIndex;
+                        this.groupPhase = 0;
                     } else {
-                        this.b = 2;
+                        this.groupPhase = 2;
                     }
                 } else {
                     UnitList unitList3 = planContext.getAiContext().getOwnImmobileUnits();
@@ -145,18 +145,18 @@ extends UnitAssignPlanBase {
                     if (unit != null) {
                         planContext.build(unit, unitType);
                         intentGroup.getRequests().add(UnitRequest.of(unit, unitType));
-                    } else if (this.a == 0) {
+                    } else if (this.intentGroupIndex == 0) {
                         return PlanResult.FAILURE;
                     }
-                    ++this.a;
-                    this.b = 0;
+                    ++this.intentGroupIndex;
+                    this.groupPhase = 0;
                 }
             } else {
-                ++this.a;
-                this.b = 0;
+                ++this.intentGroupIndex;
+                this.groupPhase = 0;
             }
         }
-        if (this.a >= intentGroupList.size()) {
+        if (this.intentGroupIndex >= intentGroupList.size()) {
             return PlanResult.SUCCESS;
         }
         return null;
