@@ -1,0 +1,103 @@
+plugins {
+    id 'com.android.application'
+}
+
+configurations { natives }
+
+android {
+    namespace 'com.desertstormfront.android'
+    // compileSdk must stay <= what the AGP version in settings.gradle supports.
+    // AGP 8.1.0 (settings) supports up to API 34; we pin 33 (installed) for safety.
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.desertstormfront.android'
+        minSdk 21
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    // This module uses a non-standard layout (manifest at module root, Android-specific
+    // sources under src/, resources under res/, assets are a junction under android/assets).
+    // Point AGP at these exact locations instead of the default src/main/...
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['../src', 'src']
+            java.excludes = ['**/desktop/**', '**/test/**']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['../android/assets']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        resources.excludes += ['META-INF/INDEX.LIST', 'META-INF/LICENSE']
+    }
+    // Installed build-tools are 35/36 only (no 33.x default), so pin explicitly.
+    buildToolsVersion '35.0.0'
+}
+
+// ---------------------------------------------------------------------------
+// libGDX for Android  --  READ BEFORE BUILDING
+// ---------------------------------------------------------------------------
+// Discovered while porting:
+//  * The DESKTOP build uses a CUSTOM / OFFLINE libGDX. gdx.jar reports
+//    Version.VERSION = "1.0.0" and ships the OLD layout (gdx-natives.jar +
+//    gdx-backend-lwjgl.jar). See D:\desertstormfront\lib.
+//  * There is NO gdx-backend-android anywhere in the deploy tree, and the
+//    project is offline (see ModLoader note), so the Maven coordinates below
+//    will NOT resolve as-is.
+//  * Android additionally needs the gdx-backend-android runtime + the ARM/x86
+//    native libs (gdx-platform natives). The desktop gdx-natives.jar only
+//    carries DESKTOP natives and cannot run on a device.
+//
+// Supply the Android artifacts via ONE of:
+//   (A) Online / standard: set gdxVersion to a real Maven Central release
+//       (e.g. 1.9.10 or 1.12.1). API drift vs the custom desktop gdx is possible.
+//   (B) Offline / custom: drop the matching gdx-backend-android*.jar and
+//       gdx-platform*natives*.jar into android/libs/ and add a flatDir repo in
+//       settings.gradle (dependencyResolutionManagement.repositories), then set
+//       gdxVersion to that build's version.
+// ---------------------------------------------------------------------------
+def gdxVersion = '1.14.2'   // TODO: align to strategy (A) or (B) above
+
+dependencies {
+    implementation "com.badlogicgames.gdx:gdx:$gdxVersion"
+    implementation "com.badlogicgames.gdx:gdx-backend-android:$gdxVersion"
+
+    // ARM/x86 native libs (required on device). For strategy (B) place the
+    // matching gdx-platform natives jars in android/libs/ instead of using these.
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86"
+    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86_64"
+
+    // TODO: add any other libraries the desktop build pulls in (see run/build.ps1 classpath),
+    // e.g. JSON/net helpers, native libs, etc.
+}
+
+// Unpack libGDX native (.so) libraries from the "natives" configuration into jniLibs so they
+// are packaged into the APK.
+task copyAndroidNatives {
+    doFirst {
+        def jniDir = file('src/main/jniLibs')
+        jniDir.mkdirs()
+        configurations.natives.files.each { jar ->
+            def arch = jar.name.substring(jar.name.indexOf('natives-') + 8, jar.name.lastIndexOf('.jar'))
+            def out = file("src/main/jniLibs/$arch")
+            out.mkdirs()
+            copy {
+                from zipTree(jar)
+                into out
+                include '*.so'
+            }
+        }
+    }
+}
+preBuild.dependsOn copyAndroidNatives

@@ -7,15 +7,28 @@
     "es6": false,
     "postcss": true,
     "minified": true,
-    "enhance": false
+    "enhance": false,
+    "minifyWXML": true
   },
   "description": "Desert Stormfront RTS ported to WeChat Mini Game",
   "packOptions": {
     "ignore": [
-      { "type": "folder", "value": "tools" },
-      { "type": "folder", "value": ".git" },
-      { "type": "file", "value": "index.html" },
-      { "type": "file", "value": "bundle.js" }
+      {
+        "type": "folder",
+        "value": "tools"
+      },
+      {
+        "type": "folder",
+        "value": ".git"
+      },
+      {
+        "type": "file",
+        "value": "index.html"
+      },
+      {
+        "type": "file",
+        "value": "bundle.js"
+      }
     ]
   }
 }
