@@ -223,39 +223,48 @@ const store = memoryStorage();
 const g = new Game(canvas, () => {}, null, store);
 assert.strictEqual(g.settings.worldSpeed, 1);
 assert.strictEqual(g.settings.typingEnabled, true);
-assert.strictEqual(g.settings.audioBase, 'audio/', 'the packaged bank is the default source');
+assert.strictEqual(g.settings.audioEnabled, true, 'the audio switch is on by default');
+assert.strictEqual(g.settings.audioBase, 'audio/', 'the packaged bank is the only source');
 g.setSetting('musicVolume', 0.25);
 g.setSetting('sfxVolume', 0.5);
 g.setSetting('showAI', true);
 g.setSetting('renderDetails', false);
 g.setSetting('typingEnabled', false);
-g.setSetting('audioBase', 'https://audio.example/dsf');
+g.setSetting('audioEnabled', false);
 assert.strictEqual(g.audio.settings.musicVolume, 0.25);
-assert.strictEqual(g.audio.base, 'https://audio.example/dsf/');
+assert.strictEqual(g.audio.base, '', 'the switch mutes every clip');
 assert.strictEqual(g.renderer.showAiDebug, true);
 assert.strictEqual(g.hud.showAI, true);
 assert.strictEqual(g.hud.minimapVisible, false);
 assert.ok(store.data['user.config'], 'settings must be persisted');
 const g2 = new Game(canvas, () => {}, null, store);
 assert.strictEqual(g2.settings.musicVolume, 0.25);
-assert.strictEqual(g2.settings.audioBase, 'https://audio.example/dsf');
+assert.strictEqual(g2.settings.audioEnabled, false, 'the mute survives the next launch');
+assert.strictEqual(g2.audio.base, '', 'a muted game opens no audio context');
 assert.strictEqual(g2.hud.showAI, true);
 assert.strictEqual(g2.audio.settings.musicVolume, 0.25);
 g2.ensureMultiplayer();
 assert.strictEqual(g2.multiplayer.client.typingEnabled, false, 'typing setting reaches the client');
 
-// A configuration saved before the packaged bank existed carries the old
+// Turning the switch back on restores the packaged bank.
+g2.setSetting('audioEnabled', true);
+assert.strictEqual(g2.audio.base, 'audio/', 'the switch restores the packaged bank');
+assert.ok(g2.audio.playlist.length > 0, 'the restored bank has a playlist');
+
+// A configuration saved before the audio switch existed carries the old
 // silent base; it must be migrated instead of keeping the game mute.
 const oldStore = memoryStorage();
 oldStore.setItem('user.config', JSON.stringify({ musicVolume: 0.5, audioBase: '' }));
 const g3 = new Game(canvas, () => {}, null, oldStore);
+assert.strictEqual(g3.settings.audioEnabled, true, 'an old config is migrated to audible');
 assert.strictEqual(g3.settings.audioBase, 'audio/', 'an old silent config is migrated to the packaged bank');
 assert.strictEqual(g3.audio.base, 'audio/');
 assert.strictEqual(g3.settings.musicVolume, 0.5, 'the other settings survive the migration');
 // Once migrated the user's own choice sticks.
-g3.setSetting('audioBase', '');
+g3.setSetting('audioEnabled', false);
 const g4 = new Game(canvas, () => {}, null, oldStore);
-assert.strictEqual(g4.settings.audioBase, '', 'a deliberate mute survives the next launch');
+assert.strictEqual(g4.settings.audioEnabled, false, 'a deliberate mute survives the next launch');
+assert.strictEqual(g4.audio.base, '');
 
 // The mission runs with a battle track and stops it again when it ends.
 const g5 = new Game(canvas, () => {}, null, memoryStorage());
@@ -269,9 +278,12 @@ assert.strictEqual(g5.audio.musicPlaying, false, 'leaving the battle stops the m
 const opts = g2.screens.options;
 const keys = opts.rows.map(r => r.key);
 for (const k of ['worldSpeed', 'musicVolume', 'sfxVolume', 'language', 'showAI',
-  'renderDetails', 'showTutorial', 'statistics', 'touchScroll', 'typingEnabled', 'audioBase']) {
+  'renderDetails', 'showTutorial', 'statistics', 'touchScroll', 'typingEnabled', 'audioEnabled']) {
   assert.ok(keys.includes(k), `missing option ${k}`);
 }
+assert.ok(keys.indexOf('audioBase') < 0, 'the audio source is a switch, not a list of bases');
+const audioRow = opts.rows[keys.indexOf('audioEnabled')];
+assert.deepStrictEqual(audioRow.values, [false, true], 'the audio row is an on/off switch');
 assert.ok(opts.rows.every(r => r.y >= opts.inner.y && r.y + 44 <= opts.inner.y + opts.inner.h),
   'all option rows must fit the panel');
 const beforeIdx = keys.indexOf('musicVolume');
@@ -532,6 +544,7 @@ async function wxBoot() {
     g.touchStart([{ identifier: 0, clientX: 20, clientY: 20 }]);
     g.touchEnd([], [{ identifier: 0, clientX: 20, clientY: 20 }]);
     g.audio.playClick();
+    assert.strictEqual(g.settings.audioEnabled, true);
     assert.strictEqual(g.settings.audioBase, 'audio/');
     assert.strictEqual(audioContexts, 1, 'a cue must open an audio context');
     assert.strictEqual(audioSrcs[0].src, 'audio/audio_click.wav',
@@ -546,6 +559,16 @@ async function wxBoot() {
     assert.ok(musicCtx, 'the battle music must open an audio context');
     assert.strictEqual(musicCtx.src.indexOf('audio/music_ingame_'), 0,
       'the battle track comes from the packaged sound bank: ' + musicCtx.src);
+    // The options switch is the only control: off must mute everything.
+    const contextsBefore = audioContexts;
+    g.setSetting('audioEnabled', false);
+    g.audio.playClick();
+    g.setState('menu');
+    g.setState('playing');
+    assert.strictEqual(audioContexts, contextsBefore, 'a muted game opens no audio context');
+    g.setSetting('audioEnabled', true);
+    g.audio.playClick();
+    assert.strictEqual(audioContexts, contextsBefore + 1, 'switching on restores the sound');
   } finally {
     delete global.wx;
     delete global.window;

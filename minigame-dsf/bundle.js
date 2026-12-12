@@ -5084,7 +5084,6 @@ __m["js/screens.js"]=function(module,require){
 // BaseMenuScreen.java; coordinates remain bottom-left until drawing.
 const { UIButton } = require("js/ui.js");
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
-const { PACKAGE_AUDIO_BASE } = require("js/audio.js");
 const msg = require("js/i18n.js");
 const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require("js/content.js");
 
@@ -5881,7 +5880,8 @@ class SkirmishSetupScreen extends PanelScreen {
 class OptionsScreen extends PanelScreen {
   constructor(ui, background, game) {
     super(ui, background, game, tr('Options', '选项'));
-    this.values = game && game.settings ? game.settings : { worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false };
+    this.values = game && game.settings ? game.settings
+      : { worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false, audioEnabled: true };
     this.scrollOffset = 0;
     this.scrollMax = 0;
   }
@@ -5898,7 +5898,7 @@ class OptionsScreen extends PanelScreen {
       { key: 'statistics', label: '统计面板', values: [false, true] },
       { key: 'touchScroll', label: '触摸滚屏', values: [false, true] },
       { key: 'typingEnabled', label: '输入中提示', values: [false, true] },
-      { key: 'audioBase', label: '音频源', values: [PACKAGE_AUDIO_BASE, '', 'https://cdn.example.com/dsf-audio/'] },
+      { key: 'audioEnabled', label: '音频', values: [false, true] },
     ];
     // Like the original ScrollPane + ListBox layout: wide panels hold two
     // columns of list boxes, narrow ones scroll the single column inside the
@@ -5993,9 +5993,7 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : row.key === 'audioBase' ? (value === PACKAGE_AUDIO_BASE ? '内置音频(包内)'
-              : value ? String(value).slice(0, 26) : '静音')
-              : String(value);
+            : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,
         align: 'center', color: COLORS.listText,
@@ -6193,9 +6191,9 @@ const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'm
 const RESULT_DIALOG_DELAY_MS = 2000;
 // The sound bank used to ship without any audio source, so every saved
 // configuration carries an empty base. Bump this whenever the meaning of
-// "audioBase" changes so old configurations are migrated to the packaged
-// bank instead of staying silent.
-const AUDIO_BASE_VERSION = 2;
+// the audio settings changes so old configurations are migrated to the
+// packaged bank instead of staying silent.
+const AUDIO_BASE_VERSION = 3;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -6217,8 +6215,8 @@ class Game {
     const defaults = {
       worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false,
       renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
-      typingEnabled: true, language: 'zh', audioBase: PACKAGE_AUDIO_BASE,
-      audioBaseVersion: AUDIO_BASE_VERSION,
+      typingEnabled: true, language: 'zh', audioEnabled: true,
+      audioBase: PACKAGE_AUDIO_BASE, audioBaseVersion: AUDIO_BASE_VERSION,
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -6226,15 +6224,19 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
-    // Migrate a configuration saved before the packaged bank existed: it holds
-    // the old silent default and would keep the game mute. A configuration
-    // that already carries the version keeps the user's own choice.
+    // Migrate a configuration saved before the audio switch existed: the
+    // options screen only offers "audio on/off" now, the packaged bank is
+    // the one and only source.
     const savedVersion = saved && typeof saved === 'object' ? saved.audioBaseVersion : undefined;
     if (savedVersion !== AUDIO_BASE_VERSION) {
-      if (saved && typeof saved === 'object') this.settings.audioBase = defaults.audioBase;
+      this.settings.audioEnabled = defaults.audioEnabled;
+      this.settings.audioBase = defaults.audioBase;
       this.settings.audioBaseVersion = AUDIO_BASE_VERSION;
     }
-    this.audio = new GameAudio({ settings: this.settings });
+    this.audio = new GameAudio({
+      settings: this.settings,
+      base: this.settings.audioEnabled ? this.settings.audioBase : '',
+    });
     this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
     this.campaign = new CampaignProgress(store);
     this.saveStore = new SaveStore(store);
@@ -6281,7 +6283,9 @@ class Game {
   setSetting(key, value) {
     this.settings[key] = value;
     if (this.audio) {
-      this.audio.setBase(this.settings.audioBase);
+      // The switch is the only audio control: off mutes every clip, on
+      // restores the packaged sound bank.
+      this.audio.setBase(this.settings.audioEnabled ? this.settings.audioBase : '');
       this.audio.setVolumes(this.settings);
     }
     this.hud.showAI = this.settings.showAI;
