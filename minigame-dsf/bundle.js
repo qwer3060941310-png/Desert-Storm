@@ -3103,10 +3103,11 @@ class Renderer {
     return Math.round(v * scale) / scale;
   }
 
-  // Fractional render scales resample each anti-aliased diamond separately
-  // and leave seams where two tile edges no longer complement. Composite the
-  // whole terrain/fog layer at 1x first, then scale it once. Integer scales
-  // keep the original direct path (including the Node test stubs).
+  // Every render scale resamples each anti-aliased diamond separately when
+  // tiles are blitted straight to the main canvas, so even integer scales can
+  // leave seams where two edges no longer complement. Composite the whole
+  // terrain/fog layer at 1x first and scale it once. Devices without an
+  // offscreen canvas (the Node test stubs) keep the direct path.
   getLayerCanvas() {
     if (this._layerCanvas === undefined) {
       let canvas = null;
@@ -3125,6 +3126,7 @@ class Renderer {
     this._layerCtx.setTransform(1, 0, 0, 1, 0, 0);
     this._layerCtx.clearRect(0, 0, w, h);
     this._layerCtx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in this._layerCtx) this._layerCtx.imageSmoothingQuality = 'high';
     return this._layerCtx;
   }
 
@@ -3152,6 +3154,7 @@ class Renderer {
     // TextureFilter.Linear); keeping it linear keeps the painted edges smooth
     // instead of turning the sand gradients into blocks.
     ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, W + 1, H + 1);
     // Deep-water colour matches the mask-15 water tile, so any sub-pixel seam
     // between diamonds cannot expose the container behind the canvas.
@@ -3160,7 +3163,7 @@ class Renderer {
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
 
-    const layerCtx = (!s || Number.isInteger(s)) ? null : this.getLayerCanvas();
+    const layerCtx = this.getLayerCanvas();
     if (layerCtx) {
       this.drawTerrain(world, layerCtx, 1);
       ctx.drawImage(this._layerCanvas, 0, 0, W, H);
@@ -3168,10 +3171,11 @@ class Renderer {
       this.drawTerrain(world);
     }
     this.drawSites(world);
-    if (layerCtx) {
-      // Reuse the cleared 1x layer for fog so its diamond edges are composited
-      // once as a whole too, then blit it over the terrain and sites.
-      this.drawFog(world, layerCtx, 1);
+    // Re-acquire the layer: getLayerCanvas() clears it, otherwise the fog blit
+    // would paint the terrain over the sites that were just drawn.
+    const fogCtx = this.getLayerCanvas();
+    if (fogCtx) {
+      this.drawFog(world, fogCtx, 1);
       ctx.drawImage(this._layerCanvas, 0, 0, W, H);
     } else {
       this.drawFog(world);

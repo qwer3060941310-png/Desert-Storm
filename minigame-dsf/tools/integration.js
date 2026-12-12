@@ -544,13 +544,15 @@ assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does n
 game.renderer.targeted.clear();
 if (human) human.fogOfWar = savedFow;
 
-// Fractional render scales composite the diamond tiles at 1x into an
-// offscreen layer first, so adjacent anti-aliased edges are not resampled
-// separately on small phones. Integer scales keep the original direct path.
+// Every render scale composites the diamond tiles at 1x into an offscreen
+// layer first, so adjacent anti-aliased edges are not resampled separately on
+// small phones - including integer scales such as 393x852 / 3x on an iPhone 15.
 const layerDraws = [];
+const layerClears = [];
 const layerCtx = new Proxy({}, {
   get(t, k) {
-    if (k === 'drawImage') return (...a) => layerDraws.push(a);
+    if (k === 'drawImage') return (...a) => { layerDraws.push(a); return undefined; };
+    if (k === 'clearRect') return (...a) => { layerClears.push(a); return undefined; };
     if (typeof t[k] === 'undefined') return () => {};
     return t[k];
   },
@@ -559,18 +561,36 @@ const layerCtx = new Proxy({}, {
 game.renderer._layerCanvas = { width: 0, height: 0, getContext: () => layerCtx };
 game.renderer._layerCtx = layerCtx;
 game.renderer.assets = { ready: true, images: { 'texture_tiles.png': {}, 'texture_units.png': unitAtlas } };
+
+const assertLayerFrame = (w, h, label) => {
+  assert.strictEqual(game.renderer._layerCanvas.width, w, `${label}: 1x layer follows the logical viewport`);
+  assert.strictEqual(game.renderer._layerCanvas.height, h);
+  assert.ok(layerDraws.some(d => d[0] && d[3] === 128 && d[4] === 64 && d[7] === 128 && d[8] === 64),
+    `${label}: terrain tiles are composited at 1x into the offscreen layer`);
+  assert.ok(layerDraws.every(d => Number.isInteger(d[5]) && Number.isInteger(d[6])),
+    `${label}: 1x tile positions are whole logical pixels`);
+  assert.ok(frames.some(f => f.img === game.renderer._layerCanvas),
+    `${label}: the 1x layer is blitted to the scaled main canvas`);
+};
+
+// Fractional scale regression (older small phones).
 game.renderer.setRenderScale(1.5);
 game.renderer.resize(375, 667);
-frames.length = 0;
+layerDraws.length = 0; layerClears.length = 0;
 redraw();
-assert.strictEqual(game.renderer._layerCanvas.width, 375, '1x layer follows the small logical viewport');
-assert.strictEqual(game.renderer._layerCanvas.height, 667);
-assert.ok(layerDraws.some(d => d[0] && d[3] === 128 && d[4] === 64 && d[7] === 128 && d[8] === 64),
-  'terrain tiles are composited at 1x into the offscreen layer');
-assert.ok(layerDraws.every(d => Number.isInteger(d[5]) && Number.isInteger(d[6])),
-  '1x tile positions are whole logical pixels');
-assert.ok(frames.some(f => f.img === game.renderer._layerCanvas),
-  'the 1x layer is blitted once to the scaled main canvas');
+assertLayerFrame(375, 667, '1.5x');
+
+// iPhone 15 / 6.1-inch regression: 393x852 logical at DPR 3 -> integer 3x.
+game.renderer.setRenderScale(3);
+game.renderer.resize(393, 852);
+layerDraws.length = 0; layerClears.length = 0;
+redraw();
+assertLayerFrame(393, 852, '3x');
+assert.ok(layerClears.length >= 2,
+  'the offscreen layer is cleared again before fog so sites are not overwritten');
+assert.strictEqual(frames.filter(f => f.img === game.renderer._layerCanvas).length, 2,
+  'terrain and fog each blit the 1x layer once');
+
 game.renderer._layerCanvas = undefined;
 game.renderer._layerCtx = undefined;
 game.renderer.setRenderScale(1);
