@@ -585,6 +585,11 @@ class Renderer {
       }
     }
 
+    // Neutral (uncaptured) capturable buildings: the original shows them as
+    // dimmed ruins until captured. Tone down the full-colour sprite (notably
+    // the bright yellow runway grid) so it blends with the surrounding art.
+    const neutralBuilding = t.speed === 0 && t.capturable && u.owner < 0;
+
     ctx.save();
     if (!this.useSprites || !item) {
       const size = (t.speed === 0 ? 22 : 12 + t.size * 14) * z;
@@ -611,6 +616,16 @@ class Renderer {
     const damagedBuilding = t.speed === 0
       ? u.owner >= 0 && u.health > 0 && u.health < HEALTH_SCALE / 2
       : u.health <= 250;
+    if (neutralBuilding && this.useSprites && item) {
+      const frame = progressFrame(item, u.guarding, u.moveProgress);
+      if (frame) {
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = '#8a7d63'; // surrounding sand/rock tone
+        ctx.fillRect(sx + frame.x * z, sy + frame.y * z, frame.w * z, frame.h * z);
+        ctx.restore();
+      }
+    }
     if (damagedBuilding) {
       const atlas = this.assets && this.assets.images['texture_units.png'];
       const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);

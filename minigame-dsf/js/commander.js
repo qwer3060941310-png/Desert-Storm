@@ -429,7 +429,7 @@ function applyCommand(world, frame) {
 module.exports = {
   applyCommand, isCommandable, isEnemyOf, sameTeam, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
   moveUnitToInternal, moveUnitsTo, targetUnitInternal, targetUnits, attackUnitInternal,
-  attackMoveInternal, repairUnit, repairUnits, setAuto, toggleHostedAuto,
+  attackMoveInternal, canRepair, repairUnit, repairUnits, canSetAuto, setAuto, canStop, toggleHostedAuto,
   toggleHostedAutoUnits, stopUnit, stopUnits, formSquad, assignSquad, leaveSquad,
   leaveSquadUnits, setRallyPoint, clearRallyPoint, buildUnit, cancelBuild,
   guardPosition, guardUnit, stopGuarding, clearRally, setRallyToUnit, setRallyToPosition,

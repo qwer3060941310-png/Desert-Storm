@@ -7,7 +7,7 @@ const { Game } = require('../js/game.js');
 const { Hud, ACTION, GROUP_TOGGLE } = require('../js/hud.js');
 const { BMFont } = require('../js/ui.js');
 const { HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L } = require('../js/ui-config.js');
-const { UNIT_TYPES } = require('../js/data.js');
+const { UNIT_TYPES, Domain } = require('../js/data.js');
 const messages = require('../js/i18n.js');
 
 const ctxStub = new Proxy({}, {
@@ -77,7 +77,8 @@ assert.strictEqual(game.renderer.selected.size, 0, 'mission starts without a sel
 assert.strictEqual(hud.panel, null, 'left panel is hidden until a unit/building is tapped');
 assert.ok(!hud.widgets.some(w => w.comp === 'panel'), 'no panel widgets before a tap');
 // Simulate the pointerUp() pick branch: tap one of the player's mobile units.
-const mover = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed > 0);
+const mover = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed > 0
+  && UNIT_TYPES[u.typeId].domain !== Domain.Air);
 game.renderer.selected = new Set([mover.id]);
 hud.draw(game.world);
 const comps = new Set(hud.widgets.map(w => w.comp));
@@ -123,7 +124,24 @@ assert.ok(!byCompData('panel', ACTION.SPLIT), 'ungrouped unit hides Split');
 assert.ok(!byCompData('panel', ACTION.AUTO), 'SingleUnitPanel has no extra side panels');
 assert.ok(!byCompData('panel', ACTION.RALLY), 'SingleUnitPanel has no rally button');
 assert.strictEqual(hud.panel, 'single', 'one selected mobile unit -> SingleUnitPanel');
-for (let i = 0; i < 5; i++) assert.ok(byCompData('panel', i), `command button ${i}`);
+// SingleUnitPanel.setUnit(): Repair/Auto share one slot; only Repair exists for
+// a ground unit, and Auto appears only for aircraft, in the exact same frame.
+const singleO = hud.panelOrigin(F.singlePanel.h);
+for (const i of [0, 1, 2, 4]) assert.ok(byCompData('panel', i), `ground command button ${i}`);
+assert.ok(!byCompData('panel', 3), 'ground SingleUnitPanel hides Auto');
+assert.strictEqual(byCompData('panel', 2).x, singleO.x + 4);
+assert.strictEqual(byCompData('panel', 2).y, singleO.y + 144);
+const flyer = { ...mover, id: 90001, typeId: 8, hostedIn: null, orderMode: 'guard' };
+game.world.units.push(flyer);
+game.renderer.selected = new Set([flyer.id]);
+hud.draw(game.world);
+for (const i of [0, 1, 3, 4]) assert.ok(byCompData('panel', i), `air command button ${i}`);
+assert.ok(!byCompData('panel', 2), 'aircraft SingleUnitPanel hides Repair');
+assert.strictEqual(byCompData('panel', 3).x, singleO.x + 4);
+assert.strictEqual(byCompData('panel', 3).y, singleO.y + 144);
+game.world.units.pop();
+game.renderer.selected = new Set([mover.id]);
+hud.draw(game.world);
 
 // BuildingPanel / SquadPanel / CarrierUnitPanel switching.
 const base = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed === 0);

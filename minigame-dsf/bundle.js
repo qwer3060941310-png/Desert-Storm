@@ -1799,7 +1799,7 @@ function applyCommand(world, frame) {
 module.exports = {
   applyCommand, isCommandable, isEnemyOf, sameTeam, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
   moveUnitToInternal, moveUnitsTo, targetUnitInternal, targetUnits, attackUnitInternal,
-  attackMoveInternal, repairUnit, repairUnits, setAuto, toggleHostedAuto,
+  attackMoveInternal, canRepair, repairUnit, repairUnits, canSetAuto, setAuto, canStop, toggleHostedAuto,
   toggleHostedAutoUnits, stopUnit, stopUnits, formSquad, assignSquad, leaveSquad,
   leaveSquadUnits, setRallyPoint, clearRallyPoint, buildUnit, cancelBuild,
   guardPosition, guardUnit, stopGuarding, clearRally, setRallyToUnit, setRallyToPosition,
@@ -3575,6 +3575,11 @@ class Renderer {
       }
     }
 
+    // Neutral (uncaptured) capturable buildings: the original shows them as
+    // dimmed ruins until captured. Tone down the full-colour sprite (notably
+    // the bright yellow runway grid) so it blends with the surrounding art.
+    const neutralBuilding = t.speed === 0 && t.capturable && u.owner < 0;
+
     ctx.save();
     if (!this.useSprites || !item) {
       const size = (t.speed === 0 ? 22 : 12 + t.size * 14) * z;
@@ -3601,6 +3606,16 @@ class Renderer {
     const damagedBuilding = t.speed === 0
       ? u.owner >= 0 && u.health > 0 && u.health < HEALTH_SCALE / 2
       : u.health <= 250;
+    if (neutralBuilding && this.useSprites && item) {
+      const frame = progressFrame(item, u.guarding, u.moveProgress);
+      if (frame) {
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = '#8a7d63'; // surrounding sand/rock tone
+        ctx.fillRect(sx + frame.x * z, sy + frame.y * z, frame.w * z, frame.h * z);
+        ctx.restore();
+      }
+    }
     if (damagedBuilding) {
       const atlas = this.assets && this.assets.images['texture_units.png'];
       const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);
@@ -8271,7 +8286,8 @@ __m["js/hud.js"]=function(module,require){
 // In-game HUD: port of com.desertstormfront.ui.hud.* + GameScreen HUD layout.
 // All frames come from the original texture_gui.png atlas; coordinates are the
 // original top-left logical pixels (BatchRenderer's -2/h MVP maps y=0 to top).
-const { UNIT_TYPES, Domain, HEALTH_SCALE } = require("js/data.js");
+const { UNIT_TYPES, DAMAGE, Domain, Layer, HEALTH_SCALE, damageAgainst } = require("js/data.js");
+const { isCommandable, canRepair, canSetAuto, canStop } = require("js/commander.js");
 const { COLORS, HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L, FACTION_IDS } = require("js/ui-config.js");
 const { unitsRating, damageRating, basesRating } = require("js/progress.js");
 const messages = require("js/i18n.js");
@@ -8290,6 +8306,11 @@ const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
 const SLOT_BAR_STEP = 81;
 const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
 const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
+// SelectionPanelBase.domains/layers: ground/base, air/upper, water/base, water/under.
+const DAMAGE_CATEGORIES = [
+  [Domain.Ground, Layer.Base], [Domain.Air, Layer.Upper],
+  [Domain.Water, Layer.Base], [Domain.Water, Layer.Under],
+];
 
 function argb(n) {
   return '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
@@ -8784,6 +8805,61 @@ class Hud {
 
   commandIcon(i) { return { x: 579 + i * 57, y: 577, w: 56, h: 26 }; }
 
+  // UnitPanelBase.setUnit(): header icon + averaged domain damage bars. The
+  // original hides both damage rows for immobile buildings.
+  drawUnitPanelBase(o, u) {
+    if (!u) return;
+    const t = UNIT_TYPES[u.typeId];
+    this.region(F.unitTypeIconDisabled, o.x + 6, o.y + 33, 78, 48, u.typeId * 79, 0);
+    if (!t || t.speed === 0) return;
+    for (let i = 0; i < DAMAGE_CATEGORIES.length; i++) {
+      const [domain, layer] = DAMAGE_CATEGORIES[i];
+      const targets = UNIT_TYPES.filter(ut => ut.domain === domain && ut.layer === layer && ut.id < DAMAGE.length);
+      if (!targets.length) continue;
+      const against = Math.min(5, Math.floor(5 * targets.reduce(
+        (sum, ut) => sum + (damageAgainst(ut.id, u.typeId) || 0), 0) / targets.length / 200));
+      const from = Math.min(5, Math.floor(5 * targets.reduce(
+        (sum, ut) => sum + (damageAgainst(u.typeId, ut.id) || 0), 0) / targets.length / 200));
+      const x = o.x + 96 + i * 19;
+      if (against > 0) this.region({ ...F.damageAgainst, x: 241 + against * 13 }, x, o.y + 50);
+      if (from > 0) this.region({ ...F.damageFrom, x: 241 + from * 13 }, x, o.y + 65);
+    }
+  }
+
+  // SingleUnitPanel/CarrierUnitPanel.setUnit(): repair and auto share one slot;
+  // only the variant valid for the selected unit's domain is created. The
+  // active command uses frameY[3] = 531, and Move blinks frameX[0] 0/162.
+  commandButtons(world, o, count) {
+    const u = this._panelUnit;
+    const pl = world.player(0);
+    const flying = !!(u && UNIT_TYPES[u.typeId].domain === Domain.Air);
+    const commandable = !!(u && pl && isCommandable(world, pl, u));
+    const mode = u ? u.orderMode : null;
+    const blink = Math.floor((this.game.renderer.gameTimeMillis || 0) / 400) % 2 === 0;
+    for (let i = 0; i < count; i++) {
+      if (i === 2 && flying) continue;
+      if (i === 3 && !flying) continue;
+      let enabled = commandable;
+      let active = false;
+      if (i === 1) active = mode === 'patrol' || mode === 'rally';
+      else if (i === 2) {
+        enabled = commandable && !!pl && canRepair(world, pl, u);
+        active = mode === 'repair';
+      } else if (i === 3) {
+        enabled = commandable && !!pl && canSetAuto(world, pl, u);
+        active = mode === 'auto';
+      } else if (i === 4) enabled = !!(u && pl && canStop(world, pl, u));
+      if (active) enabled = false;
+      const n = i < 3 ? i : i - 1;
+      let style = 'unitSlot';
+      if (i === 0) style = { ...S.unitSlot, fx: [blink ? 162 : 0, 81, 162, 243] };
+      else if (active) style = { ...S.unitSlot, fy: [433, 433, 433, 531] };
+      this.button('panel', i, style, o.x + 4 + (n % 2) * 87,
+        o.y + 88 + Math.floor(n / 2) * 56, COMMAND_LABELS[i],
+        { icon: this.commandIcon(i), labelY: 29, size: 12, enabled });
+    }
+  }
+
   drawBuildingPanel(world, o) {
     const u = this._panelUnit;
     const t = u ? UNIT_TYPES[u.typeId] : null;
@@ -8844,13 +8920,9 @@ class Hud {
   }
 
   drawCarrierPanel(world, o) {
-    for (let i = 0; i < 5; i++) {
-      const n = i < 3 ? i : i - 1;
-      const x = o.x + 4 + (n % 2) * 87, y = o.y + 88 + Math.floor(n / 2) * 56;
-      this.button('panel', i, 'unitSlot', x, y, COMMAND_LABELS[i],
-        { icon: this.commandIcon(i), labelY: 29, size: 12 });
-    }
     const u = this._panelUnit;
+    this.drawUnitPanelBase(o, u);
+    this.commandButtons(world, o, 5);
     const capacity = u ? UNIT_TYPES[u.typeId].capacity : 0;
     for (let i = 0; i < 6; i++) {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 204 + Math.floor(i / 2) * 56;
@@ -8868,14 +8940,8 @@ class Hud {
   }
 
   drawSinglePanel(world, o) {
-    for (let i = 0; i < 5; i++) {
-      const n = i < 3 ? i : i - 1;
-      const x = o.x + 4 + (n % 2) * 87, y = o.y + 88 + Math.floor(n / 2) * 56;
-      this.button('panel', i, 'unitSlot', x, y, COMMAND_LABELS[i],
-        { icon: this.commandIcon(i), labelY: 29, size: 12 });
-    }
-    const u = this._panelUnit;
-    if (u) this.region(F.unitTypeIconDisabled, o.x + 6, o.y + 33, 78, 48, u.typeId * 79, 0);
+    this.drawUnitPanelBase(o, this._panelUnit);
+    this.commandButtons(world, o, 5);
   }
 
   drawSquadPanel(world, o) {
