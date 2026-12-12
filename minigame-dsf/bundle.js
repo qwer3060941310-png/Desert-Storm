@@ -20,8 +20,9 @@ const AMMO = [
 ];
 const MAX_SUB_PROJECTILES = 10;
 
-// Direction: ordinal order from Java Direction.values().
-// index is the sprite-table slot (getIndex()), note SE has index 0.
+// Direction, ordered by Direction.getIndex() (the sprite-table / cfg column).
+// Java's enum ordinal order is E,NE,N,NW,W,SW,S,SE, so getIndex() == (ordinal+1)&7
+// and SE occupies column 0. DIRECTION_VEC in render.js follows this order too.
 const DIRECTIONS = [
   { key: 'SE', dx: 1, dy: -1, angle: 7 * Math.PI / 4, index: 0 },
   { key: 'E', dx: 1, dy: 0, angle: 0, index: 1 },
@@ -33,9 +34,13 @@ const DIRECTIONS = [
   { key: 'S', dx: 0, dy: -1, angle: 3 * Math.PI / 2, index: 7 },
 ];
 
-// angle -> direction ordinal: ((round(angle*4/PI) + 8) & 7)
+// angle -> Direction.getIndex(): Unit.setAngle() picks
+// Direction.values()[(round(angle*4/PI) + 8) & 7] (an ORDINAL), while
+// UnitSpriteTable.getAnimation() indexes cfg columns by getIndex(), which is
+// (ordinal + 1) & 7. Returning the ordinal here used to rotate every unit's
+// facing by 45 degrees and select the wrong mirrored infantry frame.
 function directionFromAngle(a) {
-  return ((Math.round(a * 4 / Math.PI) + 8) & 7);
+  return ((Math.round(a * 4 / Math.PI) + 9) & 7);
 }
 
 // Unit ids (matches Java unitTypes list order and costMatrix columns).
@@ -1756,6 +1761,13 @@ class World {
   on(evt, fn) { if (this.listeners[evt]) this.listeners[evt].push(fn); }
   emit(evt, a, b) { (this.listeners[evt] || []).forEach(fn => fn(a, b)); }
 
+  // Unit.setAngle(): angle and Direction are one state in Java. Keeping the
+  // single setter makes every left/right turn update both fields consistently.
+  setAngle(u, angle) {
+    u.angle = angle;
+    u.dir = directionFromAngle(angle);
+  }
+
   spawn(typeId, x, y, owner, angle = 0) {
     const t = UNIT_TYPES[typeId];
     const u = {
@@ -1985,13 +1997,14 @@ class World {
       u.x = (u.x + 0.01 * clamped[0]) / 1.01;
       u.y = (u.y + 0.01 * clamped[1]) / 1.01;
     }
-    // WorldSimulator: turn toward the move direction, at most 2*PI*dt per tick.
+    // WorldSimulator: setAngle(f46), with the turn limited to 2*PI*dt per
+    // tick. f46 = atan2(f41,f45) is the actual move direction; the sign of
+    // angleDifference() chooses the left/right (clockwise) turn.
     if (move > 1.0e-4) {
       const desired = Math.atan2(my, mx);
       const diff = this.angleDiff(desired, u.angle);
       const turn = 2 * Math.PI * dt;
-      u.angle += Math.abs(diff) > turn ? Math.sign(diff) * turn : diff;
-      u.dir = directionFromAngle(u.angle);
+      this.setAngle(u, Math.abs(diff) > turn ? u.angle + Math.sign(diff) * turn : desired);
     }
   }
 
@@ -2080,8 +2093,8 @@ class World {
       let diff = Math.abs(this.angleDiff(desired, u.angle));
       if (diff > Math.PI / 4) {
         // turn toward target at 2*pi*dt per second
-        u.angle += Math.sign(this.angleDiff(desired, u.angle)) * Math.min(Math.abs(this.angleDiff(desired, u.angle)), 2 * Math.PI * dt);
-        u.dir = directionFromAngle(u.angle);
+        const d = this.angleDiff(desired, u.angle);
+        this.setAngle(u, u.angle + Math.sign(d) * Math.min(Math.abs(d), 2 * Math.PI * dt));
         return;
       }
     }
@@ -3633,6 +3646,8 @@ const HUD_FRAMES = {
   splitIcon: { x: 348, y: 911, w: 23, h: 21 },
   emptySlot: { x: 0, y: 531, w: 80, h: 48 },
   lockedSlot: { x: 81, y: 531, w: 80, h: 48 },
+  slotCountBar: { x: 0, y: 1199, w: 80, h: 48 },
+  slotHealthBar: { x: 0, y: 1248, w: 80, h: 48 },
   commandIcons: { x: 579, y: 577, w: 56, h: 26 },
   headerIcon: { x: 0, y: 0, w: 78, h: 48 },
   hintPointer: { x: 549, y: 403, w: 63, h: 70 },
@@ -6714,7 +6729,7 @@ __m["js/hud.js"]=function(module,require){
 // In-game HUD: port of com.desertstormfront.ui.hud.* + GameScreen HUD layout.
 // All frames come from the original texture_gui.png atlas; coordinates are the
 // original top-left logical pixels (BatchRenderer's -2/h MVP maps y=0 to top).
-const { UNIT_TYPES, Domain } = require("js/data.js");
+const { UNIT_TYPES, Domain, HEALTH_SCALE } = require("js/data.js");
 const { COLORS, HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L, FACTION_IDS } = require("js/ui-config.js");
 const { unitsRating, damageRating, basesRating } = require("js/progress.js");
 const messages = require("js/i18n.js");
@@ -6729,6 +6744,8 @@ const ACTION = {
 const GROUP_TOGGLE = -1;
 // GroupBar.buttonStyles[3]: index = domain == Amphibian ? 1 : domain.ordinal().
 const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
+// BuildingPanel/CarrierUnitPanel: 81-pixel steps in the 24-frame progress strips.
+const SLOT_BAR_STEP = 81;
 const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
 const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
 
@@ -7193,17 +7210,46 @@ class Hud {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 32 + Math.floor(i / 2) * 56;
       const sid = u ? u.subUnits[i] : null;
       const sub = sid === null || sid === undefined ? null : world.unitById(sid);
-      // BuildingPanel.setUnit(): an occupied slot shows the sub-unit's
-      // 78x48 unit-type icon (disabled while it is still in production).
-      // Empty/locked indicators only cover the unused capacity.
-      this.button('panel', -i - 1, sub && sub.count > 0 ? 'fullCount' : 'unitSlot', x, y);
-      if (sub) {
-        this.region(sub.count === 0 ? F.unitTypeIcon : F.unitTypeIconDisabled,
-          x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
-      } else {
+      if (!sub) {
+        this.button('panel', -i - 1, 'unitSlot', x, y);
         this.region(i < (t ? t.capacity : 0) ? F.emptySlot : F.lockedSlot, x, y);
+        continue;
       }
+      // BuildingPanel.setUnit(): isCountFull -> fullCountButtonStyle,
+      // !isCountZero -> 24-step count-progress DISABLED frame, isCountZero ->
+      // normal slot style plus a health/altitude bar while still docked.
+      const st = UNIT_TYPES[sub.typeId];
+      const counting = sub.count > 0;
+      const countFull = sub.count === st.cost;
+      let style = 'unitSlot', enabled = true;
+      if (countFull) style = 'fullCount';
+      else if (counting) {
+        const n = clamp(Math.floor(24 * (st.cost - sub.count) / st.cost), 0, 24);
+        style = { ...S.unitSlot, fx: [0, 81, 162, n * SLOT_BAR_STEP],
+          fy: [433, 433, 433, F.slotCountBar.y] };
+        enabled = false;
+      }
+      this.button('panel', -i - 1, style, x, y, null, { enabled });
+      if (!counting && !this.isSubUnitDeployed(sub, st)) {
+        this.region(F.slotHealthBar, x, y, 80, 48, this.slotHealthBarStep(sub, st) * SLOT_BAR_STEP, 0);
+      }
+      // icons[n] uses enabledUnitTypeIcons only when count == 0.
+      this.region(counting ? F.unitTypeIconDisabled : F.unitTypeIcon,
+        x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
     }
+  }
+
+  // Unit.isDeployed(): a docked unit is deployed at full health and altitude.
+  isSubUnitDeployed(sub, st) {
+    if (sub.hostedIn === null || sub.hostedIn === undefined) return true;
+    return sub.health >= HEALTH_SCALE && (st.flyHeight === 0 || sub.progress >= st.flyHeight);
+  }
+
+  // BuildingPanel/CarrierUnitPanel: 12*health/1000 + (flying ? 12*progress/altitude : 12).
+  slotHealthBarStep(sub, st) {
+    const health = Math.floor(12 * sub.health / HEALTH_SCALE);
+    const altitude = st.flyHeight === 0 ? 12 : Math.floor(12 * sub.progress / st.flyHeight);
+    return clamp(health + altitude, 0, 24);
   }
 
   drawCarrierPanel(world, o) {

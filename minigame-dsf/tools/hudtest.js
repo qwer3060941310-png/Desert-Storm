@@ -508,4 +508,69 @@ game.sessionVictory = null;
 Object.assign(st0, { destroyedUnits: 0, lostUnits: 0, damageInflicted: 0,
   damageReceived: 0, basesCaptured: 0, basesLost: 0 });
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner');
+// --- BuildingPanel.setUnit(): 24-step production progress + docked health bar ---
+game.world.player(0).resources = 5000;
+base.subUnits = []; // keep the produced unit in slot 0 for coordinate assertions
+const buildType = UNIT_TYPES[base.typeId].producedBy[0];
+assert.strictEqual(game.handleHudAction({ type: 'build', typeId: buildType, baseId: base.id }), true);
+const sub = game.world.unitById(base.subUnits[0]);
+assert.ok(sub, 'BuildUnitCommand docks a unit in the base');
+const subType = UNIT_TYPES[sub.typeId];
+game.renderer.selected = new Set([base.id]);
+const pBlits = [], pCtx = game.ui.ctx, pGui = game.ui.gui;
+game.ui.gui = {};
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (img, sx, sy, sw, sh, dx, dy, dw, dh) => {
+      if (dw !== undefined) pBlits.push({ sx, sy, sw, sh, dx, dy, dw, dh });
+    };
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const panelTop = hud.panelOrigin(F.buildingPanel.h).y;
+const slot0 = { x: 4, y: Math.round(panelTop + 32) };
+const atSlot0 = (sy, sw) => pBlits.find(b => b.sy === sy && b.sw === sw
+  && b.dx === slot0.x && b.dy === slot0.y);
+const slotWidget = () => hud.widgets.find(w => w.comp === 'panel' && w.data === -1);
+hud.draw(game.world);
+assert.strictEqual(sub.count, subType.cost, 'production starts with count == healthInt');
+assert.ok(atSlot0(528, 80), 'isCountFull uses fullCountButtonStyle (672,528)');
+assert.ok(pBlits.some(b => b.sy === 1150 && b.dx === slot0.x + 1 && b.dy === slot0.y + 1),
+  'in-production slot uses the disabled unit icon');
+assert.strictEqual(slotWidget().enabled, true, 'count-full slot stays clickable (cancel build)');
+
+sub.count = Math.floor(subType.cost / 2);
+pBlits.length = 0;
+hud.draw(game.world);
+const expectStep = Math.floor(24 * (subType.cost - sub.count) / subType.cost);
+assert.ok(atSlot0(F.slotCountBar.y, 80) && atSlot0(F.slotCountBar.y, 80).sx === expectStep * 81,
+  `production progress frame at 81*${expectStep}, y=1199`);
+assert.strictEqual(slotWidget().enabled, false, 'partially built slot is disabled');
+assert.ok(!pBlits.some(b => b.sy === F.slotHealthBar.y), 'no health bar during production');
+
+sub.count = 0;
+sub.health = 500;
+pBlits.length = 0;
+hud.draw(game.world);
+const hpStep = Math.floor(12 * sub.health / 1000) + 12;
+assert.ok(atSlot0(F.slotHealthBar.y, 80) && atSlot0(F.slotHealthBar.y, 80).sx === hpStep * 81,
+  `docked health bar frame at 81*${hpStep}, y=1248`);
+assert.ok(atSlot0(433, 80), 'count-zero slot returns to unitSlotButtonStyle');
+assert.ok(pBlits.some(b => b.sy === 1101 && b.dx === slot0.x + 1 && b.dy === slot0.y + 1),
+  'finished unit uses the enabled icon');
+
+sub.health = 1000;
+pBlits.length = 0;
+hud.draw(game.world);
+assert.ok(!pBlits.some(b => b.sy === F.slotHealthBar.y), 'deployed unit hides the health bar');
+game.ui.ctx = pCtx;
+game.ui.gui = pGui;
+game.world.units = game.world.units.filter(u2 => u2 !== sub);
+base.subUnits = base.subUnits.filter(id => id !== sub.id);
+game.renderer.selected.clear();
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress');

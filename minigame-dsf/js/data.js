@@ -16,8 +16,9 @@ const AMMO = [
 ];
 const MAX_SUB_PROJECTILES = 10;
 
-// Direction: ordinal order from Java Direction.values().
-// index is the sprite-table slot (getIndex()), note SE has index 0.
+// Direction, ordered by Direction.getIndex() (the sprite-table / cfg column).
+// Java's enum ordinal order is E,NE,N,NW,W,SW,S,SE, so getIndex() == (ordinal+1)&7
+// and SE occupies column 0. DIRECTION_VEC in render.js follows this order too.
 const DIRECTIONS = [
   { key: 'SE', dx: 1, dy: -1, angle: 7 * Math.PI / 4, index: 0 },
   { key: 'E', dx: 1, dy: 0, angle: 0, index: 1 },
@@ -29,9 +30,13 @@ const DIRECTIONS = [
   { key: 'S', dx: 0, dy: -1, angle: 3 * Math.PI / 2, index: 7 },
 ];
 
-// angle -> direction ordinal: ((round(angle*4/PI) + 8) & 7)
+// angle -> Direction.getIndex(): Unit.setAngle() picks
+// Direction.values()[(round(angle*4/PI) + 8) & 7] (an ORDINAL), while
+// UnitSpriteTable.getAnimation() indexes cfg columns by getIndex(), which is
+// (ordinal + 1) & 7. Returning the ordinal here used to rotate every unit's
+// facing by 45 degrees and select the wrong mirrored infantry frame.
 function directionFromAngle(a) {
-  return ((Math.round(a * 4 / Math.PI) + 8) & 7);
+  return ((Math.round(a * 4 / Math.PI) + 9) & 7);
 }
 
 // Unit ids (matches Java unitTypes list order and costMatrix columns).

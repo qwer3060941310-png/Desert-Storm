@@ -1,7 +1,7 @@
 // In-game HUD: port of com.desertstormfront.ui.hud.* + GameScreen HUD layout.
 // All frames come from the original texture_gui.png atlas; coordinates are the
 // original top-left logical pixels (BatchRenderer's -2/h MVP maps y=0 to top).
-const { UNIT_TYPES, Domain } = require('./data.js');
+const { UNIT_TYPES, Domain, HEALTH_SCALE } = require('./data.js');
 const { COLORS, HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L, FACTION_IDS } = require('./ui-config.js');
 const { unitsRating, damageRating, basesRating } = require('./progress.js');
 const messages = require('./i18n.js');
@@ -16,6 +16,8 @@ const ACTION = {
 const GROUP_TOGGLE = -1;
 // GroupBar.buttonStyles[3]: index = domain == Amphibian ? 1 : domain.ordinal().
 const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
+// BuildingPanel/CarrierUnitPanel: 81-pixel steps in the 24-frame progress strips.
+const SLOT_BAR_STEP = 81;
 const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
 const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
 
@@ -480,17 +482,46 @@ class Hud {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 32 + Math.floor(i / 2) * 56;
       const sid = u ? u.subUnits[i] : null;
       const sub = sid === null || sid === undefined ? null : world.unitById(sid);
-      // BuildingPanel.setUnit(): an occupied slot shows the sub-unit's
-      // 78x48 unit-type icon (disabled while it is still in production).
-      // Empty/locked indicators only cover the unused capacity.
-      this.button('panel', -i - 1, sub && sub.count > 0 ? 'fullCount' : 'unitSlot', x, y);
-      if (sub) {
-        this.region(sub.count === 0 ? F.unitTypeIcon : F.unitTypeIconDisabled,
-          x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
-      } else {
+      if (!sub) {
+        this.button('panel', -i - 1, 'unitSlot', x, y);
         this.region(i < (t ? t.capacity : 0) ? F.emptySlot : F.lockedSlot, x, y);
+        continue;
       }
+      // BuildingPanel.setUnit(): isCountFull -> fullCountButtonStyle,
+      // !isCountZero -> 24-step count-progress DISABLED frame, isCountZero ->
+      // normal slot style plus a health/altitude bar while still docked.
+      const st = UNIT_TYPES[sub.typeId];
+      const counting = sub.count > 0;
+      const countFull = sub.count === st.cost;
+      let style = 'unitSlot', enabled = true;
+      if (countFull) style = 'fullCount';
+      else if (counting) {
+        const n = clamp(Math.floor(24 * (st.cost - sub.count) / st.cost), 0, 24);
+        style = { ...S.unitSlot, fx: [0, 81, 162, n * SLOT_BAR_STEP],
+          fy: [433, 433, 433, F.slotCountBar.y] };
+        enabled = false;
+      }
+      this.button('panel', -i - 1, style, x, y, null, { enabled });
+      if (!counting && !this.isSubUnitDeployed(sub, st)) {
+        this.region(F.slotHealthBar, x, y, 80, 48, this.slotHealthBarStep(sub, st) * SLOT_BAR_STEP, 0);
+      }
+      // icons[n] uses enabledUnitTypeIcons only when count == 0.
+      this.region(counting ? F.unitTypeIconDisabled : F.unitTypeIcon,
+        x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
     }
+  }
+
+  // Unit.isDeployed(): a docked unit is deployed at full health and altitude.
+  isSubUnitDeployed(sub, st) {
+    if (sub.hostedIn === null || sub.hostedIn === undefined) return true;
+    return sub.health >= HEALTH_SCALE && (st.flyHeight === 0 || sub.progress >= st.flyHeight);
+  }
+
+  // BuildingPanel/CarrierUnitPanel: 12*health/1000 + (flying ? 12*progress/altitude : 12).
+  slotHealthBarStep(sub, st) {
+    const health = Math.floor(12 * sub.health / HEALTH_SCALE);
+    const altitude = st.flyHeight === 0 ? 12 : Math.floor(12 * sub.progress / st.flyHeight);
+    return clamp(health + altitude, 0, 24);
   }
 
   drawCarrierPanel(world, o) {

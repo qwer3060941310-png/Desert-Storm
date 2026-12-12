@@ -115,6 +115,13 @@ class World {
   on(evt, fn) { if (this.listeners[evt]) this.listeners[evt].push(fn); }
   emit(evt, a, b) { (this.listeners[evt] || []).forEach(fn => fn(a, b)); }
 
+  // Unit.setAngle(): angle and Direction are one state in Java. Keeping the
+  // single setter makes every left/right turn update both fields consistently.
+  setAngle(u, angle) {
+    u.angle = angle;
+    u.dir = directionFromAngle(angle);
+  }
+
   spawn(typeId, x, y, owner, angle = 0) {
     const t = UNIT_TYPES[typeId];
     const u = {
@@ -344,13 +351,14 @@ class World {
       u.x = (u.x + 0.01 * clamped[0]) / 1.01;
       u.y = (u.y + 0.01 * clamped[1]) / 1.01;
     }
-    // WorldSimulator: turn toward the move direction, at most 2*PI*dt per tick.
+    // WorldSimulator: setAngle(f46), with the turn limited to 2*PI*dt per
+    // tick. f46 = atan2(f41,f45) is the actual move direction; the sign of
+    // angleDifference() chooses the left/right (clockwise) turn.
     if (move > 1.0e-4) {
       const desired = Math.atan2(my, mx);
       const diff = this.angleDiff(desired, u.angle);
       const turn = 2 * Math.PI * dt;
-      u.angle += Math.abs(diff) > turn ? Math.sign(diff) * turn : diff;
-      u.dir = directionFromAngle(u.angle);
+      this.setAngle(u, Math.abs(diff) > turn ? u.angle + Math.sign(diff) * turn : desired);
     }
   }
 
@@ -439,8 +447,8 @@ class World {
       let diff = Math.abs(this.angleDiff(desired, u.angle));
       if (diff > Math.PI / 4) {
         // turn toward target at 2*pi*dt per second
-        u.angle += Math.sign(this.angleDiff(desired, u.angle)) * Math.min(Math.abs(this.angleDiff(desired, u.angle)), 2 * Math.PI * dt);
-        u.dir = directionFromAngle(u.angle);
+        const d = this.angleDiff(desired, u.angle);
+        this.setAngle(u, u.angle + Math.sign(d) * Math.min(Math.abs(d), 2 * Math.PI * dt));
         return;
       }
     }

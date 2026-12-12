@@ -68,6 +68,8 @@ const HUD_FRAMES = {
   splitIcon: { x: 348, y: 911, w: 23, h: 21 },
   emptySlot: { x: 0, y: 531, w: 80, h: 48 },
   lockedSlot: { x: 81, y: 531, w: 80, h: 48 },
+  slotCountBar: { x: 0, y: 1199, w: 80, h: 48 },
+  slotHealthBar: { x: 0, y: 1248, w: 80, h: 48 },
   commandIcons: { x: 579, y: 577, w: 56, h: 26 },
   headerIcon: { x: 0, y: 0, w: 78, h: 48 },
   hintPointer: { x: 549, y: 403, w: 63, h: 70 },

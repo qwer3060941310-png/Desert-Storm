@@ -122,9 +122,8 @@ for (let f = 0; f < golden.frames.length; f++) {
       fail('position', `${tag} u${i} java=${ju[1].toFixed(3)},${ju[2].toFixed(3)} js=${u.x.toFixed(3)},${u.y.toFixed(3)}`);
     }
     if (Math.abs(u.angle - ju[3]) > EPS) fail('angle', `${tag} u${i} java=${ju[3]} js=${u.angle}`);
-    // JS stores Direction ordinal; Java golden holds Direction.getIndex().
-    const jsIndex = (u.dir + 1) & 7;
-    if (jsIndex !== ju[4]) fail('direction', `${tag} u${i} java=${ju[4]} js=${jsIndex}`);
+    // Both sides store Direction.getIndex() (the cfg / sprite-table column).
+    if (u.dir !== ju[4]) fail('direction', `${tag} u${i} java=${ju[4]} js=${u.dir}`);
     if (u.health !== ju[5]) fail('health', `${tag} u${i} java=${ju[5]} js=${u.health}`);
     if (u.rank !== ju[6]) fail('rank', `${tag} u${i} java=${ju[6]} js=${u.rank}`);
     if (Math.abs(u.progress - ju[11]) > EPS) fail('progress', `${tag} u${i} java=${ju[11]} js=${u.progress}`);
