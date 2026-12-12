@@ -171,6 +171,67 @@ base.groupId = null;
 assert.deepStrictEqual(hud.action(byCompData('panel', 1), game.world),
   { type: 'build', typeId: UNIT_TYPES[base.typeId].producedBy[0], baseId: base.id });
 
+// --- SelectionPanelBase buildingHighlight/carrierHighlight (256,887,56,20):
+// the dark slot above Rally/Auto turns green once the rally point is confirmed
+// on the map (hasMoveTarget) or hosted-auto is switched on (hostedAuto). ---
+const hlBlits = [], hlRealCtx = game.ui.ctx, hlRealGui = game.ui.gui;
+game.ui.gui = {};
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (img, sx, sy, sw, sh, dx, dy) => hlBlits.push({ sx, sy, sw, sh, dx, dy });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const redraw = () => { hlBlits.length = 0; hud.draw(game.world); };
+const greenBar = () => hlBlits.find(b => b.sx === F.rowHighlight.x && b.sy === F.rowHighlight.y
+  && b.sw === F.rowHighlight.w && b.sh === F.rowHighlight.h);
+const hlExpected = { x: 194, y: Math.round(hud.panelOrigin(F.buildingPanel.h).y + 87 + 6) };
+game.renderer.selected = new Set([base.id]);
+redraw();
+assert.ok(!greenBar(), 'rally indicator stays dark without a rally point');
+assert.strictEqual(game.handleHudAction({ type: 'rally' }), true);
+redraw();
+assert.ok(!greenBar(), 'clicking Rally alone does not light the indicator');
+assert.strictEqual(game.world.applyCommand({ playerId: 0, type: 'SetRallyPointCommand',
+  unitId: base.id, rallyX: base.x + 1, rallyY: base.y + 1 }), true);
+redraw();
+const rallyBar = greenBar();
+assert.ok(rallyBar, 'confirming the rally point turns the indicator green');
+assert.deepStrictEqual({ x: rallyBar.dx, y: rallyBar.dy }, hlExpected,
+  'green bar sits above the Rally menu');
+assert.strictEqual(game.world.applyCommand({ playerId: 0, type: 'ClearRallyPointCommand',
+  unitId: base.id }), true);
+redraw();
+assert.ok(!greenBar(), 'clearing the rally point removes the green bar');
+
+const airfield = game.world.units.find(u => UNIT_TYPES[u.typeId].canCarryAircraft
+  && UNIT_TYPES[u.typeId].speed === 0);
+assert.ok(airfield, 'world has an airfield');
+const hlSavedOwner = airfield.owner;
+airfield.owner = 0;
+game.renderer.selected = new Set([airfield.id]);
+redraw();
+assert.ok(byCompData('panel', ACTION.AUTO), 'airfield shows the Auto menu');
+assert.ok(!greenBar(), 'auto indicator stays dark before Auto is clicked');
+assert.strictEqual(game.handleHudAction({ type: 'auto' }), true);
+redraw();
+const autoBar = greenBar();
+assert.ok(autoBar, 'enabling hosted-auto turns the indicator green');
+assert.deepStrictEqual({ x: autoBar.dx, y: autoBar.dy }, hlExpected,
+  'green bar sits above the Auto menu');
+assert.strictEqual(game.handleHudAction({ type: 'auto' }), true);
+redraw();
+assert.ok(!greenBar(), 'disabling hosted-auto removes the green bar');
+airfield.owner = hlSavedOwner;
+game.renderer.orderMode = null;
+game.ui.ctx = hlRealCtx;
+game.ui.gui = hlRealGui;
+game.renderer.selected = new Set([base.id]);
+
 const carrier = game.world.units.find(u => UNIT_TYPES[u.typeId].capacity > 0 && UNIT_TYPES[u.typeId].speed > 0);
 if (carrier) {
   game.renderer.selected = new Set([carrier.id]);

@@ -7786,6 +7786,11 @@ class Hud {
       const ey = kind === 'building' ? 87 : 214;
       const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
       if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
+      // SelectionPanelBase.updatePanel(): the dark slot above the side menu is
+      // covered by the green (256,887,56,20) highlight once the rally point is
+      // confirmed (hasMoveTarget) or hosted-auto is enabled (carrier/airfield).
+      const lit = side === 'rally' ? !!(u && u.hasMoveTarget) : !!(side === 'auto' && u && u.hostedAuto);
+      if (lit) this.region(F.rowHighlight, o.x + 194, o.y + ey + 6);
       // Draw the mobilePanel frame before the upper button: its 3px overlap
       // would otherwise cut off the Rally label (SelectionPanelBase y+158).
       if (side === 'rally' || side === 'move') this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
