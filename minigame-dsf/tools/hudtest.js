@@ -192,7 +192,8 @@ assert.strictEqual(hud.confirm, null);
 assert.strictEqual(game.handleHudAction({ type: 'score' }), true);
 assert.strictEqual(hud.scoreOpen, true);
 assert.strictEqual(game.handleHudAction({ type: 'closeScore' }), true);
-assert.strictEqual(hud.scoreOpen, false);
+assert.strictEqual(hud.scoreOpen, false, 'OK dismisses the score dialog');
+assert.strictEqual(game.state, 'menu', 'GameOverDismissListener exits to the game hall');
 assert.strictEqual(game.handleHudAction({ type: 'minimapCollapse' }), true);
 assert.strictEqual(hud.minimapExpanded, false);
 assert.strictEqual(hud.minimapVisible, false);
@@ -494,8 +495,9 @@ assert.ok(sBlits.some(b => b.sx === 565 && b.sy === 967 && b.dx === 0 && b.dy ==
   && b.dw === hud.W && b.dh === 68), 'ResultBanner separator stretched to screen width');
 assert.ok(sBlits.some(b => b.sx === 0 && b.sy === 967 && b.sw === 287
   && b.dx === (hud.W - 287) / 2 && b.dy === bannerY + 1), 'VICTORY banner centred');
-assert.strictEqual(hud.widgets.find(w => w.comp === 'result').y, bannerY + 74,
-  'Score button sits below the banner strip');
+assert.strictEqual(hud.widgets.filter(w => w.comp === 'result').length, 0,
+  'VICTORY banner has no clickable menu button');
+assert.ok(!hud.zones.some(z => z.comp === 'result'), 'banner never blocks the map');
 sBlits.length = 0;
 game.sessionVictory = false;
 hud.draw(game.world);

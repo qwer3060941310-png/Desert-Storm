@@ -771,9 +771,7 @@ class Hud {
     this.region(F.resultSeparator, 0, y, this.W, h);
     const banner = this.game.sessionVictory === false ? F.resultBannerDefeat : F.resultBannerVictory;
     this.region(banner, (this.W - banner.w) / 2, y + (h - banner.h) / 2 + 1);
-    this.zone('result', 0, y, this.W, h);
-    // Port affordance for GameScreen's timed switch to GameScene.ScoreDialog.
-    this.button('result', 'score', 'dialogButton', (this.W - S.dialogButton.w) / 2, y + h + 6, 'Score');
+    // No button here: GameScreen switches to GameScene.ScoreDialog on a timer.
   }
 
   // TutorialHintBox: hintBoxNinePatch + hintBoxButtonStyle + layoutByAnchor.
@@ -876,7 +874,6 @@ class Hud {
       if (data === GROUP_TOGGLE) return { type: 'groupToggle' };
       return { type: 'groupSelect', index: data };
     }
-    if (comp === 'result') return { type: 'score' };
     if (comp === 'tutorial') return { type: 'tutorialNext' };
     if (comp === 'chat') return { type: data };
     if (comp === 'menu' || comp === 'confirm' || comp === 'score' || comp === 'briefing') {

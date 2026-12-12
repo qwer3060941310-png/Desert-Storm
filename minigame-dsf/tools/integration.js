@@ -70,4 +70,28 @@ game.renderer.render(game.world);
 assert.ok(!blits.some(b => b.sy === 1040 && b.sw === 48 && b.sh === 80),
   'no rally flag after the rally point is cleared');
 
-console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2));
+// --- GameScreen: MissionTerminated -> ScoreDialog after 2s -> ExitToMenu ---
+game.start(0);
+assert.strictEqual(typeof queued, 'function', 'frame loop is captured');
+game.setState('playing');
+game.session = 'skirmish';
+game._sessionResolved = false;
+game.world.gameOver = { winnerIds: [0] };
+const frame = (t) => { const fn = queued; fn(t); };
+frame(0);
+assert.ok(game.sessionMessage, 'finishSession produced the outcome message');
+assert.strictEqual(game.hud.scoreOpen, false, 'VICTORY banner is shown first');
+frame(1000);
+frame(1999);
+assert.strictEqual(game.hud.scoreOpen, false, 'still spectating before 2 seconds');
+frame(2000);
+assert.strictEqual(game.hud.scoreOpen, true, 'score dialog opens automatically after 2s');
+game.hud.draw(game.world);
+assert.ok(!game.hud.widgets.some(w => w.comp === 'result'), 'no clickable menu under VICTORY');
+const okButton = game.hud.widgets.find(w => w.comp === 'score');
+assert.ok(okButton, 'score dialog exposes the OK button');
+assert.strictEqual(game.handleHudAction(game.hud.action(okButton, game.world)), true);
+assert.strictEqual(game.state, 'menu', 'OK exits the match and returns to the game hall');
+game.stop();
+
+console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow');

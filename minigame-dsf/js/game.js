@@ -20,6 +20,8 @@ const msg = require('./i18n.js');
 
 const HUMAN_ID = 0;
 const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+// GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
+const RESULT_DIALOG_DELAY_MS = 2000;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -57,6 +59,7 @@ class Game {
     this._sessionResolved = false;
     this.sessionMessage = null;
     this.sessionVictory = null;
+    this.gameOverAt = null;
     this.tutorial = null;
 
     this.ui = new UI(canvas, this.assets);
@@ -291,6 +294,7 @@ class Game {
       if (this.saveStore.hasSavedWorld(this.session)) this.saveStore.saveWorld(this.world, this.mapName, this.session);
     }
     if (next === 'playing') {
+      this.gameOverAt = null;
       this.renderer.buildMode = null;
       this.dragStart = null;
       this.dragMoved = false;
@@ -356,7 +360,8 @@ class Game {
         return this.startSession(this.session || 'skirmish', this.mapName);
       case 'quit': hud.confirm = null; this.setState('menu'); return true;
       case 'score': hud.scoreOpen = true; return true;
-      case 'closeScore': hud.scoreOpen = false; return true;
+      // GameOverDismissListener: GameScene.ExitToMenu -> MainMenuScreen.
+      case 'closeScore': hud.scoreOpen = false; this.setState('menu'); return true;
       case 'briefingAccept':
         hud.briefingOpen = false;
         this.notifyTutorial('InitComplete');
@@ -532,6 +537,14 @@ class Game {
           }
           if (this.world.gameOver && !this._sessionResolved) this.finishSession();
         }
+        // MissionTerminated shows the VICTORY/DEFEAT banner; the score dialog
+        // replaces it automatically after RESULT_DIALOG_DELAY_MS.
+        if (this.world.gameOver) {
+          if (this.gameOverAt === null) this.gameOverAt = t;
+          if (!this.hud.scoreOpen && t - this.gameOverAt >= RESULT_DIALOG_DELAY_MS) {
+            this.hud.scoreOpen = true;
+          }
+        } else this.gameOverAt = null;
         this.renderer.render(this.world);
       } else {
         this.acc = 0;
