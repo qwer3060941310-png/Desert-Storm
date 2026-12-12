@@ -3393,23 +3393,21 @@ class Renderer {
       ctx.fillStyle = color; ctx.fill();
     }
     if (this.selected.has(u.id)) {
-      const n = Math.floor(world.time * 1000 / 160) % 6;
-      const col = n < 4 ? n : 6 - n;
+      const i = Math.floor(world.time * 1000 / 100) % 4;
       const atlas = this.assets && this.assets.images['texture_units.png'];
-      // GameScreen.drawUnitSelectionAndOrders(): immobile units are marked with
-      // the white 160x80 ring (1152 + i%4*160, 1024), mobile units with the
-      // red 96x48 ring (768 + n*96, 1024).
+      // GameScreen.drawUnitSelectionAndOrders(): the selection mark is white
+      // for both kinds of unit - 96x48 (1408 + i%4*96, 1104) for mobile units
+      // and 160x80 (1152 + i%4*160, 1024) for immobile buildings.
       if (t.speed === 0) {
-        const i = Math.floor(world.time * 1000 / 100) % 4;
         if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
           ctx.beginPath();
           ctx.ellipse(sx, sy, 40 * z, 20 * z, 0, 0, Math.PI * 2);
           ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
         }
-      } else if (!this.drawSprite(atlas, 768 + col * 96, 1024, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+      } else if (!this.drawSprite(atlas, 1408 + i * 96, 1104, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
         ctx.beginPath();
         ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = '#fc0024'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
       }
     }
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
@@ -3497,47 +3495,63 @@ class Renderer {
     }
   }
 
-  // Retail click/destination marker: a red shutter drawn over one tile
-  // (128x64 world pixels) - four ellipse arcs plus four inward arrowheads.
-  // The retail atlas copy does not ship that sprite here, so it is drawn.
-  drawMoveTargetMarker(sx, sy, z) {
+  // GameScreen.drawUnitSelectionAndOrders(): the guard position of a unit
+  // that is still walking to it is marked with the red ring strip
+  // (768 + n*96, 1024), animated with six frames (0,1,2,3,2,1) every 160 ms.
+  // The retail "click marker" sprite (896,320) only flashes for 0.2 s and this
+  // atlas copy does not ship it, so the animated ring is used instead.
+  drawGuardPositionRing(sx, sy, z, frame) {
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    if (this.drawSprite(atlas, 768 + frame * 96, 1024, 96, 48, sx - 48 * z, sy - 24 * z, z)) return;
     const ctx = this.ctx;
-    const rx = 64 * z, ry = 32 * z;
-    const gap = 0.22;
-    ctx.save();
-    ctx.strokeStyle = '#fc0024';
-    ctx.fillStyle = '#fc0024';
-    ctx.lineWidth = Math.max(2, 6 * z);
-    for (let i = 0; i < 4; i++) {
-      const a0 = Math.PI / 4 + i * Math.PI / 2 + gap;
-      const a1 = Math.PI / 4 + (i + 1) * Math.PI / 2 - gap;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, rx, ry, 0, a0, a1);
-      ctx.stroke();
-    }
-    const tipX = rx * 0.42, tipY = ry * 0.72;
-    const halfW = rx * 0.34, halfH = ry * 0.62;
-    const tri = (a, b, c) => {
-      ctx.beginPath();
-      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]);
-      ctx.closePath(); ctx.fill();
-    };
-    tri([sx - halfW, sy - ry], [sx + halfW, sy - ry], [sx, sy - ry + tipY]);
-    tri([sx - halfW, sy + ry], [sx + halfW, sy + ry], [sx, sy + ry - tipY]);
-    tri([sx - rx, sy - halfH], [sx - rx, sy + halfH], [sx - rx + tipX, sy]);
-    tri([sx + rx, sy - halfH], [sx + rx, sy + halfH], [sx + rx - tipX, sy]);
-    ctx.restore();
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fc0024'; ctx.lineWidth = 2; ctx.stroke();
   }
 
-  // The destination marker follows the unit that is walking to it.
+  // GameScreen.drawUnitSelectionAndOrders(): the rally point of a selected
+  // building is marked with the rotating arrow sprite - eight frames of 64x32
+  // played every 60 ms.
+  drawRallyPointArrows(sx, sy, z, frame) {
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    const frames = [
+      [256, 1120], [320, 1120], [320, 1264], [320, 1296],
+      [384, 1200], [384, 1232], [384, 1264], [384, 1296],
+    ];
+    const f = frames[frame] || frames[0];
+    if (this.drawSprite(atlas, f[0], f[1], 64, 32, sx - 32 * z, sy - 16 * z, z)) return;
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  // GameScreen.drawUnitSelectionAndOrders(): the order markers are only drawn
+  // for the selected units - the red ring on the guard position of a unit that
+  // is still walking to it, the rotating arrows on the rally point of a
+  // building. Units that are not selected show nothing, exactly like in the
+  // original, so a base that auto-deploys a crowd of units does not cover the
+  // map with markers.
   drawSelectionMarkers(world) {
     const z = this.scale / BASE_TILE;
-    for (const u of world.units) {
-      if (world.isDestroyed(u) || u.hostedIn !== null || u.owner !== 0) continue;
-      if (!u.guarding || u.guardUnitId !== null) continue;
-      if (Math.abs(u.guardX - u.x) < 0.05 && Math.abs(u.guardY - u.y) < 0.05) continue;
-      const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
-      this.drawMoveTargetMarker(sx, sy, z);
+    const n = Math.floor(world.time * 1000 / 160) % 6;
+    const ring = n < 4 ? n : 6 - n;
+    const arrows = Math.floor(world.time * 1000 / 60) % 8;
+    for (const id of this.selected) {
+      const u = world.unitById(id);
+      if (!u || world.isDestroyed(u) || u.hostedIn !== null) continue;
+      // Java: the ring is suppressed when the unit has arrived (the guard
+      // position holds the unit itself, isGuardingActive()) or when it is
+      // escorting another unit.
+      if (u.guarding && u.guardUnitId === null
+        && (Math.abs(u.guardX - u.x) >= 0.05 || Math.abs(u.guardY - u.y) >= 0.05)) {
+        const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
+        this.drawGuardPositionRing(sx, sy, z, ring);
+      }
+      if (u.hasMoveTarget) {
+        const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
+        this.drawRallyPointArrows(sx, sy, z, arrows);
+      }
     }
   }
 

@@ -213,10 +213,12 @@ victim.effects = 0;
 redraw();
 assert.ok(!has(f => f.w === 96 && f.h === 96), 'explosion stops when the effect timer expires');
 
-// --- selection markers and the move-destination marker ---
+// --- selection markers and the order markers ---
 // GameScreen.drawUnitSelectionAndOrders(): immobile units use the white
-// 160x80 ring (1152 + i%4*160, 1024), mobile units the red 96x48 ring
-// (768 + n*96, 1024). The destination uses the red shutter marker.
+// 160x80 ring (1152 + i%4*160, 1024), mobile units the white 96x48 ring
+// (1408 + i%4*96, 1104). The order markers are only drawn for the selected
+// units: the red ring on the guard position of a unit that is still walking
+// to it, and the rotating arrows on the rally point of a building.
 const baseUnit = world.spawn(ID.BASE_STATION, 8.5, 8.5, 0);
 const tank = world.spawn(ID.BATTLE_TANK, 14.5, 14.5, 0);
 const landNear = (cx, cy) => {
@@ -239,21 +241,21 @@ assert.ok(whiteRing, 'selected base uses the white 160x80 selection ring');
 game.renderer.selected = new Set([tank.id]);
 frames.length = 0;
 redraw();
-const redRing = frames.find(f => f.v === 1024 && f.w === 96 && f.h === 48
-  && f.u >= 768 && f.u < 768 + 4 * 96 && (f.u - 768) % 96 === 0);
-assert.ok(redRing, 'selected mobile unit uses the red 96x48 selection ring');
+const whiteUnitRing = frames.find(f => f.v === 1104 && f.w === 96 && f.h === 48
+  && f.u >= 1408 && f.u < 1408 + 4 * 96 && (f.u - 1408) % 96 === 0);
+assert.ok(whiteUnitRing, 'selected mobile unit uses the white 96x48 selection ring');
+assert.ok(!frames.some(f => f.v === 1024 && f.w === 96 && f.h === 48),
+  'the red ring strip is reserved for the guard position');
 game.renderer.selected.clear();
 
-// The destination marker is drawn as canvas paths (the retail atlas copy does
-// not ship that sprite), so its colour is recorded from the 2D context.
-const redStrokes = [];
-ctxStub.strokeStyle = '';
-ctxStub.ellipse = function (x, y, rx, ry) {
-  if (this.strokeStyle === '#fc0024') redStrokes.push({ x, y, rx, ry });
-};
-const markerBefore = redStrokes.length;
+// The guard position of a unit that is walking somewhere is marked with the
+// animated red ring strip of the original atlas (768 + n*96, 1024), six frames
+// every 160 ms. Like in the original it is only drawn for the selected unit.
+const redRingAt = () => frames.find(f => f.v === 1024 && f.w === 96 && f.h === 48
+  && f.u >= 768 && f.u < 768 + 4 * 96 && (f.u - 768) % 96 === 0);
+frames.length = 0;
 redraw();
-assert.strictEqual(redStrokes.length, markerBefore, 'no destination marker while nobody moves');
+assert.ok(!redRingAt(), 'no destination marker while nobody moves');
 let dest = null;
 for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0]]) {
   const p = world.findReachablePoint(tank, tank.x + dx, tank.y + dy);
@@ -263,10 +265,49 @@ assert.ok(dest, 'the tank has a reachable neighbour to move to');
 assert.strictEqual(world.applyCommand({ playerId: 0, type: 'MoveToCommand',
   unitId: tank.id, targetX: dest[0], targetY: dest[1] }), true);
 assert.ok(tank.guarding, 'the move order sets the guard position');
+frames.length = 0;
 redraw();
-assert.ok(redStrokes.length >= markerBefore + 4, 'the move destination draws the red shutter marker');
-const shutter = redStrokes[redStrokes.length - 1];
-assert.ok(shutter.rx > shutter.ry, 'the shutter marker is a wide ellipse (one tile)');
+assert.ok(!redRingAt(), 'the guard position marker is only drawn for the selected unit');
+game.renderer.selected = new Set([tank.id]);
+frames.length = 0;
+redraw();
+assert.ok(redRingAt(), 'the selected unit shows the red ring on its destination');
+// The strip is animated: the frame index cycles over the four atlas frames.
+const seenFrames = new Set();
+for (let i = 0; i < 8; i++) {
+  world.time += 0.16;
+  frames.length = 0;
+  redraw();
+  const f = redRingAt();
+  if (f) seenFrames.add(f.u);
+}
+assert.ok(seenFrames.size > 1, 'the destination marker animates over the atlas frames');
+
+// The rally point of a selected building shows the rotating arrow sprite of
+// the original atlas: eight frames of 64x32 played every 60 ms.
+const rallyTile = landNear(9, 9) || landNear(10, 11);
+assert.ok(rallyTile, 'the test map has land next to the base');
+assert.strictEqual(world.applyCommand({ playerId: 0, type: 'SetRallyPointCommand',
+  unitId: baseUnit.id, rallyX: rallyTile[0], rallyY: rallyTile[1] }), true);
+assert.ok(baseUnit.hasMoveTarget, 'the rally point is stored on the building');
+const arrowCells = [[256, 1120], [320, 1120], [320, 1264], [320, 1296],
+  [384, 1200], [384, 1232], [384, 1264], [384, 1296]];
+const arrowsAt = () => frames.find(f => f.w === 64 && f.h === 32
+  && arrowCells.some(c => c[0] === f.u && c[1] === f.v));
+game.renderer.selected = new Set([baseUnit.id]);
+frames.length = 0;
+redraw();
+assert.ok(arrowsAt(), 'the selected base shows the rotating arrows on its rally point');
+const seenArrows = new Set();
+for (let i = 0; i < 8; i++) {
+  world.time += 0.06;
+  frames.length = 0;
+  redraw();
+  const f = arrowsAt();
+  if (f) seenArrows.add(f.u + ':' + f.v);
+}
+assert.ok(seenArrows.size > 1, 'the rally point marker animates over the atlas frames');
+game.renderer.selected.clear();
 
 game.renderer.hud = game.hud;
 
