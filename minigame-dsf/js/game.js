@@ -603,6 +603,31 @@ class Game {
   stop() { this.running = false; }
 
   // ---- pointer input ----
+  // The unit under a map click: the closest one within 1.2 tiles. The tap
+  // targets and the hover ring share this rule, so the yellow ring always
+  // marks the unit the tap would act on.
+  pickUnit(wx, wy) {
+    let picked = null, bd = 1.2;
+    for (const u of this.world.units) {
+      if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
+      const d = Math.hypot(u.x - wx, u.y - wy);
+      if (d < bd) { bd = d; picked = u; }
+    }
+    return picked;
+  }
+
+  // GameScreen.hoveredUnits: the unit the pointer is on. The original fills
+  // the list on pointer down (a tap, not a drag) and draws the yellow ring on
+  // the hovered mobile unit; a unit that is already selected is never added.
+  updateHover(sx, sy) {
+    const hovered = this.renderer.hovered;
+    hovered.clear();
+    if (this.hud.isPointOnHud(sx, sy)) return;
+    const [wx, wy] = this.renderer.screenToWorld(sx, sy);
+    const picked = this.pickUnit(wx, wy);
+    if (picked && !this.renderer.selected.has(picked.id)) hovered.add(picked.id);
+  }
+
   pointerDown(sx, sy) {
     if (this.state !== 'playing') {
       const screen = this.screens[this.state];
@@ -614,6 +639,7 @@ class Game {
     }
     this.dragStart = [sx, sy];
     this.dragMoved = false;
+    this.updateHover(sx, sy);
     const hit = this.hud.hit(sx, sy);
     this._hudPress = hit || null;
     if (hit) this.hud.pressed = { comp: hit.comp, data: hit.data };
@@ -629,7 +655,12 @@ class Game {
       return;
     }
     if (this._hudPress) return; // HUD button press never pans the map
-    if (!this.dragStart) return;
+    if (!this.dragStart) {
+      // No button held: a plain mouse move, so the hover ring follows the
+      // pointer like the hover mark of the original.
+      this.updateHover(sx, sy);
+      return;
+    }
     const dx = sx - this.dragStart[0];
     const dy = sy - this.dragStart[1];
     if (Math.abs(dx) + Math.abs(dy) > 8) this.dragMoved = true;
@@ -641,6 +672,9 @@ class Game {
       this.renderer.cameraY -= (wy1 - wy0);
       this.dragStart = [sx, sy];
       this.notifyTutorial('MoveMap');
+      this.renderer.hovered.clear();
+    } else {
+      this.updateHover(sx, sy);
     }
   }
 
@@ -695,12 +729,7 @@ class Game {
       this.renderer.orderMode = null;
       const ids = [...this.renderer.selected];
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
-      let picked = null, bd = 1.2;
-      for (const u of this.world.units) {
-        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
-        const d = Math.hypot(u.x - wx, u.y - wy);
-        if (d < bd) { bd = d; picked = u; }
-      }
+      const picked = this.pickUnit(wx, wy);
       if (mode === 'rally') {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
@@ -741,12 +770,7 @@ class Game {
     }
 
     // pick any unit near click: own units select, enemy units are attack targets
-    let picked = null, bd = 1.2;
-    for (const u of this.world.units) {
-      if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
-      const d = Math.hypot(u.x - wx, u.y - wy);
-      if (d < bd) { bd = d; picked = u; }
-    }
+    const picked = this.pickUnit(wx, wy);
     if (picked && picked.owner === HUMAN_ID) {
       // shift not available on touch: single tap selects the unit
       this.renderer.selected.clear();

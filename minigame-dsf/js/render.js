@@ -46,6 +46,7 @@ class Renderer {
     this.offsetX = canvas.width / 2;
     this.offsetY = 80;
     this.selected = new Set();
+    this.hovered = new Set(); // GameScreen.hoveredUnits: unit under the pointer
     this.buildMode = null;
     this.orderMode = null; // pending unit-panel order (attack/patrol/rally/deploy)
     this.hudBuildTypes = [];
@@ -474,22 +475,33 @@ class Renderer {
       else { ctx.moveTo(sx, sy - lift - size * 0.6); ctx.lineTo(sx + size, sy - lift); ctx.lineTo(sx, sy - lift + size * 0.6); ctx.lineTo(sx - size, sy - lift); ctx.closePath(); }
       ctx.fillStyle = color; ctx.fill();
     }
-    if (this.selected.has(u.id)) {
+    const isSelected = this.selected.has(u.id);
+    // GameScreen: a unit that is already selected is never added to
+    // hoveredUnits, so the yellow hover ring never overlaps the white one.
+    const isHovered = !isSelected && this.hovered.has(u.id);
+    if (isSelected || isHovered) {
       const i = Math.floor(world.time * 1000 / 100) % 4;
       const atlas = this.assets && this.assets.images['texture_units.png'];
       // GameScreen.drawUnitSelectionAndOrders(): the selection mark is white
       // for both kinds of unit - 96x48 (1408 + i%4*96, 1104) for mobile units
-      // and 160x80 (1152 + i%4*160, 1024) for immobile buildings.
+      // and 160x80 (1152 + i%4*160, 1024) for immobile buildings. A mobile
+      // unit that is only hovered gets the yellow 96x48 ring (i%4*96, 1168).
       if (t.speed === 0) {
         if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
           ctx.beginPath();
           ctx.ellipse(sx, sy, 40 * z, 20 * z, 0, 0, Math.PI * 2);
           ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
         }
-      } else if (!this.drawSprite(atlas, 1408 + i * 96, 1104, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+      } else if (isSelected) {
+        if (!this.drawSprite(atlas, 1408 + i * 96, 1104, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        }
+      } else if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
         ctx.beginPath();
         ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = '#ffd11a'; ctx.lineWidth = 2; ctx.stroke();
       }
     }
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
@@ -608,6 +620,47 @@ class Renderer {
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
   }
 
+  // GameScreen.drawUnitSelectionAndOrders(): in rally or repair order mode
+  // the original draws a dotted path of 16x16 arrows (144, 1280) from the
+  // rally position to the guard position, following the reachable neighbours
+  // of the unit's domain (TerrainGrid.findReachableNeighbor).
+  drawOrderPath(world, u) {
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    if (!atlas) return;
+    const z = this.scale / BASE_TILE;
+    const domain = UNIT_TYPES[u.typeId].domain;
+    const gx = u.guardX, gy = u.guardY;
+    let cx = u.rally.x, cy = u.rally.y;
+    let neighbor = world.pathfinder.findReachableNeighbor(domain, cx, cy, gx, gy);
+    let acc = 0;
+    let nx = Math.trunc(cx) + neighbor.dx + 0.5;
+    let ny = Math.trunc(cy) + neighbor.dy + 0.5;
+    // The original loop is unbounded; the cap only guards against a path
+    // field that never reaches the target.
+    for (let step = 0; step < 2048; step++) {
+      if (cx === gx && cy === gy) break;
+      if (!neighbor.valid) break;                         // Neighbor.None
+      if (neighbor.dx === 0 && neighbor.dy === 0) break;  // Neighbor.Center
+      const dx = nx - cx, dy = ny - cy;
+      const len = Math.hypot(dx, dy);
+      if (len > acc) {
+        acc = 0.4;
+        cx += dx * acc / len;
+        cy += dy * acc / len;
+        const [sx, sy] = this.worldToScreen(cx, cy);
+        this.drawSprite(atlas, 144, 1280, 16, 16, sx - 8 * z, sy - 8 * z, z);
+        continue;
+      }
+      acc = Math.max(acc - len, 1e-4);
+      neighbor = world.pathfinder.findReachableNeighbor(domain, cx, cy, gx, gy);
+      cx = nx; cy = ny;
+      nx = Math.trunc(cx) + neighbor.dx + 0.5;
+      ny = Math.trunc(cy) + neighbor.dy + 0.5;
+      if (Math.trunc(nx) !== Math.trunc(gx) || Math.trunc(ny) !== Math.trunc(gy)) continue;
+      nx = gx; ny = gy;
+    }
+  }
+
   // GameScreen.drawUnitSelectionAndOrders(): the order markers are only drawn
   // for the selected units - the red ring on the guard position of a unit that
   // is still walking to it, the rotating arrows on the rally point of a
@@ -633,6 +686,14 @@ class Renderer {
       if (u.hasMoveTarget) {
         const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
         this.drawRallyPointArrows(sx, sy, z, arrows);
+      }
+      // Java: the dotted order path is only drawn while a single unit is
+      // selected, in rally or repair order mode, and only when the unit has
+      // both a guard position and a rally position.
+      if (this.selected.size <= 1
+        && (u.orderMode === 'rally' || u.orderMode === 'repair')
+        && u.guarding && u.rally) {
+        this.drawOrderPath(world, u);
       }
     }
   }

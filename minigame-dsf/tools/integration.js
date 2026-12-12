@@ -309,6 +309,51 @@ for (let i = 0; i < 8; i++) {
 assert.ok(seenArrows.size > 1, 'the rally point marker animates over the atlas frames');
 game.renderer.selected.clear();
 
+// GameScreen.drawUnitSelectionAndOrders(): a mobile unit that is only
+// hovered gets the yellow 96x48 ring (i%4*96, 1168). A selected unit keeps
+// the white ring and is never marked as hovered.
+const yellowRingAt = () => frames.find(f => f.v === 1168 && f.w === 96 && f.h === 48
+  && f.u >= 0 && f.u < 4 * 96 && f.u % 96 === 0);
+game.renderer.hovered = new Set([tank.id]);
+frames.length = 0;
+redraw();
+assert.ok(yellowRingAt(), 'a hovered mobile unit shows the yellow 96x48 ring');
+assert.ok(!frames.some(f => f.v === 1104 && f.w === 96 && f.h === 48),
+  'the hovered unit is not marked with the white selection ring');
+game.renderer.selected = new Set([tank.id]);
+frames.length = 0;
+redraw();
+assert.ok(!yellowRingAt(), 'a selected unit is never marked with the yellow hover ring');
+assert.ok(frames.some(f => f.v === 1104 && f.w === 96 && f.h === 48),
+  'the selected unit keeps the white selection ring');
+game.renderer.hovered.clear();
+game.renderer.selected.clear();
+
+// In rally order mode (attack-move) the original draws a dotted path of
+// 16x16 arrows (144, 1280) from the rally position to the guard position.
+const pathArrow = f => f.w === 16 && f.h === 16 && f.u === 144 && f.v === 1280;
+let farDest = null;
+for (const [dx, dy] of [[-3, 0], [0, -3], [-2, -2], [3, 1], [1, 3], [-4, 1]]) {
+  const p = world.findReachablePoint(tank, tank.x + dx, tank.y + dy);
+  if (p && Math.hypot(p[0] - tank.x, p[1] - tank.y) > 2.5) { farDest = p; break; }
+}
+assert.ok(farDest, 'the tank has a reachable destination far away for the order path');
+assert.strictEqual(world.applyCommand({ playerId: 0, type: 'AttackGroundCommand',
+  unitId: tank.id, targetX: farDest[0], targetY: farDest[1] }), true);
+assert.strictEqual(tank.orderMode, 'rally', 'the attack-move puts the unit in rally order mode');
+assert.ok(tank.rally, 'the attack-move records the rally position');
+assert.ok(tank.guarding, 'the attack-move records the guard position');
+game.renderer.selected = new Set([tank.id]);
+frames.length = 0;
+redraw();
+assert.ok(frames.some(pathArrow), 'the rally order draws the dotted 16x16 path');
+assert.ok(frames.filter(pathArrow).length > 1,
+  'the dotted path repeats the 16x16 arrow along the route');
+game.renderer.selected.clear();
+frames.length = 0;
+redraw();
+assert.ok(!frames.some(pathArrow), 'the order path is only drawn for the selected unit');
+
 game.renderer.hud = game.hud;
 
 console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects markers');
