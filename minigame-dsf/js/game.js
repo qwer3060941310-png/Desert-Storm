@@ -406,6 +406,8 @@ class Game {
     if (STATES.indexOf(next) < 0) throw new Error('unknown game state: ' + next);
     if (this.state === 'playing' && next !== 'playing') {
       this.renderer.selected.clear();
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       this.renderer.buildMode = null;
       // The battle music stops with the mission; the outcome jingles are
       // separate clips and keep playing.
@@ -420,6 +422,8 @@ class Game {
       this.dragMoved = false;
       this.acc = 0;
       this.renderer.selected.clear();
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       // GameAudio.playMusic(): the mission runs with a shuffled battle track.
       if (this.audio) this.audio.playMusic();
       // GameScreen Loading -> Default: background map init is complete.
@@ -452,6 +456,10 @@ class Game {
   // GameScreen.handleInput(): an order placed on the map closes the selection
   // panel, collapses the group bar and returns to GameScene.Default.
   closeSelectionAfterOrder() {
+    // A map order must also drop the hover/target marks: an unowned building
+    // stayed lit simply because the pointer was still over it after the tap.
+    this.renderer.hovered.clear();
+    this.renderer.targeted.clear();
     if (this.renderer.selected.size === 0) return;
     this.renderer.selected.clear();
     this.renderer.orderMode = null;
@@ -740,10 +748,42 @@ class Game {
   stop() { this.running = false; }
 
   // ---- pointer input ----
-  // The unit under a map click: the closest one within 1.2 tiles. The tap
-  // targets and the hover ring share this rule, so the yellow ring always
-  // marks the unit the tap would act on.
-  pickUnit(wx, wy) {
+  // The unit under a map click. A tap lands on the drawn sprite, not on its
+  // ground tile, so test the actual sprite rectangles first and keep the
+  // original 1.2-tile ground-distance test as a fallback.
+  pickUnit(wx, wy, sx, sy) {
+    const r = this.renderer;
+    if (sx !== undefined && sy !== undefined) {
+      const z = r.scale / 128;
+      let best = null, bestD = Infinity;
+      for (let i = this.world.units.length - 1; i >= 0; i--) {
+        const u = this.world.units[i];
+        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
+        const t = UNIT_TYPES[u.typeId];
+        const [ux, uy] = r.worldToScreen(u.x, u.y);
+        let rects = null;
+        if (r.useSprites && r.assets && r.assets.units) {
+          const set = r.assets.units[t.key];
+          const item = set && (set.items[u.dir] || set.items[u.dir | 1] || set.items.find(Boolean));
+          if (item) {
+            const frames = (item.frames || []).concat(item.timed || []);
+            if (frames.length) rects = frames.map(f => [ux + f.x * z, uy + f.y * z, f.w * z, f.h * z]);
+          }
+        }
+        if (!rects || !rects.length) {
+          const w = (t.speed === 0 ? 44 : 24 + Math.round(t.size * 40)) * z;
+          const h = (t.speed === 0 ? 44 : 34 + Math.round(t.size * 30)) * z;
+          rects = [[ux - w / 2, uy - h * 0.78, w, h]];
+        }
+        for (const [x, y, w, h] of rects) {
+          if (sx < x || sx > x + w || sy < y || sy > y + h) continue;
+          const d = Math.abs(sx - (x + w / 2)) / Math.max(w, 1)
+            + Math.abs(sy - (y + h / 2)) / Math.max(h, 1);
+          if (d < bestD) { bestD = d; best = u; }
+        }
+      }
+      if (best) return best;
+    }
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
       if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
@@ -761,7 +801,7 @@ class Game {
     hovered.clear();
     if (this.hud.isPointOnHud(sx, sy)) return;
     const [wx, wy] = this.renderer.screenToWorld(sx, sy);
-    const picked = this.pickUnit(wx, wy);
+    const picked = this.pickUnit(wx, wy, sx, sy);
     if (picked && !this.renderer.selected.has(picked.id)) hovered.add(picked.id);
   }
 
@@ -866,7 +906,7 @@ class Game {
       this.renderer.orderMode = null;
       const ids = [...this.renderer.selected];
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
-      const picked = this.pickUnit(wx, wy);
+      const picked = this.pickUnit(wx, wy, sx, sy);
       if (mode === 'rally') {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
@@ -890,6 +930,9 @@ class Game {
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.closeSelectionAfterOrder();
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+        this.renderer.targeted.add(picked.id);
+      }
       return;
     }
 
@@ -906,12 +949,14 @@ class Game {
       return;
     }
 
-    // pick any unit near click: own units select, enemy units are attack targets
-    const picked = this.pickUnit(wx, wy);
+    // Pick the unit under the tap (sprite first), then select or target it.
+    const picked = this.pickUnit(wx, wy, sx, sy);
     if (picked && picked.owner === HUMAN_ID) {
       // shift not available on touch: single tap selects the unit
       this.renderer.selected.clear();
       this.renderer.selected.add(picked.id);
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       this.notifyTutorial('SelectGround');
       this.notifyTutorial('SelectGroundInMobileHost');
       this.notifyTutorial('ClosePanel');
@@ -919,12 +964,19 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner)) && ids.length > 0) {
-      const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
-      const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
-      if (ids.length === 1) frame.unitId = ids[0];
-      else frame.unitIds = ids;
-      this.world.applyCommand(frame);
+    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+      // A tapped enemy/neutral unit must react even with nothing selected:
+      // order the current army when there is one, and always leave a mark.
+      if (ids.length > 0) {
+        const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
+        const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
+        if (ids.length === 1) frame.unitId = ids[0];
+        else frame.unitIds = ids;
+        this.world.applyCommand(frame);
+      }
+      this.renderer.targeted.clear();
+      this.renderer.targeted.add(picked.id);
+      this.renderer.hovered.clear();
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.notifyTutorial('MoveGroundToMobileHost');
       this.notifyTutorial('MoveMobileHost');

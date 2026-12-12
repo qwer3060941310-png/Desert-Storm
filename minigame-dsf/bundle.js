@@ -3043,6 +3043,7 @@ class Renderer {
     this.offsetY = 80;
     this.selected = new Set();
     this.hovered = new Set(); // GameScreen.hoveredUnits: unit under the pointer
+    this.targeted = new Set(); // tapped enemy/neutral unit: click feedback marker
     this.buildMode = null;
     this.orderMode = null; // pending unit-panel order (attack/patrol/rally/deploy)
     this.hudBuildTypes = [];
@@ -3157,6 +3158,11 @@ class Renderer {
     drawLayer(Layer.Base);
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
+    // These are UI decals, not ground rings: paint them over the sprites so a
+    // tap on a unit always leaves a visible mark, and so the capture-needed
+    // badge stays legible on top of an unowned building.
+    this.drawCaptureStatusMarkers(world);
+    this.drawSelectionIndicators(world);
 
     if (this.hud) this.hud.draw(world);
     else {
@@ -3519,7 +3525,14 @@ class Renderer {
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
     if (elapsed >= 0) this.drawHitEffect(world, u, sx, sy, z, elapsed);
     // GameScreen.drawUnitSpriteAndOverlays():2918 - smoke while badly damaged.
-    if (u.health <= 250) {
+    // Neutral capturable structures spawn at 0 health, so the original 25%
+    // condition made every unowned building smoke. A building only smokes
+    // once it has been captured (owner >= 0) and drops below half health;
+    // mobile units keep the original damage threshold.
+    const damagedBuilding = t.speed === 0
+      ? u.owner >= 0 && u.health > 0 && u.health < HEALTH_SCALE / 2
+      : u.health <= 250;
+    if (damagedBuilding) {
       const atlas = this.assets && this.assets.images['texture_units.png'];
       const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);
       if (!this.drawSprite(atlas, 1984, 1664 + this.frameCounter % 6 * 64, 64, 64,
@@ -3642,12 +3655,12 @@ class Renderer {
       const u = visible(world.unitById(id));
       if (!u) continue;
       const t = UNIT_TYPES[u.typeId];
+      // Buildings used the white selection ring for hover too, so an
+      // unowned/uncaptured structure stayed lit after an order. Hover marks
+      // are mobile-only now; buildings blend into the terrain until selected.
+      if (t.speed === 0) continue;
       const [sx, sy] = this.worldToScreen(u.x, u.y);
-      if (t.speed === 0) {
-        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
-          ellipse(sx, sy, 40 * z, 20 * z, '#ffffff');
-        }
-      } else if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+      if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
         ellipse(sx, sy, 30 * z, 15 * z, '#ffd11a');
       }
     }
@@ -3760,6 +3773,79 @@ class Renderer {
         this.drawOrderPath(world, u);
       }
     }
+  }
+
+  // Unowned and enemy capturable buildings carry the black disc / white cross
+  // badge from the reference. It is a screen-space decal drawn after all unit
+  // layers, centered on the structure body rather than on its ground tile.
+  drawCaptureStatusMarkers(world) {
+    const ctx = this.ctx;
+    const z = this.scale / BASE_TILE;
+    const player = world.player(0);
+    for (const u of world.units) {
+      const t = UNIT_TYPES[u.typeId];
+      if (t.speed !== 0 || !t.capturable || world.isDestroyed(u) || u.hostedIn !== null) continue;
+      if (player && !world.isUnitVisible(player, u)) continue;
+      const other = world.player(u.owner);
+      const sameTeam = !!(player && other && player.team != null && player.team === other.team);
+      const foreign = u.owner < 0 || (u.owner !== 0 && !sameTeam);
+      if (!foreign) continue;
+      const [sx, sy] = this.worldToScreen(u.x, u.y);
+      const cy = sy - 14 * z, r = 12 * z;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = Math.max(1, 1.5 * z);
+      ctx.stroke();
+      const d = r * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(sx - d, cy - d);
+      ctx.lineTo(sx + d, cy + d);
+      ctx.moveTo(sx + d, cy - d);
+      ctx.lineTo(sx - d, cy + d);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, 3 * z);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // The atlas selection rings are ground decals and can be hidden by tall
+  // sprites. Draw a small, unmistakable on-top marker for a tapped unit so both
+  // own mobile units and enemy/neutral targets give immediate visual feedback.
+  drawSelectionIndicators(world) {
+    const ctx = this.ctx;
+    const z = this.scale / BASE_TILE;
+    const player = world.player(0);
+    const mark = (u, color) => {
+      if (!u || world.isDestroyed(u) || u.hostedIn !== null) return;
+      if (player && !world.isUnitVisible(player, u)) return;
+      const [sx, sy] = this.worldToScreen(u.x, u.y);
+      const t = UNIT_TYPES[u.typeId];
+      const rx = (t.speed === 0 ? 44 : 26 + t.size * 26) * z;
+      const ry = rx * 0.5;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 2 * z, rx, ry, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2, 2.5 * z);
+      ctx.stroke();
+      const top = sy - (t.speed === 0 ? 70 : 30 + t.size * 26) * z;
+      ctx.beginPath();
+      ctx.moveTo(sx, top + 10 * z);
+      ctx.lineTo(sx - 6 * z, top);
+      ctx.lineTo(sx + 6 * z, top);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+    for (const id of this.selected) mark(world.unitById(id), '#ffffff');
+    for (const id of this.targeted) mark(world.unitById(id), '#ff5a4d');
   }
 
   drawMinimap(world) { this.drawMinimapSprites(world); }
@@ -6804,6 +6890,8 @@ class Game {
     if (STATES.indexOf(next) < 0) throw new Error('unknown game state: ' + next);
     if (this.state === 'playing' && next !== 'playing') {
       this.renderer.selected.clear();
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       this.renderer.buildMode = null;
       // The battle music stops with the mission; the outcome jingles are
       // separate clips and keep playing.
@@ -6818,6 +6906,8 @@ class Game {
       this.dragMoved = false;
       this.acc = 0;
       this.renderer.selected.clear();
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       // GameAudio.playMusic(): the mission runs with a shuffled battle track.
       if (this.audio) this.audio.playMusic();
       // GameScreen Loading -> Default: background map init is complete.
@@ -6850,6 +6940,10 @@ class Game {
   // GameScreen.handleInput(): an order placed on the map closes the selection
   // panel, collapses the group bar and returns to GameScene.Default.
   closeSelectionAfterOrder() {
+    // A map order must also drop the hover/target marks: an unowned building
+    // stayed lit simply because the pointer was still over it after the tap.
+    this.renderer.hovered.clear();
+    this.renderer.targeted.clear();
     if (this.renderer.selected.size === 0) return;
     this.renderer.selected.clear();
     this.renderer.orderMode = null;
@@ -7138,10 +7232,42 @@ class Game {
   stop() { this.running = false; }
 
   // ---- pointer input ----
-  // The unit under a map click: the closest one within 1.2 tiles. The tap
-  // targets and the hover ring share this rule, so the yellow ring always
-  // marks the unit the tap would act on.
-  pickUnit(wx, wy) {
+  // The unit under a map click. A tap lands on the drawn sprite, not on its
+  // ground tile, so test the actual sprite rectangles first and keep the
+  // original 1.2-tile ground-distance test as a fallback.
+  pickUnit(wx, wy, sx, sy) {
+    const r = this.renderer;
+    if (sx !== undefined && sy !== undefined) {
+      const z = r.scale / 128;
+      let best = null, bestD = Infinity;
+      for (let i = this.world.units.length - 1; i >= 0; i--) {
+        const u = this.world.units[i];
+        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
+        const t = UNIT_TYPES[u.typeId];
+        const [ux, uy] = r.worldToScreen(u.x, u.y);
+        let rects = null;
+        if (r.useSprites && r.assets && r.assets.units) {
+          const set = r.assets.units[t.key];
+          const item = set && (set.items[u.dir] || set.items[u.dir | 1] || set.items.find(Boolean));
+          if (item) {
+            const frames = (item.frames || []).concat(item.timed || []);
+            if (frames.length) rects = frames.map(f => [ux + f.x * z, uy + f.y * z, f.w * z, f.h * z]);
+          }
+        }
+        if (!rects || !rects.length) {
+          const w = (t.speed === 0 ? 44 : 24 + Math.round(t.size * 40)) * z;
+          const h = (t.speed === 0 ? 44 : 34 + Math.round(t.size * 30)) * z;
+          rects = [[ux - w / 2, uy - h * 0.78, w, h]];
+        }
+        for (const [x, y, w, h] of rects) {
+          if (sx < x || sx > x + w || sy < y || sy > y + h) continue;
+          const d = Math.abs(sx - (x + w / 2)) / Math.max(w, 1)
+            + Math.abs(sy - (y + h / 2)) / Math.max(h, 1);
+          if (d < bestD) { bestD = d; best = u; }
+        }
+      }
+      if (best) return best;
+    }
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
       if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
@@ -7159,7 +7285,7 @@ class Game {
     hovered.clear();
     if (this.hud.isPointOnHud(sx, sy)) return;
     const [wx, wy] = this.renderer.screenToWorld(sx, sy);
-    const picked = this.pickUnit(wx, wy);
+    const picked = this.pickUnit(wx, wy, sx, sy);
     if (picked && !this.renderer.selected.has(picked.id)) hovered.add(picked.id);
   }
 
@@ -7264,7 +7390,7 @@ class Game {
       this.renderer.orderMode = null;
       const ids = [...this.renderer.selected];
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
-      const picked = this.pickUnit(wx, wy);
+      const picked = this.pickUnit(wx, wy, sx, sy);
       if (mode === 'rally') {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
@@ -7288,6 +7414,9 @@ class Game {
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.closeSelectionAfterOrder();
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+        this.renderer.targeted.add(picked.id);
+      }
       return;
     }
 
@@ -7304,12 +7433,14 @@ class Game {
       return;
     }
 
-    // pick any unit near click: own units select, enemy units are attack targets
-    const picked = this.pickUnit(wx, wy);
+    // Pick the unit under the tap (sprite first), then select or target it.
+    const picked = this.pickUnit(wx, wy, sx, sy);
     if (picked && picked.owner === HUMAN_ID) {
       // shift not available on touch: single tap selects the unit
       this.renderer.selected.clear();
       this.renderer.selected.add(picked.id);
+      this.renderer.targeted.clear();
+      this.renderer.hovered.clear();
       this.notifyTutorial('SelectGround');
       this.notifyTutorial('SelectGroundInMobileHost');
       this.notifyTutorial('ClosePanel');
@@ -7317,12 +7448,19 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner)) && ids.length > 0) {
-      const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
-      const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
-      if (ids.length === 1) frame.unitId = ids[0];
-      else frame.unitIds = ids;
-      this.world.applyCommand(frame);
+    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+      // A tapped enemy/neutral unit must react even with nothing selected:
+      // order the current army when there is one, and always leave a mark.
+      if (ids.length > 0) {
+        const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
+        const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
+        if (ids.length === 1) frame.unitId = ids[0];
+        else frame.unitIds = ids;
+        this.world.applyCommand(frame);
+      }
+      this.renderer.targeted.clear();
+      this.renderer.targeted.add(picked.id);
+      this.renderer.hovered.clear();
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.notifyTutorial('MoveGroundToMobileHost');
       this.notifyTutorial('MoveMobileHost');

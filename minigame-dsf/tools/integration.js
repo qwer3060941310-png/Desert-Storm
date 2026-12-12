@@ -404,6 +404,66 @@ assert.ok(pathFrames.some(f => Math.hypot(f.dx + 8 * zoom - homeScreen[0], f.dy 
   'the dotted path ends at the rally position the unit walks back to');
 game.renderer.selected.clear();
 
+// --- gameplay feedback: damage smoke, capture badge and tap selection ---
+const feedbackZ = game.renderer.scale / 128;
+const human = world.player(0);
+const savedFow = human && human.fogOfWar;
+if (human) human.fogOfWar = null;
+const neutral = world.spawn(ID.OILFIELD, 11.5, 10.5, -1);
+game.renderer.cameraX = neutral.x;
+game.renderer.cameraY = neutral.y;
+const neutralScreen = game.renderer.worldToScreen(neutral.x, neutral.y);
+const badgeArcs = [];
+const savedArc = ctxStub.arc;
+ctxStub.arc = (x, y, r) => { badgeArcs.push({ x, y, r }); };
+const badgeArc = () => badgeArcs.find(a => Math.abs(a.r - 12 * feedbackZ) < 0.01
+  && Math.hypot(a.x - neutralScreen[0], a.y - (neutralScreen[1] - 14 * feedbackZ)) < 0.5);
+const smokeAtNeutral = () => {
+  const lift = Math.trunc(UNIT_TYPES[ID.OILFIELD].moveFactor * 45);
+  return frames.some(f => f.u === 1984 && f.v >= 1664 && f.v <= 1984 && f.w === 64 && f.h === 64
+    && Math.hypot(f.dx - (neutralScreen[0] - 27 * feedbackZ),
+      f.dy - (neutralScreen[1] - (87 + lift) * feedbackZ)) < 1);
+};
+badgeArcs.length = 0;
+redraw();
+assert.ok(badgeArc(), 'an uncaptured building shows the white-cross badge');
+assert.ok(!smokeAtNeutral(), 'an uncaptured building at 0 health never smokes');
+neutral.owner = 0; neutral.health = 400;
+badgeArcs.length = 0;
+redraw();
+assert.ok(!badgeArc(), 'a captured building loses the white-cross badge');
+assert.ok(smokeAtNeutral(), 'a captured building below 50% health smokes');
+neutral.health = 600;
+redraw();
+assert.ok(!smokeAtNeutral(), 'a captured building at or above 50% health does not smoke');
+neutral.owner = 4; neutral.health = 1000; // TEAM_B enemy
+badgeArcs.length = 0;
+redraw();
+assert.ok(badgeArc(), 'an enemy building also shows the white-cross badge');
+neutral.owner = -1; neutral.health = 0;
+ctxStub.arc = savedArc;
+if (human) human.fogOfWar = savedFow;
+
+// Sprite-area hit testing: a tap on the body selects own units and marks
+// enemy ones even when the ground tile under the pointer is elsewhere.
+const ownTap = world.spawn(ID.BATTLE_TANK, 20.5, 20.5, 0);
+game.renderer.cameraX = ownTap.x; game.renderer.cameraY = ownTap.y;
+game.renderer.selected.clear(); game.renderer.targeted.clear(); game.renderer.hovered.clear();
+let p = game.renderer.worldToScreen(ownTap.x, ownTap.y);
+game.pointerDown(p[0], p[1] - 12 * feedbackZ);
+game.pointerUp(p[0], p[1] - 12 * feedbackZ);
+assert.ok(game.renderer.selected.has(ownTap.id), 'tapping a mobile unit body selects it');
+assert.strictEqual(game.renderer.targeted.size, 0, 'own selection clears the enemy target mark');
+const enemyTap = world.spawn(ID.BATTLE_TANK, ownTap.x + 4, ownTap.y, 4);
+game.renderer.selected.clear();
+game.renderer.cameraX = enemyTap.x; game.renderer.cameraY = enemyTap.y;
+p = game.renderer.worldToScreen(enemyTap.x, enemyTap.y);
+game.pointerDown(p[0], p[1] - 12 * feedbackZ);
+game.pointerUp(p[0], p[1] - 12 * feedbackZ);
+assert.ok(game.renderer.targeted.has(enemyTap.id), 'tapping an enemy unit leaves a visible target mark');
+assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does not open an own-unit panel');
+game.renderer.targeted.clear();
+
 game.renderer.hud = game.hud;
 
-console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects markers');
+console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects smoke badges markers');
