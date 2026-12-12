@@ -3941,9 +3941,16 @@ class Assets {
 
   async load(onProgress) {
     // The subpackages must be loaded before their files can be read on wx.
+    // The UI textures and the sound bank are independent downloads, so they
+    // are fetched together and the progress bar follows the slower one.
+    const progress = [0, 0];
+    const report = (i, p) => {
+      progress[i] = p;
+      if (onProgress) onProgress(Math.max(progress[0], progress[1]));
+    };
     await Promise.all([
-      loadSubpackage('ui'),
-      loadSubpackage(AUDIO_SUBPACKAGE, onProgress, 1),
+      loadSubpackage('ui', (p) => report(0, p), 1),
+      loadSubpackage(AUDIO_SUBPACKAGE, (p) => report(1, p), 1),
     ]);
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];

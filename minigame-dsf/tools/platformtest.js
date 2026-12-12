@@ -639,6 +639,49 @@ async function wxDeviceBoot() {
   console.log('WXDEVICE_OK package-root image paths on a real device');
 }
 
+// --- The UI textures and the sound bank are downloaded in parallel ---
+// Both subpackages are independent, so the boot must fetch them together and
+// the progress bar must follow the slower one.
+async function parallelSubpackageTest() {
+  const requested = [];
+  const progress = [];
+  const wxStub = {
+    createImage: () => {
+      const img = { width: 8, height: 8, onload: null, onerror: null };
+      let src = '';
+      Object.defineProperty(img, 'src', {
+        get: () => src,
+        set: (v) => { src = v; setTimeout(() => img.onload && img.onload(), 0); },
+      });
+      return img;
+    },
+    loadSubpackage: ({ name, success }) => {
+      requested.push(name);
+      if (success) success();
+      return {
+        onProgressUpdate(cb) {
+          // The sound bank is the bigger download and finishes last.
+          // WeChat reports the progress in percent.
+          setTimeout(() => cb({ progress: name === 'ui' ? 40 : 80 }), 0);
+        },
+      };
+    },
+  };
+  global.wx = wxStub;
+  try {
+    await new Assets('./').load((p) => progress.push(p));
+  } finally {
+    delete global.wx;
+  }
+  assert.ok(requested.indexOf('ui') >= 0 && requested.indexOf('audio') >= 0,
+    'both subpackages must be requested: ' + requested.join(','));
+  assert.ok(progress.indexOf(40) >= 0 && progress.indexOf(80) >= 0,
+    'the boot bar must follow both downloads: ' + progress.join(','));
+  assert.strictEqual(Math.max.apply(null, progress), 80, 'the bar shows the slower download');
+  console.log('PARALLEL_OK ui + audio subpackages download together');
+}
+
 wxBoot()
+  .then(parallelSubpackageTest)
   .then(wxDeviceBoot)
   .catch((e) => { console.error(e); process.exitCode = 1; });
