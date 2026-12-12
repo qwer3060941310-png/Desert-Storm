@@ -158,11 +158,16 @@ class Renderer {
     };
     drawLayer(Layer.Under);
     this.drawVolleys(world, player, true);
+    // GameScreen.render():2326-2336 emits the selection rings and order marks
+    // before the base layer queue (:2347). Painting them under the sprites
+    // leaves only the visible halo around a selected building instead of a
+    // white ellipse covering it. Mobile units use the same pass.
+    this.drawSelectionRings(world);
+    this.drawSelectionMarkers(world);
     drawLayer(Layer.Base);
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
 
-    this.drawSelectionMarkers(world);
     if (this.hud) this.hud.draw(world);
     else {
       if (this.useSprites) this.drawMinimapSprites(world); else this.drawMinimap(world);
@@ -518,35 +523,9 @@ class Renderer {
       else { ctx.moveTo(sx, sy - lift - size * 0.6); ctx.lineTo(sx + size, sy - lift); ctx.lineTo(sx, sy - lift + size * 0.6); ctx.lineTo(sx - size, sy - lift); ctx.closePath(); }
       ctx.fillStyle = color; ctx.fill();
     }
-    const isSelected = this.selected.has(u.id);
-    // GameScreen: a unit that is already selected is never added to
-    // hoveredUnits, so the yellow hover ring never overlaps the white one.
-    const isHovered = !isSelected && this.hovered.has(u.id);
-    if (isSelected || isHovered) {
-      const i = Math.floor(world.time * 1000 / 100) % 4;
-      const atlas = this.assets && this.assets.images['texture_units.png'];
-      // GameScreen.drawUnitSelectionAndOrders(): the selection mark is white
-      // for both kinds of unit - 96x48 (1408 + i%4*96, 1104) for mobile units
-      // and 160x80 (1152 + i%4*160, 1024) for immobile buildings. A mobile
-      // unit that is only hovered gets the yellow 96x48 ring (i%4*96, 1168).
-      if (t.speed === 0) {
-        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, 40 * z, 20 * z, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-        }
-      } else if (isSelected) {
-        if (!this.drawSprite(atlas, 1408 + i * 96, 1104, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-        }
-      } else if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
-        ctx.beginPath();
-        ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = '#ffd11a'; ctx.lineWidth = 2; ctx.stroke();
-      }
-    }
+    // Selection rings are a ground decal. GameScreen.render() emits them in
+    // their own pass before the base layer queue (:2326 vs :2347), so they are
+    // drawn by drawSelectionRings(), never on top of the sprite here.
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
     if (elapsed >= 0) this.drawHitEffect(world, u, sx, sy, z, elapsed);
     // GameScreen.drawUnitSpriteAndOverlays():2918 - smoke while badly damaged.
@@ -629,6 +608,58 @@ class Renderer {
         const su = world.unitById(id); return su && su.health > 0;
       }).length;
       if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
+    }
+  }
+
+  // GameScreen.drawUnitSelectionAndOrders():2607-2619 - the selection ring is
+  // a flat ground decal, so the original renders it in its own pass before the
+  // base layer queue. Both marks use ONE copy of the original UV strip: the
+  // 160x80 white building ring (1152 + i%4*160, 1024), the 96x48 white mobile
+  // ring (1408 + i%4*96, 1104) and the 96x48 yellow hover ring (i%4*96, 1168).
+  // Call order in render() puts them UNDER the sprites, not over the building.
+  drawSelectionRings(world) {
+    const ctx = this.ctx;
+    const z = this.scale / BASE_TILE;
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    const i = Math.floor(world.time * 1000 / 100) % 4;
+    const visible = (u) => {
+      if (!u || world.isDestroyed(u) || u.hostedIn !== null) return null;
+      const [vx, vy] = this.worldToScreen(u.x, u.y);
+      return vx >= -160 && vx <= this.viewW + 160 && vy >= -200 && vy <= this.viewH + 200 ? u : null;
+    };
+    const ellipse = (sx, sy, rx, ry, color) => {
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    };
+    // GameScreen keeps a selected unit out of hoveredUnits: the yellow ring
+    // never overlaps the white one.
+    for (const id of this.selected) {
+      const u = visible(world.unitById(id));
+      if (!u) continue;
+      const t = UNIT_TYPES[u.typeId];
+      const [sx, sy] = this.worldToScreen(u.x, u.y);
+      if (t.speed === 0) {
+        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
+          ellipse(sx, sy, 40 * z, 20 * z, '#ffffff');
+        }
+      } else if (!this.drawSprite(atlas, 1408 + i * 96, 1104, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+        ellipse(sx, sy, 30 * z, 15 * z, '#ffffff');
+      }
+    }
+    for (const id of this.hovered) {
+      if (this.selected.has(id)) continue;
+      const u = visible(world.unitById(id));
+      if (!u) continue;
+      const t = UNIT_TYPES[u.typeId];
+      const [sx, sy] = this.worldToScreen(u.x, u.y);
+      if (t.speed === 0) {
+        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
+          ellipse(sx, sy, 40 * z, 20 * z, '#ffffff');
+        }
+      } else if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+        ellipse(sx, sy, 30 * z, 15 * z, '#ffd11a');
+      }
     }
   }
 

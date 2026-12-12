@@ -238,12 +238,22 @@ redraw();
 const whiteRing = frames.find(f => f.v === 1024 && f.w === 160 && f.h === 80
   && f.u >= 1152 && f.u < 1152 + 4 * 160 && (f.u - 1152) % 160 === 0);
 assert.ok(whiteRing, 'selected base uses the white 160x80 selection ring');
+// GameScreen.render():2326 draws the mark BEFORE the base layer queue (:2347).
+// Unit overlays (vertical 16x32 health bar at v=1216) are emitted from
+// drawUnit(); the rings must precede them, otherwise the ellipse is painted
+// over the sprite instead of sitting beneath the building/unit.
+const unitOverlay = (f) => f.v === 1216 && f.w === 16 && f.h === 32;
+assert.ok(has(unitOverlay), 'unit overlays are drawn');
+assert.ok(frames.indexOf(whiteRing) < frames.findIndex(unitOverlay),
+  'the building selection ring renders under the building sprite');
 game.renderer.selected = new Set([tank.id]);
 frames.length = 0;
 redraw();
 const whiteUnitRing = frames.find(f => f.v === 1104 && f.w === 96 && f.h === 48
   && f.u >= 1408 && f.u < 1408 + 4 * 96 && (f.u - 1408) % 96 === 0);
 assert.ok(whiteUnitRing, 'selected mobile unit uses the white 96x48 selection ring');
+assert.ok(frames.indexOf(whiteUnitRing) < frames.findIndex(unitOverlay),
+  'the mobile selection ring renders under the unit sprite');
 assert.ok(!frames.some(f => f.v === 1024 && f.w === 96 && f.h === 48),
   'the red ring strip is reserved for the guard position');
 game.renderer.selected.clear();
