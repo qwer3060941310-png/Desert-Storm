@@ -781,12 +781,17 @@ class Game {
   // original 1.2-tile ground-distance test as a fallback.
   pickUnit(wx, wy, sx, sy) {
     const r = this.renderer;
+    // GameScreen only hovers own units and enemies: allies are never picked,
+    // so tapping an allied building falls through to a plain map click
+    // instead of showing the invalid-cross marker.
+    const pickable = (u) => u.owner === HUMAN_ID || u.owner < 0
+      || isEnemyOf(this.world, HUMAN_ID, u.owner);
     if (sx !== undefined && sy !== undefined) {
       const z = r.scale / 128;
       let best = null, bestD = Infinity;
       for (let i = this.world.units.length - 1; i >= 0; i--) {
         const u = this.world.units[i];
-        if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
+        if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u) || !pickable(u)) continue;
         const t = UNIT_TYPES[u.typeId];
         const [ux, uy] = r.worldToScreen(u.x, u.y);
         let rects = null;
@@ -814,7 +819,7 @@ class Game {
     }
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
-      if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
+      if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u) || !pickable(u)) continue;
       const d = Math.hypot(u.x - wx, u.y - wy);
       if (d < bd) { bd = d; picked = u; }
     }
