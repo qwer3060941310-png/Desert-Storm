@@ -3096,10 +3096,36 @@ class Renderer {
   // rounding is kept and the picture stays the same at every scale. A
   // fractional scale needs the device grid, otherwise the anti-aliased tile
   // edges are resampled and show a seam between the tiles.
-  snap(v) {
-    const s = this.renderScale;
-    if (!s || s === 1 || Number.isInteger(s)) return Math.round(v);
-    return Math.round(v * s) / s;
+  snap(v) { return this.snapTo(this.renderScale, v); }
+
+  snapTo(scale, v) {
+    if (!scale || scale === 1 || Number.isInteger(scale)) return Math.round(v);
+    return Math.round(v * scale) / scale;
+  }
+
+  // Fractional render scales resample each anti-aliased diamond separately
+  // and leave seams where two tile edges no longer complement. Composite the
+  // whole terrain/fog layer at 1x first, then scale it once. Integer scales
+  // keep the original direct path (including the Node test stubs).
+  getLayerCanvas() {
+    if (this._layerCanvas === undefined) {
+      let canvas = null;
+      if (typeof wx !== 'undefined' && wx.createCanvas) canvas = wx.createCanvas();
+      else if (typeof document !== 'undefined' && document.createElement) {
+        canvas = document.createElement('canvas');
+      }
+      this._layerCanvas = canvas;
+      this._layerCtx = canvas ? canvas.getContext('2d') : null;
+    }
+    if (!this._layerCtx) return null;
+    const w = Math.max(1, Math.round(this.viewW));
+    const h = Math.max(1, Math.round(this.viewH));
+    if (this._layerCanvas.width !== w) this._layerCanvas.width = w;
+    if (this._layerCanvas.height !== h) this._layerCanvas.height = h;
+    this._layerCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this._layerCtx.clearRect(0, 0, w, h);
+    this._layerCtx.imageSmoothingEnabled = true;
+    return this._layerCtx;
   }
 
   worldToScreen(x, y) {
@@ -3134,9 +3160,22 @@ class Renderer {
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
 
-    this.drawTerrain(world);
+    const layerCtx = (!s || Number.isInteger(s)) ? null : this.getLayerCanvas();
+    if (layerCtx) {
+      this.drawTerrain(world, layerCtx, 1);
+      ctx.drawImage(this._layerCanvas, 0, 0, W, H);
+    } else {
+      this.drawTerrain(world);
+    }
     this.drawSites(world);
-    this.drawFog(world);
+    if (layerCtx) {
+      // Reuse the cleared 1x layer for fog so its diamond edges are composited
+      // once as a whole too, then blit it over the terrain and sites.
+      this.drawFog(world, layerCtx, 1);
+      ctx.drawImage(this._layerCanvas, 0, 0, W, H);
+    } else {
+      this.drawFog(world);
+    }
     this.drawRallyPointFlags(world);
 
     const player = world.player(0);
@@ -3199,8 +3238,9 @@ class Renderer {
   // ---- terrain: original draws flush 128x64 RECTANGLES at (toScreenX-64, toScreenY).
   // The tile images themselves carry the diamond shape + transparency, so neighbors
   // tile seamlessly. X uses scale/2, Y uses scale/4 (2:1 isometric). ----
-  drawTerrain(world) {
-    const ctx = this.ctx;
+  drawTerrain(world, target, gridScale) {
+    const ctx = target || this.ctx;
+    const grid = gridScale === undefined ? this.renderScale : gridScale;
     const g = world.grid;
     const s = this.scale;
     const tw = s;       // tile image width  (128 at scale 128)
@@ -3213,7 +3253,7 @@ class Renderer {
         // Snap to the device pixel grid: fractional coordinates make Canvas
         // resample the anti-aliased diamond edges, leaving a dark seam
         // between the tiles.
-        const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+        const dx = this.snapTo(grid, sx - tw / 2), dy = this.snapTo(grid, sy);
         if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
         const mask = g.cornerMask(tx, ty);
         if (this.useSprites) {
@@ -3250,10 +3290,12 @@ class Renderer {
 
   // GameScreen fog/exploration masks: corner bits 1,2,4,8; UV rows 512/576
   // (fog) and 640/704 (exploration) of texture_tiles.png.
-  drawFog(world) {
+  drawFog(world, target, gridScale) {
     const player = world.player(0);
     if (!player || !player.fogOfWar) return;
     const fow = player.fogOfWar;
+    const ctx = target || this.ctx;
+    const grid = gridScale === undefined ? this.renderScale : gridScale;
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
     const s = this.scale, tw = s, th = s / 2;
     const drawLayer = (isSet, vBase, fill) => {
@@ -3267,14 +3309,14 @@ class Renderer {
           if (!isSet(tx, ty + 1)) mask |= 8;
           if (mask === 0) continue;
           const [sx, sy] = this.worldToScreen(tx, ty);
-          const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+          const dx = this.snapTo(grid, sx - tw / 2), dy = this.snapTo(grid, sy);
           if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
           if (this.useSprites && tiles) {
-            this.ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
+            ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
               128, 64, dx, dy, tw, th);
           } else {
-            this.ctx.fillStyle = fill;
-            this.ctx.fillRect(dx, dy, tw, th);
+            ctx.fillStyle = fill;
+            ctx.fillRect(dx, dy, tw, th);
           }
         }
       }

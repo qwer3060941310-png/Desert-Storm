@@ -495,6 +495,38 @@ assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does n
 game.renderer.targeted.clear();
 if (human) human.fogOfWar = savedFow;
 
+// Fractional render scales composite the diamond tiles at 1x into an
+// offscreen layer first, so adjacent anti-aliased edges are not resampled
+// separately on small phones. Integer scales keep the original direct path.
+const layerDraws = [];
+const layerCtx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (...a) => layerDraws.push(a);
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+game.renderer._layerCanvas = { width: 0, height: 0, getContext: () => layerCtx };
+game.renderer._layerCtx = layerCtx;
+game.renderer.assets = { ready: true, images: { 'texture_tiles.png': {}, 'texture_units.png': unitAtlas } };
+game.renderer.setRenderScale(1.5);
+game.renderer.resize(375, 667);
+frames.length = 0;
+redraw();
+assert.strictEqual(game.renderer._layerCanvas.width, 375, '1x layer follows the small logical viewport');
+assert.strictEqual(game.renderer._layerCanvas.height, 667);
+assert.ok(layerDraws.some(d => d[0] && d[3] === 128 && d[4] === 64 && d[7] === 128 && d[8] === 64),
+  'terrain tiles are composited at 1x into the offscreen layer');
+assert.ok(layerDraws.every(d => Number.isInteger(d[5]) && Number.isInteger(d[6])),
+  '1x tile positions are whole logical pixels');
+assert.ok(frames.some(f => f.img === game.renderer._layerCanvas),
+  'the 1x layer is blitted once to the scaled main canvas');
+game.renderer._layerCanvas = undefined;
+game.renderer._layerCtx = undefined;
+game.renderer.setRenderScale(1);
+game.renderer.resize(1280, 720);
+
 game.renderer.hud = game.hud;
 
 console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects smoke hover markers clickMarker');
