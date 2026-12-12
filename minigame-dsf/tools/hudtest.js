@@ -135,7 +135,34 @@ for (let i = 1; i <= 6; i++) assert.ok(byCompData('panel', i), `production butto
 for (let i = -1; i >= -8; i--) assert.ok(byCompData('panel', i), `sub-unit slot ${i}`);
 assert.ok(byCompData('panel', ACTION.RALLY), 'immobile BuildingPanel shows Rally');
 assert.ok(!byCompData('panel', ACTION.AUTO), 'BuildingPanel hides Auto side panel');
-assert.ok(!byCompData('panel', ACTION.MOVE), 'BuildingPanel hides Move side panel');
+// SelectionPanelBase mobilePanel/actionButton (data 10000): the base needs the
+// Move menu too, to deploy its finished sub-units.
+const sideMove = byCompData('panel', ACTION.MOVE);
+assert.ok(sideMove, 'immobile BuildingPanel shows the Move side menu');
+assert.deepStrictEqual({ x: sideMove.x, y: sideMove.y },
+  { x: 193, y: hud.panelOrigin(F.buildingPanel.h).y + 87 + 84 },
+  'Move button sits in the original mobilePanel slot');
+assert.deepStrictEqual(hud.action(sideMove, game.world), { type: 'deploy' },
+  'Move side menu deploys the base sub-units');
+// The light panelSmall frames use a dark font (Label.a(-805306368)).
+const sideTexts = [], sideRealCtx = game.ui.ctx;
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'fillText') return (v, x, y) => sideTexts.push({ text: String(v), x, y, color: t.fillStyle });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+hud.draw(game.world);
+game.ui.ctx = sideRealCtx;
+for (const key of ['Rally', 'Move']) {
+  const label = sideTexts.find(t => t.text === messages[key]);
+  assert.ok(label, `localized ${key} label on the side menu`);
+  assert.strictEqual(label.color, '#000000', `${key} label is black`);
+}
 assert.ok(!byCompData('panel', ACTION.SPLIT), 'ungrouped unit hides Split');
 base.groupId = 2;
 hud.draw(game.world);
@@ -636,4 +663,46 @@ game.world.units = game.world.units.filter(u2 => u2 !== sub);
 base.subUnits = base.subUnits.filter(id => id !== sub.id);
 game.renderer.selected.clear();
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress');
+// --- BuildPanelListener: slots hold finished units until a map click deploys them ---
+game.setState('playing');
+game.world.player(0).resources = 5000;
+const slotBuildType = UNIT_TYPES[base.typeId].producedBy[0];
+assert.strictEqual(game.handleHudAction({ type: 'build', typeId: slotBuildType, baseId: base.id }), true);
+const canceledUnit = game.world.unitById(base.subUnits[0]);
+game.renderer.selected = new Set([base.id]);
+hud.draw(game.world);
+const fullSlot = hud.widgets.find(w => w.comp === 'panel' && w.data === -1);
+assert.strictEqual(game.handleHudAction(hud.action(fullSlot, game.world)), true);
+assert.ok(!game.world.units.includes(canceledUnit), 'clicking a full-count slot cancels that build');
+assert.ok(!base.subUnits.includes(canceledUnit.id), 'canceled build frees its panel slot');
+
+assert.strictEqual(game.handleHudAction({ type: 'build', typeId: slotBuildType, baseId: base.id }), true);
+const finished = game.world.unitById(base.subUnits[0]);
+for (let i = 0; i < 600 && finished.count > 0; i++) game.world.step();
+assert.strictEqual(finished.count, 0, 'unit finishes production');
+assert.strictEqual(finished.hostedIn, base.id, 'finished unit stays inside the base');
+assert.ok(base.subUnits.includes(finished.id), 'finished unit is shown in a panel slot');
+
+game.renderer.selected = new Set([base.id]);
+hud.draw(game.world);
+const readySlot = hud.widgets.find(w => w.comp === 'panel' && w.data === -1);
+const applied = [], originalApply = game.world.applyCommand.bind(game.world);
+game.world.applyCommand = (frame) => { applied.push(frame); return originalApply(frame); };
+assert.strictEqual(game.handleHudAction(hud.action(readySlot, game.world)), true);
+assert.strictEqual(game.renderer.orderMode, 'deploy', 'selecting a finished slot waits for a map click');
+assert.ok(game.renderer.selected.has(finished.id), 'finished slot selects the docked unit');
+assert.strictEqual(finished.hostedIn, base.id, 'selecting the slot alone does not deploy');
+
+game.pointerDown(640, 300);
+game.pointerUp(640, 300);
+assert.strictEqual(applied.length, 1, 'map click issues exactly one order');
+assert.strictEqual(applied[0].type, 'MoveToCommand', 'map click sends a move order');
+assert.strictEqual(applied[0].unitId, finished.id, 'the selected slot unit is the one ordered');
+assert.strictEqual(game.renderer.selected.size, 0, 'selection closes after the map order');
+for (let i = 0; i < 60; i++) game.world.step();
+assert.strictEqual(finished.hostedIn, null, 'ordered unit leaves the base');
+assert.ok(!base.subUnits.includes(finished.id), 'deployed unit frees its panel slot');
+game.world.applyCommand = originalApply;
+game.renderer.selected.clear();
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy');

@@ -304,7 +304,7 @@ class Hud {
       }
     }
     for (const u of world.units) {
-      if (world.isDestroyed(u) || !world.isUnitVisible(p, u)) continue;
+      if (world.isDestroyed(u) || u.hostedIn !== null || !world.isUnitVisible(p, u)) continue;
       const [cx, cy] = this.minimapPoint(g, (u.x + 0.5) / g.w, 1 - (u.y + 0.5) / g.h);
       const own = u.owner === 0;
       const ally = u.owner >= 0 && p && world.player(u.owner) && world.player(u.owner).team === p.team;
@@ -458,27 +458,38 @@ class Hud {
     const u = this._panelUnit;
     const t = u ? UNIT_TYPES[u.typeId] : null;
     const grouped = !!(u && u.groupId !== null && u.groupId !== undefined);
+    // SelectionPanelBase: labels on the light panelSmall/infoPanel buttons use
+    // a dark font (Label.a(-805306368) = 0xD0000000), not the white HUD text.
+    const sideLabel = { color: COLORS.black };
     if (grouped) {
       this.region(F.infoPanel, o.x + 181, o.y + 107);
-      this.button('panel', ACTION.SPLIT, 'panelSmall', o.x + 193, o.y + 120, 'Split',
-        { icon: F.splitIcon, iconX: 17, iconY: 4, labelY: 23, size: 12 });
+      this.button('panel', ACTION.SPLIT, 'panelSmall', o.x + 193, o.y + 120,
+        messages['Split'] || 'Split',
+        { icon: F.splitIcon, iconX: 17, iconY: 4, labelY: 23, size: 12, ...sideLabel });
     }
-    // Extra side panels exist for Building/Carrier/Squad; exactly one is visible.
+    // Extra side panels exist for Building/Carrier/Squad. The base's Rally
+    // panel keeps the mobilePanel/actionButton (Move) slot too: it deploys the
+    // finished sub-units (SelectionPanelBase data 10000 -> 'deploy').
     if (kind !== 'single') {
       const ey = kind === 'building' ? 87 : 214;
       const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
       if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
+      // Draw the mobilePanel frame before the upper button: its 3px overlap
+      // would otherwise cut off the Rally label (SelectionPanelBase y+158).
+      if (side === 'rally' || side === 'move') this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
       if (side === 'auto') {
-        this.button('panel', ACTION.AUTO, 'panelSmall', o.x + 193, o.y + ey + 29, 'Auto',
-          { icon: { x: 313, y: 887, w: 30, h: 21 }, iconX: 14, iconY: 5, labelY: 26, size: 12 });
+        this.button('panel', ACTION.AUTO, 'panelSmall', o.x + 193, o.y + ey + 29,
+          messages['Auto'] || 'Auto',
+          { icon: { x: 313, y: 887, w: 30, h: 21 }, iconX: 14, iconY: 5, labelY: 26, size: 12, ...sideLabel });
       } else if (side === 'rally') {
-        this.button('panel', ACTION.RALLY, 'panelSmall', o.x + 193, o.y + ey + 29, 'Rally',
-          { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12 });
+        this.button('panel', ACTION.RALLY, 'panelSmall', o.x + 193, o.y + ey + 29,
+          messages['Rally'] || 'Rally',
+          { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12, ...sideLabel });
       }
-      if (side === 'move') {
-        this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
-        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84, 'Move',
-          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12 });
+      if (side === 'rally' || side === 'move') {
+        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
+          messages['Move'] || 'Move',
+          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
       }
     }
     if (kind === 'building') this.drawBuildingPanel(world, o);

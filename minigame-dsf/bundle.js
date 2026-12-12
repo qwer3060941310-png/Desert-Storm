@@ -2017,8 +2017,10 @@ class World {
   stepUnit(u, dt) {
     if (this.isDestroyed(u)) return;
     const t = UNIT_TYPES[u.typeId];
+    let emerged = false;
 
-    // docked units (in production or garrison) regenerate / repair; no movement
+    // docked units (in production, finished-but-still-in-base, or garrison)
+    // regenerate / repair; they only move once an order takes them out.
     if (u.hostedIn !== null) {
       const host = this.unitById(u.hostedIn);
       if (host && host.hostedAuto && u.count === 0 && u.orderMode !== 'auto') u.orderMode = 'auto';
@@ -2034,9 +2036,14 @@ class World {
         Commander.stopGuarding(u);
         const spot = this.findFreeLandNear(host ? host.x : u.x, host ? host.y : u.y, u.owner) || [u.x + 1, u.y];
         u.x = spot[0]; u.y = spot[1];
+        return;
       }
-      // production countdown is handled by the host in periodicPoint2
-      return;
+      // production countdown is handled by the host in periodicPoint2.
+      // WorldSimulator: a finished unit stays in its host (and in the building
+      // panel's slot) until the player gives it an order; only then does it
+      // emerge onto the map.
+      if (!this.emergeFromHost(u)) return;
+      emerged = true;
     }
 
     // immobile buildings: cannot move, do not auto-attack
@@ -2053,7 +2060,7 @@ class World {
     }
 
     // movement
-    if (u.guarding) this.moveToward(u, u.guardX, u.guardY, dt);
+    if (u.guarding) this.moveToward(u, u.guardX, u.guardY, dt, emerged ? 0.84 : 1);
 
     // WorldSimulator: flying units burn `progress` by this tick's step budget
     // (f11) and are destroyed when the allowance reaches zero.
@@ -2146,7 +2153,36 @@ class World {
     return !!g && Commander.canCaptureUnit(u, g);
   }
 
-  moveToward(u, tx, ty, dt) {
+  // WorldSimulator.java:416-452 (dock-and-emerge): a docked unit's position IS
+  // the (blocked) host tile, so its first step never lines up and it stays
+  // stuck inside the base. Emerge it onto the passable neighbour of the host
+  // closest to the ordered position, then let normal movement take over.
+  // Java's Unit.setPosition() also drops the unit from the host's sub-unit
+  // list, which is the building-panel slot it occupied.
+  emergeFromHost(u) {
+    if (u.hostedIn === null || u.count !== 0 || !u.guarding || u.orderMode === 'auto') return false;
+    const t = UNIT_TYPES[u.typeId];
+    if (t.speed === 0 || u.health < HEALTH_SCALE || u.salvo < t.salvo
+        || (t.flyHeight !== 0 && u.progress < t.flyHeight)) return false;
+    const host = this.unitById(u.hostedIn);
+    if (!host) return false;
+    const hx = Math.floor(host.x), hy = Math.floor(host.y);
+    let best = null, bestD = Infinity;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = hx + dx, ny = hy + dy;
+      if (!this.grid.inBoundsTile(nx, ny) || !this.grid.canDomainEnter(t.domain, nx, ny)) continue;
+      const d = (nx - u.guardX) ** 2 + (ny - u.guardY) ** 2;
+      if (d < bestD) { bestD = d; best = [nx, ny]; }
+    }
+    if (!best) return false;
+    host.subUnits = host.subUnits.filter(id => id !== u.id);
+    u.hostedIn = null;
+    u.x = best[0] + 0.5; u.y = best[1] + 0.5;
+    this.unitsByTile = null;
+    return true;
+  }
+
+  moveToward(u, tx, ty, dt, speedFactor = 1) {
     const t = UNIT_TYPES[u.typeId];
     const dx = tx - u.x, dy = ty - u.y;
     const dist2 = dx * dx + dy * dy;
@@ -2155,7 +2191,7 @@ class World {
       this.resolveArrival(u);
       return;
     }
-    let step = t.speed * dt;
+    let step = t.speed * dt * speedFactor;
     if (u.health <= 250) step *= 0.75;
     if (t.domain === Domain.Amphibian && this.grid.isAllWaterTile(Math.floor(u.x), Math.floor(u.y))) step *= 1.7;
 
@@ -2641,27 +2677,22 @@ class World {
   }
 
   periodicPoint2() {
-    // production advance + garrison healing
+    // WorldSimulator.java:820-861: production advance (garrison healing lives
+    // in stepUnit's docked branch). Only the FIRST unfinished sub-unit of each
+    // host advances per 0.2s tick - Java breaks out of the loop - so a base
+    // builds its queue one unit at a time instead of all at once.
     for (const b of this.units) {
-      if (b.hostedIn !== null) continue;
+      if (b.hostedIn !== null || this.isDestroyed(b)) continue;
       const bt = UNIT_TYPES[b.typeId];
       if (bt.speed !== 0) continue;
-      for (const sid of b.subUnits.slice()) {
+      for (const sid of b.subUnits) {
         const s = this.unitById(sid);
-        if (!s || s.count <= 0) continue;
-        s.count -= PRODUCTION_STEP;
-        if (s.count <= 0) {
-          s.count = 0;
-          // deploy out of building and leave the host's sub-unit list
-          s.hostedIn = null;
-          b.subUnits = b.subUnits.filter(id => id !== s.id);
-          const spot = this.findFreeLandNear(b.x, b.y, s.owner) || [b.x + 1, b.y];
-          s.x = spot[0]; s.y = spot[1];
-          if (b.hasMoveTarget) {
-            s.guardX = b.moveX; s.guardY = b.moveY; s.guarding = true;
-          }
-          this.emit('onConstruct', s, b);
-        }
+        if (!s || s.count <= 0 || this.isDestroyed(s)) continue;
+        s.count = Math.max(0, s.count - PRODUCTION_STEP);
+        // onUnitConstructed() only announces completion: the unit stays docked
+        // in its building-panel slot until the player orders it onto the map.
+        if (s.count === 0) this.emit('onConstruct', s, b);
+        break;
       }
     }
   }
@@ -2803,6 +2834,19 @@ class AIController {
       return t.speed === 0 && t.producedBy.length > 0;
     });
     for (const b of bases) {
+      // Produced units stay docked in the building panel until they get an
+      // order. Deploy the finished ones so the AI's slots never fill up and
+      // its production queue keeps moving.
+      const ready = b.subUnits.map(sid => w.unitById(sid))
+        .find(s => s && s.count === 0 && s.hostedIn === b.id);
+      if (ready) {
+        let target = null, bd = Infinity;
+        for (const e of enemies) {
+          const d = (e.x - b.x) ** 2 + (e.y - b.y) ** 2;
+          if (d < bd) { bd = d; target = e; }
+        }
+        w.moveUnitTo(ready.id, target ? target.x : b.x + 3, target ? target.y : b.y + 3);
+      }
       const hasQueue = b.subUnits.some(sid => {
         const s = w.unitById(sid);
         return s && s.count > 0;
@@ -2874,7 +2918,7 @@ class Renderer {
     this.offsetY = 80;
     this.selected = new Set();
     this.buildMode = null;
-    this.orderMode = null; // pending unit-panel order (attack/patrol/rally)
+    this.orderMode = null; // pending unit-panel order (attack/patrol/rally/deploy)
     this.hudBuildTypes = [];
     this._buttonRects = [];
     this._tutorialNextRect = null;
@@ -2926,8 +2970,10 @@ class Renderer {
     const player = world.player(0);
     // GameScreen keeps destroyed units in the base layer queue until their
     // EffectTimer has played out, so they can draw the destruction explosion.
+    // Docked units (queued / in production / finished inside a base) live in
+    // the building panel's slot grid, not on the map.
     const order = world.units.filter(u => (!world.isDestroyed(u) || u.effects > 0)
-      && world.isUnitVisible(player, u)).slice();
+      && u.hostedIn === null && world.isUnitVisible(player, u)).slice();
     order.sort((a, b) => {
       const la = UNIT_TYPES[a.typeId].layer, lb = UNIT_TYPES[b.typeId].layer;
       if (la !== lb) return la - lb;
@@ -3397,7 +3443,7 @@ class Renderer {
   drawSelectionMarkers(world) {
     const ctx = this.ctx;
     for (const u of world.units) {
-      if (!this.selected.has(u.id) || !u.guarding) continue;
+      if (!this.selected.has(u.id) || u.hostedIn !== null || !u.guarding) continue;
       const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
       ctx.strokeStyle = 'rgba(34,211,238,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
       ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
@@ -3417,7 +3463,7 @@ class Renderer {
       ctx.fillRect(x + tx * cell, y + ty * cell, cell + 0.5, cell + 0.5);
     }
     for (const u of world.units) {
-      if (world.isDestroyed(u)) continue;
+      if (world.isDestroyed(u) || u.hostedIn !== null) continue;
       ctx.fillStyle = u.owner >= 0 ? TEAM_COLORS[u.owner % TEAM_COLORS.length] : '#9ca3af';
       const s = UNIT_TYPES[u.typeId].speed === 0 ? 3 : 2;
       ctx.fillRect(x + u.x * cell - s / 2, y + u.y * cell - s / 2, s, s);
@@ -6244,15 +6290,27 @@ class Game {
         this.notifyTutorial('BuildGround');
         this.notifyTutorial('ClosePanel');
         return true;
-      case 'slot':
-        if (a.unitId != null) {
-          r.selected.clear(); r.selected.add(a.unitId);
-          this.notifyTutorial('SelectGround');
+      case 'slot': {
+        // BuildPanelListener: an in-production slot cancels that build, a
+        // finished slot selects the docked unit (GameScene.Build), and only a
+        // later map click moves it out of the base.
+        const sub = a.unitId != null ? w.unitById(a.unitId) : null;
+        if (sub && sub.count > 0) {
+          if (sub.count === UNIT_TYPES[sub.typeId].cost) {
+            cmd({ type: 'CancelBuildCommand', unitId: sub.id });
+          }
+          return true;
+        }
+        if (sub) {
+          r.selected.clear(); r.selected.add(sub.id);
+          r.orderMode = 'deploy';
+          hud.groupExpanded = false; hud.selectedGroup = -1;
           this.notifyTutorial('ClosePanel');
-        } else if (a.baseId != null) {
-          cmd({ type: 'CancelBuildCommand', unitId: a.baseId });
+          this.notifyTutorial('MoveMap');
+          this.notifyTutorial('SelectGround');
         }
         return true;
+      }
       case 'unitOrder': {
         const u = ids.length === 1 ? w.unitById(ids[0]) : null;
         if (a.code === 0 || a.code === 1) { r.orderMode = a.code === 1 ? 'patrol' : 'attack'; return true; }
@@ -6277,15 +6335,18 @@ class Game {
         else if (ids.length === 1) cmd({ type: 'ToggleHostedAutoCommand', unitId: ids[0] });
         return true;
       case 'deploy': {
-        // SelectionPanelBase 10000: select all non-general sub-units -> Attack.
+        // SelectionPanelBase 10000: the Move side menu selects every finished
+        // sub-unit in the base; the next map click is their deployment order.
+        // Units still in production stay in their slots (they cannot be ordered).
         const host = ids.length === 1 ? w.unitById(ids[0]) : null;
         if (host) {
           r.selected.clear();
           for (const sid of host.subUnits || []) {
             const sub = w.unitById(sid);
-            if (sub && !UNIT_TYPES[sub.typeId].isGeneral) r.selected.add(sid);
+            if (sub && sub.count === 0 && sub.hostedIn === host.id
+                && !UNIT_TYPES[sub.typeId].isGeneral) r.selected.add(sid);
           }
-          r.orderMode = 'attack';
+          if (r.selected.size > 0) r.orderMode = 'deploy';
           hud.groupExpanded = false;
         }
         return true;
@@ -6337,7 +6398,9 @@ class Game {
   selectAllMilitary() {
     this.renderer.selected.clear();
     for (const u of this.world.units) {
-      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && UNIT_TYPES[u.typeId].speed > 0) {
+      // Units still inside a base are not on the map and cannot be selected.
+      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && u.hostedIn === null
+          && UNIT_TYPES[u.typeId].speed > 0) {
         this.renderer.selected.add(u.id);
       }
     }
@@ -6511,7 +6574,7 @@ class Game {
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
       let picked = null, bd = 1.2;
       for (const u of this.world.units) {
-        if (this.world.isDestroyed(u)) continue;
+        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
         const d = Math.hypot(u.x - wx, u.y - wy);
         if (d < bd) { bd = d; picked = u; }
       }
@@ -6528,7 +6591,10 @@ class Game {
         if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
-        emit(mode === 'patrol' ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
+        // 'deploy' is GameScene.Build after picking a finished panel slot: the
+        // map click sends the docked unit out with a plain move order.
+        emit(mode === 'patrol' || mode === 'deploy'
+          ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
           : { type: 'AttackGroundCommand', unitId: ids[0], targetX: wx, targetY: wy });
       } else if (ids.length > 1) {
         emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
@@ -6554,7 +6620,7 @@ class Game {
     // pick any unit near click: own units select, enemy units are attack targets
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
-      if (this.world.isDestroyed(u)) continue;
+      if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
       const d = Math.hypot(u.x - wx, u.y - wy);
       if (d < bd) { bd = d; picked = u; }
     }
@@ -7550,7 +7616,7 @@ class Hud {
       }
     }
     for (const u of world.units) {
-      if (world.isDestroyed(u) || !world.isUnitVisible(p, u)) continue;
+      if (world.isDestroyed(u) || u.hostedIn !== null || !world.isUnitVisible(p, u)) continue;
       const [cx, cy] = this.minimapPoint(g, (u.x + 0.5) / g.w, 1 - (u.y + 0.5) / g.h);
       const own = u.owner === 0;
       const ally = u.owner >= 0 && p && world.player(u.owner) && world.player(u.owner).team === p.team;
@@ -7704,27 +7770,38 @@ class Hud {
     const u = this._panelUnit;
     const t = u ? UNIT_TYPES[u.typeId] : null;
     const grouped = !!(u && u.groupId !== null && u.groupId !== undefined);
+    // SelectionPanelBase: labels on the light panelSmall/infoPanel buttons use
+    // a dark font (Label.a(-805306368) = 0xD0000000), not the white HUD text.
+    const sideLabel = { color: COLORS.black };
     if (grouped) {
       this.region(F.infoPanel, o.x + 181, o.y + 107);
-      this.button('panel', ACTION.SPLIT, 'panelSmall', o.x + 193, o.y + 120, 'Split',
-        { icon: F.splitIcon, iconX: 17, iconY: 4, labelY: 23, size: 12 });
+      this.button('panel', ACTION.SPLIT, 'panelSmall', o.x + 193, o.y + 120,
+        messages['Split'] || 'Split',
+        { icon: F.splitIcon, iconX: 17, iconY: 4, labelY: 23, size: 12, ...sideLabel });
     }
-    // Extra side panels exist for Building/Carrier/Squad; exactly one is visible.
+    // Extra side panels exist for Building/Carrier/Squad. The base's Rally
+    // panel keeps the mobilePanel/actionButton (Move) slot too: it deploys the
+    // finished sub-units (SelectionPanelBase data 10000 -> 'deploy').
     if (kind !== 'single') {
       const ey = kind === 'building' ? 87 : 214;
       const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
       if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
+      // Draw the mobilePanel frame before the upper button: its 3px overlap
+      // would otherwise cut off the Rally label (SelectionPanelBase y+158).
+      if (side === 'rally' || side === 'move') this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
       if (side === 'auto') {
-        this.button('panel', ACTION.AUTO, 'panelSmall', o.x + 193, o.y + ey + 29, 'Auto',
-          { icon: { x: 313, y: 887, w: 30, h: 21 }, iconX: 14, iconY: 5, labelY: 26, size: 12 });
+        this.button('panel', ACTION.AUTO, 'panelSmall', o.x + 193, o.y + ey + 29,
+          messages['Auto'] || 'Auto',
+          { icon: { x: 313, y: 887, w: 30, h: 21 }, iconX: 14, iconY: 5, labelY: 26, size: 12, ...sideLabel });
       } else if (side === 'rally') {
-        this.button('panel', ACTION.RALLY, 'panelSmall', o.x + 193, o.y + ey + 29, 'Rally',
-          { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12 });
+        this.button('panel', ACTION.RALLY, 'panelSmall', o.x + 193, o.y + ey + 29,
+          messages['Rally'] || 'Rally',
+          { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12, ...sideLabel });
       }
-      if (side === 'move') {
-        this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
-        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84, 'Move',
-          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12 });
+      if (side === 'rally' || side === 'move') {
+        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
+          messages['Move'] || 'Move',
+          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
       }
     }
     if (kind === 'building') this.drawBuildingPanel(world, o);

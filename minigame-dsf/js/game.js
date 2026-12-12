@@ -413,15 +413,27 @@ class Game {
         this.notifyTutorial('BuildGround');
         this.notifyTutorial('ClosePanel');
         return true;
-      case 'slot':
-        if (a.unitId != null) {
-          r.selected.clear(); r.selected.add(a.unitId);
-          this.notifyTutorial('SelectGround');
+      case 'slot': {
+        // BuildPanelListener: an in-production slot cancels that build, a
+        // finished slot selects the docked unit (GameScene.Build), and only a
+        // later map click moves it out of the base.
+        const sub = a.unitId != null ? w.unitById(a.unitId) : null;
+        if (sub && sub.count > 0) {
+          if (sub.count === UNIT_TYPES[sub.typeId].cost) {
+            cmd({ type: 'CancelBuildCommand', unitId: sub.id });
+          }
+          return true;
+        }
+        if (sub) {
+          r.selected.clear(); r.selected.add(sub.id);
+          r.orderMode = 'deploy';
+          hud.groupExpanded = false; hud.selectedGroup = -1;
           this.notifyTutorial('ClosePanel');
-        } else if (a.baseId != null) {
-          cmd({ type: 'CancelBuildCommand', unitId: a.baseId });
+          this.notifyTutorial('MoveMap');
+          this.notifyTutorial('SelectGround');
         }
         return true;
+      }
       case 'unitOrder': {
         const u = ids.length === 1 ? w.unitById(ids[0]) : null;
         if (a.code === 0 || a.code === 1) { r.orderMode = a.code === 1 ? 'patrol' : 'attack'; return true; }
@@ -446,15 +458,18 @@ class Game {
         else if (ids.length === 1) cmd({ type: 'ToggleHostedAutoCommand', unitId: ids[0] });
         return true;
       case 'deploy': {
-        // SelectionPanelBase 10000: select all non-general sub-units -> Attack.
+        // SelectionPanelBase 10000: the Move side menu selects every finished
+        // sub-unit in the base; the next map click is their deployment order.
+        // Units still in production stay in their slots (they cannot be ordered).
         const host = ids.length === 1 ? w.unitById(ids[0]) : null;
         if (host) {
           r.selected.clear();
           for (const sid of host.subUnits || []) {
             const sub = w.unitById(sid);
-            if (sub && !UNIT_TYPES[sub.typeId].isGeneral) r.selected.add(sid);
+            if (sub && sub.count === 0 && sub.hostedIn === host.id
+                && !UNIT_TYPES[sub.typeId].isGeneral) r.selected.add(sid);
           }
-          r.orderMode = 'attack';
+          if (r.selected.size > 0) r.orderMode = 'deploy';
           hud.groupExpanded = false;
         }
         return true;
@@ -506,7 +521,9 @@ class Game {
   selectAllMilitary() {
     this.renderer.selected.clear();
     for (const u of this.world.units) {
-      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && UNIT_TYPES[u.typeId].speed > 0) {
+      // Units still inside a base are not on the map and cannot be selected.
+      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && u.hostedIn === null
+          && UNIT_TYPES[u.typeId].speed > 0) {
         this.renderer.selected.add(u.id);
       }
     }
@@ -680,7 +697,7 @@ class Game {
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
       let picked = null, bd = 1.2;
       for (const u of this.world.units) {
-        if (this.world.isDestroyed(u)) continue;
+        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
         const d = Math.hypot(u.x - wx, u.y - wy);
         if (d < bd) { bd = d; picked = u; }
       }
@@ -697,7 +714,10 @@ class Game {
         if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
-        emit(mode === 'patrol' ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
+        // 'deploy' is GameScene.Build after picking a finished panel slot: the
+        // map click sends the docked unit out with a plain move order.
+        emit(mode === 'patrol' || mode === 'deploy'
+          ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
           : { type: 'AttackGroundCommand', unitId: ids[0], targetX: wx, targetY: wy });
       } else if (ids.length > 1) {
         emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
@@ -723,7 +743,7 @@ class Game {
     // pick any unit near click: own units select, enemy units are attack targets
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
-      if (this.world.isDestroyed(u)) continue;
+      if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
       const d = Math.hypot(u.x - wx, u.y - wy);
       if (d < bd) { bd = d; picked = u; }
     }

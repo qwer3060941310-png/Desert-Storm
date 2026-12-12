@@ -48,6 +48,19 @@ class AIController {
       return t.speed === 0 && t.producedBy.length > 0;
     });
     for (const b of bases) {
+      // Produced units stay docked in the building panel until they get an
+      // order. Deploy the finished ones so the AI's slots never fill up and
+      // its production queue keeps moving.
+      const ready = b.subUnits.map(sid => w.unitById(sid))
+        .find(s => s && s.count === 0 && s.hostedIn === b.id);
+      if (ready) {
+        let target = null, bd = Infinity;
+        for (const e of enemies) {
+          const d = (e.x - b.x) ** 2 + (e.y - b.y) ** 2;
+          if (d < bd) { bd = d; target = e; }
+        }
+        w.moveUnitTo(ready.id, target ? target.x : b.x + 3, target ? target.y : b.y + 3);
+      }
       const hasQueue = b.subUnits.some(sid => {
         const s = w.unitById(sid);
         return s && s.count > 0;

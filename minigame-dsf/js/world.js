@@ -279,8 +279,10 @@ class World {
   stepUnit(u, dt) {
     if (this.isDestroyed(u)) return;
     const t = UNIT_TYPES[u.typeId];
+    let emerged = false;
 
-    // docked units (in production or garrison) regenerate / repair; no movement
+    // docked units (in production, finished-but-still-in-base, or garrison)
+    // regenerate / repair; they only move once an order takes them out.
     if (u.hostedIn !== null) {
       const host = this.unitById(u.hostedIn);
       if (host && host.hostedAuto && u.count === 0 && u.orderMode !== 'auto') u.orderMode = 'auto';
@@ -296,9 +298,14 @@ class World {
         Commander.stopGuarding(u);
         const spot = this.findFreeLandNear(host ? host.x : u.x, host ? host.y : u.y, u.owner) || [u.x + 1, u.y];
         u.x = spot[0]; u.y = spot[1];
+        return;
       }
-      // production countdown is handled by the host in periodicPoint2
-      return;
+      // production countdown is handled by the host in periodicPoint2.
+      // WorldSimulator: a finished unit stays in its host (and in the building
+      // panel's slot) until the player gives it an order; only then does it
+      // emerge onto the map.
+      if (!this.emergeFromHost(u)) return;
+      emerged = true;
     }
 
     // immobile buildings: cannot move, do not auto-attack
@@ -315,7 +322,7 @@ class World {
     }
 
     // movement
-    if (u.guarding) this.moveToward(u, u.guardX, u.guardY, dt);
+    if (u.guarding) this.moveToward(u, u.guardX, u.guardY, dt, emerged ? 0.84 : 1);
 
     // WorldSimulator: flying units burn `progress` by this tick's step budget
     // (f11) and are destroyed when the allowance reaches zero.
@@ -408,7 +415,36 @@ class World {
     return !!g && Commander.canCaptureUnit(u, g);
   }
 
-  moveToward(u, tx, ty, dt) {
+  // WorldSimulator.java:416-452 (dock-and-emerge): a docked unit's position IS
+  // the (blocked) host tile, so its first step never lines up and it stays
+  // stuck inside the base. Emerge it onto the passable neighbour of the host
+  // closest to the ordered position, then let normal movement take over.
+  // Java's Unit.setPosition() also drops the unit from the host's sub-unit
+  // list, which is the building-panel slot it occupied.
+  emergeFromHost(u) {
+    if (u.hostedIn === null || u.count !== 0 || !u.guarding || u.orderMode === 'auto') return false;
+    const t = UNIT_TYPES[u.typeId];
+    if (t.speed === 0 || u.health < HEALTH_SCALE || u.salvo < t.salvo
+        || (t.flyHeight !== 0 && u.progress < t.flyHeight)) return false;
+    const host = this.unitById(u.hostedIn);
+    if (!host) return false;
+    const hx = Math.floor(host.x), hy = Math.floor(host.y);
+    let best = null, bestD = Infinity;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = hx + dx, ny = hy + dy;
+      if (!this.grid.inBoundsTile(nx, ny) || !this.grid.canDomainEnter(t.domain, nx, ny)) continue;
+      const d = (nx - u.guardX) ** 2 + (ny - u.guardY) ** 2;
+      if (d < bestD) { bestD = d; best = [nx, ny]; }
+    }
+    if (!best) return false;
+    host.subUnits = host.subUnits.filter(id => id !== u.id);
+    u.hostedIn = null;
+    u.x = best[0] + 0.5; u.y = best[1] + 0.5;
+    this.unitsByTile = null;
+    return true;
+  }
+
+  moveToward(u, tx, ty, dt, speedFactor = 1) {
     const t = UNIT_TYPES[u.typeId];
     const dx = tx - u.x, dy = ty - u.y;
     const dist2 = dx * dx + dy * dy;
@@ -417,7 +453,7 @@ class World {
       this.resolveArrival(u);
       return;
     }
-    let step = t.speed * dt;
+    let step = t.speed * dt * speedFactor;
     if (u.health <= 250) step *= 0.75;
     if (t.domain === Domain.Amphibian && this.grid.isAllWaterTile(Math.floor(u.x), Math.floor(u.y))) step *= 1.7;
 
@@ -903,27 +939,22 @@ class World {
   }
 
   periodicPoint2() {
-    // production advance + garrison healing
+    // WorldSimulator.java:820-861: production advance (garrison healing lives
+    // in stepUnit's docked branch). Only the FIRST unfinished sub-unit of each
+    // host advances per 0.2s tick - Java breaks out of the loop - so a base
+    // builds its queue one unit at a time instead of all at once.
     for (const b of this.units) {
-      if (b.hostedIn !== null) continue;
+      if (b.hostedIn !== null || this.isDestroyed(b)) continue;
       const bt = UNIT_TYPES[b.typeId];
       if (bt.speed !== 0) continue;
-      for (const sid of b.subUnits.slice()) {
+      for (const sid of b.subUnits) {
         const s = this.unitById(sid);
-        if (!s || s.count <= 0) continue;
-        s.count -= PRODUCTION_STEP;
-        if (s.count <= 0) {
-          s.count = 0;
-          // deploy out of building and leave the host's sub-unit list
-          s.hostedIn = null;
-          b.subUnits = b.subUnits.filter(id => id !== s.id);
-          const spot = this.findFreeLandNear(b.x, b.y, s.owner) || [b.x + 1, b.y];
-          s.x = spot[0]; s.y = spot[1];
-          if (b.hasMoveTarget) {
-            s.guardX = b.moveX; s.guardY = b.moveY; s.guarding = true;
-          }
-          this.emit('onConstruct', s, b);
-        }
+        if (!s || s.count <= 0 || this.isDestroyed(s)) continue;
+        s.count = Math.max(0, s.count - PRODUCTION_STEP);
+        // onUnitConstructed() only announces completion: the unit stays docked
+        // in its building-panel slot until the player orders it onto the map.
+        if (s.count === 0) this.emit('onConstruct', s, b);
+        break;
       }
     }
   }

@@ -47,7 +47,7 @@ class Renderer {
     this.offsetY = 80;
     this.selected = new Set();
     this.buildMode = null;
-    this.orderMode = null; // pending unit-panel order (attack/patrol/rally)
+    this.orderMode = null; // pending unit-panel order (attack/patrol/rally/deploy)
     this.hudBuildTypes = [];
     this._buttonRects = [];
     this._tutorialNextRect = null;
@@ -99,8 +99,10 @@ class Renderer {
     const player = world.player(0);
     // GameScreen keeps destroyed units in the base layer queue until their
     // EffectTimer has played out, so they can draw the destruction explosion.
+    // Docked units (queued / in production / finished inside a base) live in
+    // the building panel's slot grid, not on the map.
     const order = world.units.filter(u => (!world.isDestroyed(u) || u.effects > 0)
-      && world.isUnitVisible(player, u)).slice();
+      && u.hostedIn === null && world.isUnitVisible(player, u)).slice();
     order.sort((a, b) => {
       const la = UNIT_TYPES[a.typeId].layer, lb = UNIT_TYPES[b.typeId].layer;
       if (la !== lb) return la - lb;
@@ -570,7 +572,7 @@ class Renderer {
   drawSelectionMarkers(world) {
     const ctx = this.ctx;
     for (const u of world.units) {
-      if (!this.selected.has(u.id) || !u.guarding) continue;
+      if (!this.selected.has(u.id) || u.hostedIn !== null || !u.guarding) continue;
       const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
       ctx.strokeStyle = 'rgba(34,211,238,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
       ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
@@ -590,7 +592,7 @@ class Renderer {
       ctx.fillRect(x + tx * cell, y + ty * cell, cell + 0.5, cell + 0.5);
     }
     for (const u of world.units) {
-      if (world.isDestroyed(u)) continue;
+      if (world.isDestroyed(u) || u.hostedIn !== null) continue;
       ctx.fillStyle = u.owner >= 0 ? TEAM_COLORS[u.owner % TEAM_COLORS.length] : '#9ca3af';
       const s = UNIT_TYPES[u.typeId].speed === 0 ? 3 : 2;
       ctx.fillRect(x + u.x * cell - s / 2, y + u.y * cell - s / 2, s, s);
