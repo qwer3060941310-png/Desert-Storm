@@ -77,4 +77,47 @@ console.log('docked units', w.units.filter(u => u.hostedIn !== null).length);
 console.log('gameOver', w.gameOver);
 assert.strictEqual(w.tick, 1800, '60 seconds at 30Hz must be 1800 ticks');
 assert.ok(Math.abs(w.time - 60) < 0.01, 'world time must be 60 seconds');
-console.log('SIM_OK ticks', w.tick, 'time', w.time.toFixed(1), 'sequentialBuild dockedOnFinish deployOnOrder');
+
+// WorldSimulator.java:747-767: with a rally point, EVERY finished unit in the
+// base is ordered out to a spread position around the marker on the auto
+// rotation, without any panel click.
+{
+  const rw = new World(map);
+  const rbase = rw.units.find(u => u.owner === 0 && u.typeId === ID.BASE_STATION);
+  rw.player(0).resources = 5000;
+  assert.strictEqual(rw.setRallyPoint(rbase.id, 8.5, 4.5), true, 'rally point can be set on the map');
+  const rids = [0, 1, 2].map(() => rw.buildUnit(rbase.id, ID.HUMVEE));
+  assert.ok(rids.every(id => id > 0), 'three units queued at the base');
+  for (let i = 0; i < 600; i++) rw.step();
+  const runits = rids.map(id => rw.unitById(id));
+  assert.ok(runits.every(u => u.count === 0), 'all queued units finish production');
+  assert.ok(runits.every(u => u.hostedIn === null), 'rally point deploys every finished unit');
+  assert.ok(runits.every(u => u.guarding), 'deployed units are heading for the marker');
+  assert.ok(runits.every(u => Math.hypot(u.guardX - 8.5, u.guardY - 4.5) <= 1.6),
+    'orders use the original RALLY_SPREADS offsets around the flag');
+  assert.strictEqual(rbase.subUnits.length, 0, 'rally deployment empties the panel slots');
+  assert.strictEqual(rbase.rallySpreadIndex, 3, 'one spread slot per produced unit');
+  for (let i = 0; i < 1200; i++) rw.step();
+  assert.ok(runits.every(u => u.hostedIn === null && !u.rallyAuto),
+    'rally arrivals stay on the map instead of re-docking into the base');
+  assert.strictEqual(rbase.rallySpreadIndex, 3, 'no deploy/re-dock loop');
+}
+
+// Setting the rally point after the units are already finished also picks up
+// every docked unit (same rotation, no manual slot selection).
+{
+  const rw = new World(map);
+  const rbase = rw.units.find(u => u.owner === 0 && u.typeId === ID.BASE_STATION);
+  rw.player(0).resources = 5000;
+  const rids = [0, 1].map(() => rw.buildUnit(rbase.id, ID.HUMVEE));
+  for (let i = 0; i < 400; i++) rw.step();
+  assert.ok(rids.every(id => rw.unitById(id).hostedIn === rbase.id),
+    'without a rally point finished units stay in their slots');
+  assert.strictEqual(rw.setRallyPoint(rbase.id, 8.5, 4.5), true);
+  for (let i = 0; i < 40; i++) rw.step();
+  assert.ok(rids.every(id => rw.unitById(id).hostedIn === null),
+    'a later rally point still deploys all finished units');
+  assert.strictEqual(rbase.subUnits.length, 0);
+}
+
+console.log('SIM_OK ticks', w.tick, 'time', w.time.toFixed(1), 'sequentialBuild dockedOnFinish deployOnOrder rallyAutoDeploy');

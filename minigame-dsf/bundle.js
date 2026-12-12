@@ -1757,6 +1757,15 @@ const ROTATION_MASK = 31;          // (unit.id & 31) == (turn & 31) firing rotat
 const FACING_ARC = Math.PI / 4;    // requiresFacingTarget opening arc
 const GUARD_BRAKE = 0.5;           // stop at rangeInTiles - 0.5 tiles
 
+// WorldSimulator.java:64/RALLY_SPREADS: {radius, angle} offsets around a
+// building's move target, handed out in rotation so a rally point does not
+// stack every produced unit on the same tile.
+const RALLY_SPREADS = [
+  [0.4, Math.PI / 4], [0.4, 5 * Math.PI / 4], [0.4, 3 * Math.PI / 4], [0.4, 7 * Math.PI / 4],
+  [1.2, 0], [1.2, Math.PI], [1.2, Math.PI / 2], [1.2, 3 * Math.PI / 2],
+  [1.2, Math.PI / 4], [1.2, 5 * Math.PI / 4], [1.2, 3 * Math.PI / 4], [1.2, 7 * Math.PI / 4],
+];
+
 // FogOfWar.java: two corner grids; tile visibility is the OR of four corners.
 class FogOfWar {
   constructor(width, height) {
@@ -1892,7 +1901,8 @@ class World {
       orderMode: 'guard', // guard | rally | repair | auto
       guardX: x, guardY: y, guarding: false, guardUnitId: null,
       rally: null, // {unitId|null, x, y}
-      hasMoveTarget: false, moveX: 0, moveY: 0, // building rally point for produced units
+      hasMoveTarget: false, moveX: 0, moveY: 0, rallySpreadIndex: 0, // building rally point for produced units
+      rallyAuto: false, rallyHostId: null, // unit is moving out on an automatic rally order
       readyTime: 0, salvo: t.salvo,
       rank: 0, kills: 0,
       hostedIn: null, subUnits: [], hostedAuto: false, groupId: null,
@@ -2099,6 +2109,35 @@ class World {
       }
     }
     this.autoAcquire(u);
+    // WorldSimulator.java:747-767 lives in the same id-based rotation: a
+    // finished unit parked in a producer with a rally point gets its order.
+    this.rallyDeploy(u);
+  }
+
+  // WorldSimulator.java:747-767: every finished, idle, docked unit of a host
+  // with a move target is ordered to a spread position around the marker.
+  // Calling Commander.guardPosition() is what makes emergeFromHost() take it
+  // out of the base on the next step, so all produced units head for the flag.
+  rallyDeploy(u) {
+    if (u.hostedIn === null || this.isDestroyed(u) || u.count !== 0 || u.guarding
+        || u.rallyAuto || u.orderMode === 'auto') return;
+    const host = this.unitById(u.hostedIn);
+    if (!host || !host.hasMoveTarget || this.isDestroyed(host)) return;
+    const t = UNIT_TYPES[u.typeId];
+    if (t.speed === 0 || u.health < HEALTH_SCALE
+        || (t.flyHeight !== 0 && u.progress < t.flyHeight)) return;
+    const spread = RALLY_SPREADS[(host.rallySpreadIndex || 0) % RALLY_SPREADS.length];
+    host.rallySpreadIndex = (host.rallySpreadIndex || 0) + 1;
+    const radius = spread[0] * (t.domain === Domain.Ground ? 1 : 1.3);
+    let px = host.moveX + radius * Math.cos(spread[1]);
+    let py = host.moveY + radius * Math.sin(spread[1]);
+    if (!this.grid.inBoundsTile(Math.floor(px), Math.floor(py))
+        || !this.hasPathToPosition(u, px, py)) {
+      px = host.moveX; py = host.moveY;
+    }
+    Commander.guardPosition(u, px, py);
+    u.rallyAuto = true;
+    u.rallyHostId = host.id;
   }
 
   // WorldSimulator.java:689-733: auto units docked inside a host scan for
@@ -2303,9 +2342,15 @@ class World {
   resolveArrival(u) {
     // capture enemy capturable building / embark into friendly transport, closest nearby
     const t = UNIT_TYPES[u.typeId];
+    // An automatic rally arrival must not re-dock into the producing base when
+    // the marker is close to it, or the unit would be sent out over and over.
+    const autoRally = u.rallyAuto === true;
+    const rallyHost = u.rallyHostId;
+    u.rallyAuto = false;
+    u.rallyHostId = null;
     let target = null, bd = ARRIVE_D2 * 4;
     for (const o of this.units) {
-      if (o === u || this.isDestroyed(o)) continue;
+      if (o === u || this.isDestroyed(o) || (autoRally && o.id === rallyHost)) continue;
       const ot = UNIT_TYPES[o.typeId];
       const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
       if (d2 >= bd) continue;
@@ -2587,6 +2632,8 @@ class World {
     u.guardUnitId = null;
     u.rally = null;
     u.hasMoveTarget = false;
+    u.rallyAuto = false;
+    u.rallyHostId = null;
     u.hostedAuto = false;
     // general death: eliminate all units of that player; release capturable buildings
     if (t.isGeneral && u.owner >= 0) {

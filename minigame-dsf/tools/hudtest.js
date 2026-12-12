@@ -766,4 +766,18 @@ assert.ok(!base.subUnits.includes(finished.id), 'deployed unit frees its panel s
 game.world.applyCommand = originalApply;
 game.renderer.selected.clear();
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy');
+// --- Rally point: finished units automatically march to the marker ---
+game.world.player(0).resources = 5000;
+assert.strictEqual(game.world.applyCommand({ playerId: 0, type: 'SetRallyPointCommand',
+  unitId: base.id, rallyX: 8.5, rallyY: 4.5 }), true);
+assert.strictEqual(game.handleHudAction({ type: 'build', typeId: slotBuildType, baseId: base.id }), true);
+assert.strictEqual(game.handleHudAction({ type: 'build', typeId: slotBuildType, baseId: base.id }), true);
+const rallyUnits = base.subUnits.slice().map(id => game.world.unitById(id));
+for (let i = 0; i < 600; i++) game.world.step();
+assert.ok(rallyUnits.every(u => u.hostedIn === null), 'rally point auto-deploys every finished unit');
+assert.ok(rallyUnits.every(u => u.guarding), 'auto-deployed units head for the marker');
+assert.strictEqual(base.subUnits.length, 0, 'rally deployment empties the panel slots');
+assert.ok(rallyUnits.every(u => Math.hypot(u.guardX - 8.5, u.guardY - 4.5) <= 1.6),
+  'rally orders use the spread offsets around the flag');
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy rallyAutoDeploy');
