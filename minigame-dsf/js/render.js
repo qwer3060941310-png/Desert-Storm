@@ -745,6 +745,38 @@ class Renderer {
     ctx.strokeStyle = '#fc0024'; ctx.lineWidth = 2; ctx.stroke();
   }
 
+  // GameScreen.render():2471-2498 draws a SECOND destination marker for every
+  // selected unit with a guard position: an 80x64 strip at UV
+  // ((bl ? 480 : 0) + n*80, 768), six frames at 120ms, blitted at (s-41, sy-72).
+  // It is a column of orange downward chevrons pointing at the red ring above.
+  // The shipped tropical atlas has submarine art at that UV (the original
+  // Desert atlas is not bundled), so reproduce the intended chevrons with
+  // Canvas 2D -- the same procedural fallback drawClickMarker() uses -- while
+  // keeping the original footprint (80x64 at s-41/sy-72), colour and timing.
+  drawGuardChevrons(sx, sy, z, frame) {
+    const ctx = this.ctx;
+    const x = sx - 41 * z;          // original sprite top-left
+    const y = sy - 72 * z;
+    const w = 80 * z, h = 64 * z;
+    const phase = (frame % 6) / 6;  // six frames flow toward the target
+    ctx.save();
+    ctx.fillStyle = '#f16213';
+    const widths = [27, 23, 19];
+    for (let i = 0; i < widths.length; i++) {
+      const hw = widths[i] * 0.5 * z;
+      const hh = 14 * z;
+      const cx = x + w / 2;
+      const cy = y + (4 + i * 17 + phase * 8) * z;
+      ctx.beginPath();
+      ctx.moveTo(cx - hw, cy - hh / 2);
+      ctx.lineTo(cx + hw, cy - hh / 2);
+      ctx.lineTo(cx, cy + hh / 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // GameScreen.drawUnitSelectionAndOrders(): the rally point of a selected
   // building is marked with the rotating arrow sprite - eight frames of 64x32
   // played every 60 ms.
@@ -814,6 +846,7 @@ class Renderer {
     const n = Math.floor(this.gameTimeMillis / 160) % 6;
     const ring = n < 4 ? n : 6 - n;
     const arrows = Math.floor(this.gameTimeMillis / 60) % 8;
+    const chevrons = Math.floor(this.gameTimeMillis / 120) % 6;
     for (const id of this.selected) {
       const u = world.unitById(id);
       if (!u || world.isDestroyed(u) || u.hostedIn !== null) continue;
@@ -823,6 +856,7 @@ class Renderer {
       if (u.guarding && u.guardUnitId === null
         && (Math.abs(u.guardX - u.x) >= 0.05 || Math.abs(u.guardY - u.y) >= 0.05)) {
         const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
+        this.drawGuardChevrons(sx, sy, z, chevrons);
         this.drawGuardPositionRing(sx, sy, z, ring);
       }
       if (u.hasMoveTarget) {

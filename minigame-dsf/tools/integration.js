@@ -293,6 +293,55 @@ for (let i = 0; i < 8; i++) {
 }
 assert.ok(seenFrames.size > 1, 'the destination marker animates over the atlas frames');
 
+// GameScreen.render():2471-2498 overlays a second destination marker on every
+// selected unit walking to a guard position: a column of orange downward
+// chevrons at atlas (n*80, 768), six frames every 120ms, drawn 72 world pixels
+// ABOVE the red ring. The shipping tropical atlas has submarines at that UV so
+// the renderer reproduces the chevrons procedurally; assert the same footprint
+// (80x64 at destX-41/destY-72), the selection gate and the animation are kept.
+const chevronCalls = [];
+const realChevrons = game.renderer.drawGuardChevrons.bind(game.renderer);
+game.renderer.drawGuardChevrons = (sx, sy, z, frame) => {
+  chevronCalls.push({ sx, sy, z, frame });
+  return realChevrons(sx, sy, z, frame);
+};
+const destScreen = game.renderer.worldToScreen(tank.guardX, tank.guardY);
+const destZ = game.renderer.scale / 128;
+// Capture the orange triangles the renderer emits so the footprint can be
+// checked even though that offset lives inside drawGuardChevrons().
+const triPoints = [];
+const realMoveTo = ctxStub.moveTo, realLineTo = ctxStub.lineTo, realFill = ctxStub.fill;
+ctxStub.moveTo = (x, y) => { if (ctxStub.fillStyle === '#f16213') triPoints.push({ x, y }); };
+ctxStub.lineTo = (x, y) => { if (ctxStub.fillStyle === '#f16213') triPoints.push({ x, y }); };
+ctxStub.fill = () => {};
+chevronCalls.length = 0;
+redraw();
+ctxStub.moveTo = realMoveTo; ctxStub.lineTo = realLineTo; ctxStub.fill = realFill;
+assert.strictEqual(chevronCalls.length, 1, 'the selected mover draws one chevron strip');
+assert.ok(Math.abs(chevronCalls[0].sx - destScreen[0]) < 0.01
+  && Math.abs(chevronCalls[0].sy - destScreen[1]) < 0.01,
+  'the chevron strip is centred on the destination, like the original marker');
+// Three downward triangles (9 path points), centred (destX) and drawn above
+// the destination (the original 80x64 sprite at destX-41 / destY-72).
+assert.strictEqual(triPoints.length, 9, 'the chevron strip draws three triangles');
+const centreX = (Math.min(...triPoints.map(p => p.x)) + Math.max(...triPoints.map(p => p.x))) / 2;
+const maxY = Math.max(...triPoints.map(p => p.y));
+assert.ok(Math.abs(centreX - (destScreen[0] - 1 * destZ)) < 0.5 && maxY < destScreen[1],
+  'the chevrons sit above the red ring, centred on the destination');
+game.renderer.selected.clear();
+chevronCalls.length = 0;
+redraw();
+assert.strictEqual(chevronCalls.length, 0, 'unselected units draw no chevrons');
+game.renderer.selected = new Set([tank.id]);
+const seenChevrons = new Set();
+for (let i = 0; i < 8; i++) {
+  game.renderer.gameTimeMillis += 120;
+  chevronCalls.length = 0;
+  redraw();
+  if (chevronCalls[0]) seenChevrons.add(chevronCalls[0].frame);
+}
+assert.ok(seenChevrons.size > 1, 'the chevron marker animates over six frames');
+
 // The rally point of a selected building shows the rotating arrow sprite of
 // the original atlas: eight frames of 64x32 played every 60 ms.
 const rallyTile = landNear(9, 9) || landNear(10, 11);
