@@ -3170,6 +3170,12 @@ class Renderer {
     } else {
       this.drawTerrain(world);
     }
+    // GameScreen.render():2326-2336 emits the selection rings and order marks
+    // before the base layer queue (:2347, drawSite at :2349). Painting them
+    // before drawSites() leaves mountains/trees and buildings covering the
+    // decal instead of a white ellipse covering the nearby art.
+    this.drawSelectionRings(world);
+    this.drawSelectionMarkers(world);
     this.drawSites(world);
     // Re-acquire the layer: getLayerCanvas() clears it, otherwise the fog blit
     // would paint the terrain over the sites that were just drawn.
@@ -3201,20 +3207,15 @@ class Renderer {
     };
     drawLayer(Layer.Under);
     this.drawVolleys(world, player, true);
-    // GameScreen.render():2326-2336 emits the selection rings and order marks
-    // before the base layer queue (:2347). Painting them under the sprites
-    // leaves only the visible halo around a selected building instead of a
-    // white ellipse covering it. Mobile units use the same pass.
-    this.drawSelectionRings(world);
-    this.drawSelectionMarkers(world);
     drawLayer(Layer.Base);
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
-    // These are UI decals, not ground rings: paint them over the sprites so a
-    // tap on a unit always leaves a visible mark, and so the original 0.2s
-    // invalid-click marker stays legible on top of the building it targeted.
+    // These are UI decals, not ground rings: paint them over the sprites so
+    // the original 0.2s invalid-click marker stays legible on top of the
+    // building it targeted. Selected own units/buildings get the ONE original
+    // atlas ring from drawSelectionRings() -- no extra procedural ellipse here.
     this.drawClickMarker(world);
-    this.drawSelectionIndicators(world);
+    this.drawTargetIndicator(world);
 
     if (this.hud) this.hud.draw(world);
     else {
@@ -3904,16 +3905,18 @@ class Renderer {
     ctx.restore();
   }
 
-  // The atlas selection rings are ground decals and can be hidden by tall
-  // sprites. Draw a small, unmistakable on-top marker for a tapped unit so both
-  // own mobile units and enemy/neutral targets give immediate visual feedback.
-  drawSelectionIndicators(world) {
+  // Tapped enemy/neutral units get a red on-top mark for immediate feedback.
+  // Selected own units do NOT: the original draws only ONE selection ring (the
+  // atlas decal in drawSelectionRings()), so adding a second procedural ellipse
+  // + caret here made selected mobiles and buildings show two circles at once.
+  drawTargetIndicator(world) {
     const ctx = this.ctx;
     const z = this.scale / BASE_TILE;
     const player = world.player(0);
-    const mark = (u, color) => {
-      if (!u || world.isDestroyed(u) || u.hostedIn !== null) return;
-      if (player && !world.isUnitVisible(player, u)) return;
+    for (const id of this.targeted) {
+      const u = world.unitById(id);
+      if (!u || world.isDestroyed(u) || u.hostedIn !== null) continue;
+      if (player && !world.isUnitVisible(player, u)) continue;
       const [sx, sy] = this.worldToScreen(u.x, u.y);
       const t = UNIT_TYPES[u.typeId];
       const rx = (t.speed === 0 ? 44 : 26 + t.size * 26) * z;
@@ -3921,7 +3924,7 @@ class Renderer {
       ctx.save();
       ctx.beginPath();
       ctx.ellipse(sx, sy + 2 * z, rx, ry, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
+      ctx.strokeStyle = '#ff5a4d';
       ctx.lineWidth = Math.max(2, 2.5 * z);
       ctx.stroke();
       const top = sy - (t.speed === 0 ? 70 : 30 + t.size * 26) * z;
@@ -3930,12 +3933,10 @@ class Renderer {
       ctx.lineTo(sx - 6 * z, top);
       ctx.lineTo(sx + 6 * z, top);
       ctx.closePath();
-      ctx.fillStyle = color;
+      ctx.fillStyle = '#ff5a4d';
       ctx.fill();
       ctx.restore();
-    };
-    for (const id of this.selected) mark(world.unitById(id), '#ffffff');
-    for (const id of this.targeted) mark(world.unitById(id), '#ff5a4d');
+    }
   }
 
   drawMinimap(world) { this.drawMinimapSprites(world); }
@@ -7534,9 +7535,6 @@ class Game {
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.closeSelectionAfterOrder();
-      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
-        this.renderer.targeted.add(picked.id);
-      }
       return;
     }
 
@@ -7579,17 +7577,11 @@ class Game {
         if (ids.length === 1) frame.unitId = ids[0];
         else frame.unitIds = ids;
         this.world.applyCommand(frame);
-        this.renderer.targeted.clear();
-        this.renderer.targeted.add(picked.id);
         this.notifyTutorial('MoveGroundToEnemyFixed');
         this.notifyTutorial('MoveGroundToMobileHost');
         this.notifyTutorial('MoveMobileHost');
       } else {
         this.markInvalidClick(picked, sx, sy);
-        if (targetable) {
-          this.renderer.targeted.clear();
-          this.renderer.targeted.add(picked.id);
-        }
       }
       this.renderer.hovered.clear();
       return;

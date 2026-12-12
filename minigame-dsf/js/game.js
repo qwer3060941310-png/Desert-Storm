@@ -960,9 +960,6 @@ class Game {
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
       this.closeSelectionAfterOrder();
-      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
-        this.renderer.targeted.add(picked.id);
-      }
       return;
     }
 
@@ -1005,17 +1002,11 @@ class Game {
         if (ids.length === 1) frame.unitId = ids[0];
         else frame.unitIds = ids;
         this.world.applyCommand(frame);
-        this.renderer.targeted.clear();
-        this.renderer.targeted.add(picked.id);
         this.notifyTutorial('MoveGroundToEnemyFixed');
         this.notifyTutorial('MoveGroundToMobileHost');
         this.notifyTutorial('MoveMobileHost');
       } else {
         this.markInvalidClick(picked, sx, sy);
-        if (targetable) {
-          this.renderer.targeted.clear();
-          this.renderer.targeted.add(picked.id);
-        }
       }
       this.renderer.hovered.clear();
       return;

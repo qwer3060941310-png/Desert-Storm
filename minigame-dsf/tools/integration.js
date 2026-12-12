@@ -246,6 +246,24 @@ const unitOverlay = (f) => f.v === 1216 && f.w === 16 && f.h === 32;
 assert.ok(has(unitOverlay), 'unit overlays are drawn');
 assert.ok(frames.indexOf(whiteRing) < frames.findIndex(unitOverlay),
   'the building selection ring renders under the building sprite');
+// The original drains sites from the same base queue as buildings (:2347),
+// after the selection pass (:2326). Check the call order too: a site sprite
+// such as a mountain or tree must cover the decal, not the other way round.
+const passOrder = [];
+const savedRingsPass = game.renderer.drawSelectionRings;
+const savedMarkersPass = game.renderer.drawSelectionMarkers;
+const savedSitesPass = game.renderer.drawSites;
+game.renderer.drawSelectionRings = (...args) => { passOrder.push('rings'); return savedRingsPass.apply(game.renderer, args); };
+game.renderer.drawSelectionMarkers = (...args) => { passOrder.push('markers'); return savedMarkersPass.apply(game.renderer, args); };
+game.renderer.drawSites = (...args) => { passOrder.push('sites'); return savedSitesPass.apply(game.renderer, args); };
+redraw();
+assert.ok(passOrder.indexOf('rings') < passOrder.indexOf('sites'),
+  'the building selection ring renders under site sprites such as mountains and trees');
+assert.ok(passOrder.indexOf('markers') < passOrder.indexOf('sites'),
+  'selection order marks render under site sprites too');
+game.renderer.drawSelectionRings = savedRingsPass;
+game.renderer.drawSelectionMarkers = savedMarkersPass;
+game.renderer.drawSites = savedSitesPass;
 game.renderer.selected = new Set([tank.id]);
 frames.length = 0;
 redraw();
@@ -256,6 +274,26 @@ assert.ok(frames.indexOf(whiteUnitRing) < frames.findIndex(unitOverlay),
   'the mobile selection ring renders under the unit sprite');
 assert.ok(!frames.some(f => f.v === 1024 && f.w === 96 && f.h === 48),
   'the red ring strip is reserved for the guard position');
+// The original shows ONE selection ring (the atlas decal above). The former
+// drawSelectionIndicators() added a second procedural ellipse + caret on top,
+// so a selected mobile/building showed two circles. Selected own units must
+// emit no on-top white ellipse; the red target mark for tapped enemies stays.
+const selEllipses = [];
+const prevEllipse = ctxStub.ellipse, prevFill = ctxStub.fill;
+ctxStub.ellipse = (x, y, rx, ry) => {
+  if (ctxStub.strokeStyle === '#ffffff') selEllipses.push({ x, y, rx, ry });
+};
+ctxStub.fill = () => {};
+game.renderer.selected = new Set([tank.id]);
+selEllipses.length = 0;
+redraw();
+assert.strictEqual(selEllipses.length, 0,
+  'a selected mobile unit has no second on-top white ellipse');
+game.renderer.selected = new Set([baseUnit.id]);
+redraw();
+assert.strictEqual(selEllipses.length, 0,
+  'a selected building has no second on-top white ellipse');
+ctxStub.ellipse = prevEllipse; ctxStub.fill = prevFill;
 game.renderer.selected.clear();
 
 // The guard position of a unit that is walking somewhere is marked with the
@@ -523,8 +561,9 @@ game.renderer.clickMarkerUntil = -1;
 game.renderer.clickedUnitId = null;
 ctxStub.ellipse = savedEllipse;
 
-// Sprite-area hit testing: a tap on the body selects own units and marks
-// enemy ones even when the ground tile under the pointer is elsewhere.
+// Sprite-area hit testing: a tap on the body selects own units even when the
+// ground tile under the pointer is elsewhere. The original keeps no persistent
+// target mark: an enemy/neutral tap is only the transient 0.2s invalid marker.
 const ownTap = world.spawn(ID.BATTLE_TANK, 20.5, 20.5, 0);
 game.renderer.cameraX = ownTap.x; game.renderer.cameraY = ownTap.y;
 game.renderer.selected.clear(); game.renderer.targeted.clear(); game.renderer.hovered.clear();
@@ -539,7 +578,8 @@ game.renderer.cameraX = enemyTap.x; game.renderer.cameraY = enemyTap.y;
 p = game.renderer.worldToScreen(enemyTap.x, enemyTap.y);
 game.pointerDown(p[0], p[1] - 12 * feedbackZ);
 game.pointerUp(p[0], p[1] - 12 * feedbackZ);
-assert.ok(game.renderer.targeted.has(enemyTap.id), 'tapping an enemy unit leaves a visible target mark');
+assert.ok(!game.renderer.targeted.has(enemyTap.id), 'an enemy tap keeps no persistent target mark (original: 0.2s marker only)');
+assert.ok(game.renderer.clickMarkerUntil > world.time, 'the enemy tap uses the transient invalid-click marker');
 assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does not open an own-unit panel');
 game.renderer.targeted.clear();
 if (human) human.fogOfWar = savedFow;
