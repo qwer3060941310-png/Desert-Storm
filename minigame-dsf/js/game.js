@@ -671,6 +671,9 @@ class Game {
       if (dt > 0.25) dt = 0.25; // clamp big pauses
       // The device pixel ratio costs fill rate: keep an eye on the frame time
       // and lower the render scale when the device cannot keep up.
+      // GameScreen.gameTimeMillis: raw frame delta, not the fixed-step world
+      // clock. Every animated sprite/ring in Renderer reads this accumulator.
+      this.renderer.gameTimeMillis += Math.max(0, frameMs);
       this.updateRenderQuality(frameMs);
       if (this.state === 'playing') {
         if (this.sessionMode === 'multiplayer' && this.net) {
@@ -748,6 +751,31 @@ class Game {
   stop() { this.running = false; }
 
   // ---- pointer input ----
+  // GameScreen.hoveredUnits suppresses anything hidden by fog. Remembered
+  // structures stay visible through world.isUnitVisible; hidden mobile units
+  // must never be hovered, selected or targeted.
+  unitVisibleToPlayer(u) {
+    const p = this.world.player(HUMAN_ID);
+    if (!p || typeof this.world.isUnitVisible !== 'function') return true;
+    return this.world.isUnitVisible(p, u);
+  }
+
+  // GameScreen.update(): owner != player -> playInvalid() + a 0.2s click marker.
+  markInvalidClick(picked, sx, sy) {
+    if (this.audio && typeof this.audio.playInvalid === 'function') this.audio.playInvalid();
+    const r = this.renderer;
+    r.clickMarkerUntil = this.world.time + 0.2;
+    r.clickedUnitId = picked ? picked.id : null;
+    if (picked) {
+      const p = r.worldToScreen(picked.x, picked.y);
+      r.clickMarkerX = p[0]; r.clickMarkerY = p[1];
+    } else {
+      const [wx, wy] = r.screenToWorld(sx, sy);
+      const p = r.worldToScreen(Math.floor(wx) + 0.5, Math.floor(wy) + 0.5);
+      r.clickMarkerX = p[0]; r.clickMarkerY = p[1];
+    }
+  }
+
   // The unit under a map click. A tap lands on the drawn sprite, not on its
   // ground tile, so test the actual sprite rectangles first and keep the
   // original 1.2-tile ground-distance test as a fallback.
@@ -758,7 +786,7 @@ class Game {
       let best = null, bestD = Infinity;
       for (let i = this.world.units.length - 1; i >= 0; i--) {
         const u = this.world.units[i];
-        if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
+        if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
         const t = UNIT_TYPES[u.typeId];
         const [ux, uy] = r.worldToScreen(u.x, u.y);
         let rects = null;
@@ -786,7 +814,7 @@ class Game {
     }
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
-      if (this.world.isDestroyed(u) || u.hostedIn !== null) continue;
+      if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
       const d = Math.hypot(u.x - wx, u.y - wy);
       if (d < bd) { bd = d; picked = u; }
     }
@@ -909,7 +937,9 @@ class Game {
       const picked = this.pickUnit(wx, wy, sx, sy);
       if (mode === 'rally') {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
-        else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
+        else if (ids.length === 1 && !emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy })) {
+          this.markInvalidClick(null, sx, sy);
+        }
         this.notifyTutorial('MoveGroundToEnemyFixed');
         this.closeSelectionAfterOrder();
         return;
@@ -964,22 +994,30 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
-      // A tapped enemy/neutral unit must react even with nothing selected:
-      // order the current army when there is one, and always leave a mark.
-      if (ids.length > 0) {
+    if (picked && picked.owner !== HUMAN_ID) {
+      // GameScreen: owner != player means "cannot select" -> invalid sound +
+      // 0.2s marker. With an army selected, enemy/neutral units are targets
+      // instead (teammates never are), so that path still issues the order.
+      const targetable = picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner);
+      if (ids.length > 0 && targetable) {
         const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
         const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
         if (ids.length === 1) frame.unitId = ids[0];
         else frame.unitIds = ids;
         this.world.applyCommand(frame);
+        this.renderer.targeted.clear();
+        this.renderer.targeted.add(picked.id);
+        this.notifyTutorial('MoveGroundToEnemyFixed');
+        this.notifyTutorial('MoveGroundToMobileHost');
+        this.notifyTutorial('MoveMobileHost');
+      } else {
+        this.markInvalidClick(picked, sx, sy);
+        if (targetable) {
+          this.renderer.targeted.clear();
+          this.renderer.targeted.add(picked.id);
+        }
       }
-      this.renderer.targeted.clear();
-      this.renderer.targeted.add(picked.id);
       this.renderer.hovered.clear();
-      this.notifyTutorial('MoveGroundToEnemyFixed');
-      this.notifyTutorial('MoveGroundToMobileHost');
-      this.notifyTutorial('MoveMobileHost');
       return;
     }
 

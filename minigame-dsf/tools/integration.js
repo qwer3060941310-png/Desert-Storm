@@ -61,7 +61,7 @@ base.hasMoveTarget = true;
 base.moveX = 20.5; base.moveY = 20.5;
 game.renderer.assets = { images: { 'texture_units.png': {} } };
 game.renderer.render(game.world);
-const flagFrame = Math.floor(game.world.time * 1000 / 100) % 8;
+const flagFrame = Math.floor(game.renderer.gameTimeMillis / 100) % 8;
 assert.ok(blits.some(b => b.sy === 1040 && b.sw === 48 && b.sh === 80 && b.sx === flagFrame * 48),
   'rally point draws the original animated flag strip');
 base.hasMoveTarget = false;
@@ -285,7 +285,7 @@ assert.ok(redRingAt(), 'the selected unit shows the red ring on its destination'
 // The strip is animated: the frame index cycles over the four atlas frames.
 const seenFrames = new Set();
 for (let i = 0; i < 8; i++) {
-  world.time += 0.16;
+  game.renderer.gameTimeMillis += 160;
   frames.length = 0;
   redraw();
   const f = redRingAt();
@@ -310,7 +310,7 @@ redraw();
 assert.ok(arrowsAt(), 'the selected base shows the rotating arrows on its rally point');
 const seenArrows = new Set();
 for (let i = 0; i < 8; i++) {
-  world.time += 0.06;
+  game.renderer.gameTimeMillis += 60;
   frames.length = 0;
   redraw();
   const f = arrowsAt();
@@ -404,7 +404,7 @@ assert.ok(pathFrames.some(f => Math.hypot(f.dx + 8 * zoom - homeScreen[0], f.dy 
   'the dotted path ends at the rally position the unit walks back to');
 game.renderer.selected.clear();
 
-// --- gameplay feedback: damage smoke, capture badge and tap selection ---
+// --- gameplay feedback: damage smoke, original hover ring, invalid click ---
 const feedbackZ = game.renderer.scale / 128;
 const human = world.player(0);
 const savedFow = human && human.fogOfWar;
@@ -413,36 +413,66 @@ const neutral = world.spawn(ID.OILFIELD, 11.5, 10.5, -1);
 game.renderer.cameraX = neutral.x;
 game.renderer.cameraY = neutral.y;
 const neutralScreen = game.renderer.worldToScreen(neutral.x, neutral.y);
-const badgeArcs = [];
-const savedArc = ctxStub.arc;
-ctxStub.arc = (x, y, r) => { badgeArcs.push({ x, y, r }); };
-const badgeArc = () => badgeArcs.find(a => Math.abs(a.r - 12 * feedbackZ) < 0.01
-  && Math.hypot(a.x - neutralScreen[0], a.y - (neutralScreen[1] - 14 * feedbackZ)) < 0.5);
+const hoverRingAt = () => frames.find(f => f.v === 1024 && f.w === 160 && f.h === 80
+  && f.u >= 1152 && f.u < 1152 + 4 * 160 && (f.u - 1152) % 160 === 0
+  && Math.hypot(f.dx - (neutralScreen[0] - 80 * feedbackZ),
+    f.dy - (neutralScreen[1] - 40 * feedbackZ)) < 1);
 const smokeAtNeutral = () => {
   const lift = Math.trunc(UNIT_TYPES[ID.OILFIELD].moveFactor * 45);
   return frames.some(f => f.u === 1984 && f.v >= 1664 && f.v <= 1984 && f.w === 64 && f.h === 64
     && Math.hypot(f.dx - (neutralScreen[0] - 27 * feedbackZ),
       f.dy - (neutralScreen[1] - (87 + lift) * feedbackZ)) < 1);
 };
-badgeArcs.length = 0;
 redraw();
-assert.ok(badgeArc(), 'an uncaptured building shows the white-cross badge');
 assert.ok(!smokeAtNeutral(), 'an uncaptured building at 0 health never smokes');
+game.renderer.hovered = new Set([neutral.id]);
+const savedClock = game.renderer.gameTimeMillis;
+const hoverFrames = new Set();
+for (let i = 0; i < 4; i++) {
+  game.renderer.gameTimeMillis = i * 100;
+  frames.length = 0;
+  redraw();
+  const f = hoverRingAt();
+  if (f) hoverFrames.add(f.u);
+}
+assert.strictEqual(hoverFrames.size, 4, 'hovered building cycles 4 white-ring frames at 100ms');
+game.renderer.hovered.clear();
+game.renderer.gameTimeMillis = savedClock;
 neutral.owner = 0; neutral.health = 400;
-badgeArcs.length = 0;
 redraw();
-assert.ok(!badgeArc(), 'a captured building loses the white-cross badge');
 assert.ok(smokeAtNeutral(), 'a captured building below 50% health smokes');
 neutral.health = 600;
 redraw();
 assert.ok(!smokeAtNeutral(), 'a captured building at or above 50% health does not smoke');
-neutral.owner = 4; neutral.health = 1000; // TEAM_B enemy
-badgeArcs.length = 0;
-redraw();
-assert.ok(badgeArc(), 'an enemy building also shows the white-cross badge');
 neutral.owner = -1; neutral.health = 0;
-ctxStub.arc = savedArc;
-if (human) human.fogOfWar = savedFow;
+
+const markerEllipses = [];
+const savedEllipse = ctxStub.ellipse;
+ctxStub.ellipse = (x, y, rx, ry) => { markerEllipses.push({ x, y, rx, ry }); };
+const markerAtNeutral = () => markerEllipses.find(e => Math.abs(e.rx - 32 * feedbackZ) < 0.01
+  && Math.hypot(e.x - neutralScreen[0], e.y - neutralScreen[1]) < 0.5);
+let invalidCalls = 0;
+const savedInvalid = game.audio.playInvalid;
+game.audio.playInvalid = () => { invalidCalls++; };
+game.renderer.selected.clear(); game.renderer.targeted.clear();
+game.pointerDown(neutralScreen[0], neutralScreen[1] - 12 * feedbackZ);
+game.pointerUp(neutralScreen[0], neutralScreen[1] - 12 * feedbackZ);
+assert.ok(invalidCalls > 0, 'cannot-select click plays the invalid sound');
+assert.ok(game.renderer.clickMarkerUntil > world.time, 'invalid click starts a 0.2s marker');
+assert.strictEqual(game.renderer.clickedUnitId, neutral.id, 'the marker follows the tapped building');
+markerEllipses.length = 0;
+redraw();
+assert.ok(markerAtNeutral(), 'the invalid-click marker is drawn at the building');
+const savedWorldTime = world.time;
+world.time += 0.21;
+markerEllipses.length = 0;
+redraw();
+assert.ok(!markerAtNeutral(), 'the invalid-click marker disappears after 0.2s');
+world.time = savedWorldTime;
+game.audio.playInvalid = savedInvalid;
+game.renderer.clickMarkerUntil = -1;
+game.renderer.clickedUnitId = null;
+ctxStub.ellipse = savedEllipse;
 
 // Sprite-area hit testing: a tap on the body selects own units and marks
 // enemy ones even when the ground tile under the pointer is elsewhere.
@@ -463,7 +493,8 @@ game.pointerUp(p[0], p[1] - 12 * feedbackZ);
 assert.ok(game.renderer.targeted.has(enemyTap.id), 'tapping an enemy unit leaves a visible target mark');
 assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does not open an own-unit panel');
 game.renderer.targeted.clear();
+if (human) human.fogOfWar = savedFow;
 
 game.renderer.hud = game.hud;
 
-console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects smoke badges markers');
+console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects smoke hover markers clickMarker');

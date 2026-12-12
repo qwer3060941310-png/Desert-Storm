@@ -64,7 +64,16 @@ class Renderer {
     this.hud = null;            // original texture_gui.png widget tree
     this.useSprites = false; // flips true once assets ready
     this.renderDetails = true; // UserConfig.isRenderDetails(): timed sprite loops
-    this.frameCounter = 0;   // Java GameScreen frame counter (flag waves)
+    this.frameCounter = 0;   // Java GameScreen frame counter (kept for debug)
+    // GameScreen.gameTimeMillis: accumulated raw frame delta, independent of
+    // the fixed-step world clock. All rendered sprite animation uses this.
+    this.gameTimeMillis = 0;
+    // GameScreen invalid-click marker: single 0.2s sprite, optionally following
+    // the unit that was tapped (world.getGameTime() is world.time here).
+    this.clickMarkerUntil = -1;
+    this.clickedUnitId = null;
+    this.clickMarkerX = 0;
+    this.clickMarkerY = 0;
   }
 
   // The device pixel ratio the frame is rendered with.
@@ -169,9 +178,9 @@ class Renderer {
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
     // These are UI decals, not ground rings: paint them over the sprites so a
-    // tap on a unit always leaves a visible mark, and so the capture-needed
-    // badge stays legible on top of an unowned building.
-    this.drawCaptureStatusMarkers(world);
+    // tap on a unit always leaves a visible mark, and so the original 0.2s
+    // invalid-click marker stays legible on top of the building it targeted.
+    this.drawClickMarker(world);
     this.drawSelectionIndicators(world);
 
     if (this.hud) this.hud.draw(world);
@@ -315,7 +324,7 @@ class Renderer {
     const img = this.assets && this.assets.images['texture_units.png'];
     if (!img) return;
     const z = this.scale / BASE_TILE;
-    const frame = Math.floor(world.time * 1000 / 100) % 8;
+    const frame = Math.floor(this.gameTimeMillis / 100) % 8;
     const player = world.player(0);
     const owner = player ? player.id : 0;
     for (const u of world.units) {
@@ -378,7 +387,7 @@ class Renderer {
         break;
       }
       case Ammo.Cannonball:
-        f = { u: 256 + (Math.floor(world.time * 1000 / 25) % 4) * 16, v: 1296, w: 16, h: 16, ox: -8, oy: -8 };
+        f = { u: 256 + (Math.floor(this.gameTimeMillis / 25) % 4) * 16, v: 1296, w: 16, h: 16, ox: -8, oy: -8 };
         break;
       case Ammo.Torpedo:
         f = { u: i11 * 64, v: 1328, w: 64, h: 32, ox: -32, oy: -16 };
@@ -510,7 +519,7 @@ class Renderer {
         const frame = progressFrame(item, u.guarding, u.moveProgress);
         if (frame) this.drawUnitFrame(set, frame, sx, sy, z, u.dir);
         if ((!frame || this.renderDetails)) {
-          const timed = timedFrame(item, world.time * 1000);
+          const timed = timedFrame(item, this.gameTimeMillis);
           if (timed) this.drawUnitFrame(set, timed, sx, sy, z, u.dir);
         }
       }
@@ -545,7 +554,8 @@ class Renderer {
     if (damagedBuilding) {
       const atlas = this.assets && this.assets.images['texture_units.png'];
       const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);
-      if (!this.drawSprite(atlas, 1984, 1664 + this.frameCounter % 6 * 64, 64, 64,
+      const smokeFrame = Math.floor(this.gameTimeMillis / 100) % 6;
+      if (!this.drawSprite(atlas, 1984, 1664 + smokeFrame * 64, 64, 64,
         sx - 27 * z, sy - (87 + slift) * z, z)) {
         ctx.beginPath();
         ctx.arc(sx, sy - 40 * z, 8 * z, 0, Math.PI * 2);
@@ -568,7 +578,7 @@ class Renderer {
     const i13 = sy + (item ? item.hy : -34) * z;
     const player = world.players.find(p => p.id === u.owner);
     const faction = FACTION_IDS[player && player.nation] || 0;
-    const wave = (this.frameCounter + u.id) % 8;
+    const wave = (Math.floor(this.gameTimeMillis / 100) + u.id) % 8;
     const put = (u0, v0, w, h, x, y) => this.drawSprite(atlas, u0, v0, w, h, x, y, z);
 
     if (flags) {
@@ -634,7 +644,7 @@ class Renderer {
     const ctx = this.ctx;
     const z = this.scale / BASE_TILE;
     const atlas = this.assets && this.assets.images['texture_units.png'];
-    const i = Math.floor(world.time * 1000 / 100) % 4;
+    const i = Math.floor(this.gameTimeMillis / 100) % 4;
     const visible = (u) => {
       if (!u || world.isDestroyed(u) || u.hostedIn !== null) return null;
       const [vx, vy] = this.worldToScreen(u.x, u.y);
@@ -665,12 +675,15 @@ class Renderer {
       const u = visible(world.unitById(id));
       if (!u) continue;
       const t = UNIT_TYPES[u.typeId];
-      // Buildings used the white selection ring for hover too, so an
-      // unowned/uncaptured structure stayed lit after an order. Hover marks
-      // are mobile-only now; buildings blend into the terrain until selected.
-      if (t.speed === 0) continue;
       const [sx, sy] = this.worldToScreen(u.x, u.y);
-      if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+      // GameScreen.drawUnitSelectionAndOrders(): hovered buildings use the
+      // same 160x80 white ring as selected buildings (bl=false branch),
+      // including neutral/unowned ones. Mobile hover uses the yellow ring.
+      if (t.speed === 0) {
+        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
+          ellipse(sx, sy, 40 * z, 20 * z, '#ffffff');
+        }
+      } else if (!this.drawSprite(atlas, i * 96, 1168, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
         ellipse(sx, sy, 30 * z, 15 * z, '#ffd11a');
       }
     }
@@ -756,9 +769,9 @@ class Renderer {
   // map with markers.
   drawSelectionMarkers(world) {
     const z = this.scale / BASE_TILE;
-    const n = Math.floor(world.time * 1000 / 160) % 6;
+    const n = Math.floor(this.gameTimeMillis / 160) % 6;
     const ring = n < 4 ? n : 6 - n;
-    const arrows = Math.floor(world.time * 1000 / 60) % 8;
+    const arrows = Math.floor(this.gameTimeMillis / 60) % 8;
     for (const id of this.selected) {
       const u = world.unitById(id);
       if (!u || world.isDestroyed(u) || u.hostedIn !== null) continue;
@@ -785,43 +798,40 @@ class Renderer {
     }
   }
 
-  // Unowned and enemy capturable buildings carry the black disc / white cross
-  // badge from the reference. It is a screen-space decal drawn after all unit
-  // layers, centered on the structure body rather than on its ground tile.
-  drawCaptureStatusMarkers(world) {
+  // GameScreen invalid-click marker: the Java build blits one static 128x64
+  // frame at (896,320) for 0.2 world seconds. The shipped tropical atlas has
+  // ship art at that UV, so keep the original footprint/timing but draw the
+  // intended black disc + white cross with Canvas 2D instead.
+  drawClickMarker(world) {
+    if (!(this.clickMarkerUntil > world.time)) return;
     const ctx = this.ctx;
     const z = this.scale / BASE_TILE;
-    const player = world.player(0);
-    for (const u of world.units) {
-      const t = UNIT_TYPES[u.typeId];
-      if (t.speed !== 0 || !t.capturable || world.isDestroyed(u) || u.hostedIn !== null) continue;
-      if (player && !world.isUnitVisible(player, u)) continue;
-      const other = world.player(u.owner);
-      const sameTeam = !!(player && other && player.team != null && player.team === other.team);
-      const foreign = u.owner < 0 || (u.owner !== 0 && !sameTeam);
-      if (!foreign) continue;
-      const [sx, sy] = this.worldToScreen(u.x, u.y);
-      const cy = sy - 14 * z, r = 12 * z;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(sx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.86)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = Math.max(1, 1.5 * z);
-      ctx.stroke();
-      const d = r * 0.48;
-      ctx.beginPath();
-      ctx.moveTo(sx - d, cy - d);
-      ctx.lineTo(sx + d, cy + d);
-      ctx.moveTo(sx + d, cy - d);
-      ctx.lineTo(sx - d, cy + d);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(2, 3 * z);
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.restore();
+    let sx = this.clickMarkerX, sy = this.clickMarkerY;
+    const followed = this.clickedUnitId === null ? null : world.unitById(this.clickedUnitId);
+    if (followed) {
+      const p = this.worldToScreen(followed.x, followed.y);
+      sx = p[0]; sy = p[1];
     }
+    const rx = 32 * z, ry = 16 * z;
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.88)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = Math.max(1, 2 * z);
+    ctx.stroke();
+    const dx = 18 * z, dy = 9 * z;
+    ctx.beginPath();
+    ctx.moveTo(sx - dx, sy - dy);
+    ctx.lineTo(sx + dx, sy + dy);
+    ctx.moveTo(sx + dx, sy - dy);
+    ctx.lineTo(sx - dx, sy + dy);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(2, 3 * z);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
   }
 
   // The atlas selection rings are ground decals and can be hidden by tall
