@@ -6610,7 +6610,7 @@ class Game {
       const lower = nextLowerScale(this.renderScale);
       if (lower > 0 && lower < this.renderScale) {
         this.setRenderScale(lower);
-        if (console && console.warn) {
+        if (typeof console !== 'undefined' && console.warn) {
           console.warn('[DSF] render scale lowered to', lower, 'frame', average.toFixed(1), 'ms');
         }
       }
