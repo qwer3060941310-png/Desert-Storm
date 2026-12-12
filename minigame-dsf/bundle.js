@@ -2590,6 +2590,7 @@ class Renderer {
     this.drawTerrain(world);
     this.drawSites(world);
     this.drawFog(world);
+    this.drawRallyPointFlags(world);
 
     const player = world.player(0);
     const order = world.units.filter(u => !world.isDestroyed(u)
@@ -2714,6 +2715,24 @@ class Renderer {
       const ox = frame ? frame.x : item.hx - item.w / 2;
       const oy = frame ? frame.y : item.hy - item.h / 2;
       ctx.drawImage(img, u, v, w, h, sx + ox * z, sy + oy * z, w * z, h * z);
+    }
+  }
+
+  // GameScreen.drawUnitMoveTargetMarker(): a building's rally point gets an
+  // animated 48x80 flag from texture_units.png (8 frames at v=1040), drawn in
+  // the base layer queue so it sits under the units. i2 = gameTimeMillis/100.
+  drawRallyPointFlags(world) {
+    const img = this.assets && this.assets.images['texture_units.png'];
+    if (!img) return;
+    const z = this.scale / BASE_TILE;
+    const frame = Math.floor(world.time * 1000 / 100) % 8;
+    const player = world.player(0);
+    const owner = player ? player.id : 0;
+    for (const u of world.units) {
+      if (world.isDestroyed(u) || u.owner !== owner || !u.hasMoveTarget) continue;
+      const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
+      if (sx < -64 || sx > this.canvas.width + 64 || sy < -128 || sy > this.canvas.height + 128) continue;
+      this.drawSprite(img, frame * 48, 1040, 48, 80, sx - 4 * z, sy - 70 * z, z);
     }
   }
 
@@ -3618,6 +3637,9 @@ const HUD_FRAMES = {
   headerIcon: { x: 0, y: 0, w: 78, h: 48 },
   hintPointer: { x: 549, y: 403, w: 63, h: 70 },
   resultSeparator: { x: 565, y: 967, w: 1, h: 68 },
+  resultBannerVictory: { x: 0, y: 967, w: 287, h: 68 },
+  resultBannerDefeat: { x: 288, y: 967, w: 275, h: 68 },
+  scoreRating: { x: 256, y: 912, w: 22, h: 20 },
   flag: { x: 1359, y: 1098, w: 68, h: 69 },
   inGameMenu: { x: 1535, y: 0, w: 513, h: 348 },
   messageDialog: { x: 1019, y: 0, w: 503, h: 332 },
@@ -5351,6 +5373,7 @@ class Game {
     this.session = null;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.tutorial = null;
 
     this.ui = new UI(canvas, this.assets);
@@ -5466,6 +5489,7 @@ class Game {
     this.session = kind;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.tutorial = kind === 'tutorial' ? new TutorialHintBox() : null;
     this.renderer.tutorial = this.tutorial;
     this.renderer.sessionMessage = null;
@@ -5493,6 +5517,7 @@ class Game {
     this.session = r.session;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.world = r.world;
     this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
     this.acc = 0;
@@ -5563,6 +5588,7 @@ class Game {
       this.sessionMessage = won ? text('TutorialSuccessETC', 'That concludes the tutorial!')
         : text('TutorialFailureETC', 'The tutorial was not completed!');
     }
+    this.sessionVictory = won;
     this.renderer.sessionMessage = this.sessionMessage;
     if (this.audio) {
       if (won) this.audio.playVictoryMusic();
@@ -5613,6 +5639,17 @@ class Game {
   }
 
   zoom(delta) { return this.zoomTo(delta > 0 ? 1 : 0.5); }
+
+  // GameScreen.handleInput(): an order placed on the map closes the selection
+  // panel, collapses the group bar and returns to GameScene.Default.
+  closeSelectionAfterOrder() {
+    if (this.renderer.selected.size === 0) return;
+    this.renderer.selected.clear();
+    this.renderer.orderMode = null;
+    this.hud.groupExpanded = false;
+    this.hud.selectedGroup = -1;
+    this.notifyTutorial('ClosePanel');
+  }
 
   // HUD listener equivalents (GameScreen.handleInput + the *Listener classes).
   handleHudAction(a) {
@@ -5951,6 +5988,7 @@ class Game {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
         this.notifyTutorial('MoveGroundToEnemyFixed');
+        this.closeSelectionAfterOrder();
         return;
       }
       if (picked && picked.owner !== HUMAN_ID) {
@@ -5963,6 +6001,7 @@ class Game {
         emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
+      this.closeSelectionAfterOrder();
       return;
     }
 
@@ -6024,6 +6063,7 @@ class Game {
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }
+    this.closeSelectionAfterOrder();
     // Tapping empty ground must not pre-select the army: the left panel is
     // shown only after the player taps a unit/building.
   }
@@ -6305,6 +6345,11 @@ function damageRating(st) {
   if (!st || st.damageReceived === 0) return 3;
   return Math.min(3, Math.floor(st.damageInflicted * 3 / (st.damageReceived * 2)));
 }
+// PlayerStatistics.getBasesRating(): 3 when no base was lost, else a 0..3 ratio.
+function basesRating(st) {
+  if (!st || st.basesLost === 0) return 3;
+  return Math.min(3, Math.floor(st.basesCaptured * 3 / (st.basesLost * 2)));
+}
 
 function memoryStorage() {
   const data = Object.create(null);
@@ -6453,7 +6498,7 @@ function clampInt(v, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, Math.floor(n)));
 }
 
-module.exports = { CampaignProgress, unitsRating, damageRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };
+module.exports = { CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };
 
 };
 __m["js/save.js"]=function(module,require){
@@ -6671,6 +6716,7 @@ __m["js/hud.js"]=function(module,require){
 // original top-left logical pixels (BatchRenderer's -2/h MVP maps y=0 to top).
 const { UNIT_TYPES, Domain } = require("js/data.js");
 const { COLORS, HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L, FACTION_IDS } = require("js/ui-config.js");
+const { unitsRating, damageRating, basesRating } = require("js/progress.js");
 const messages = require("js/i18n.js");
 
 const ACTION = {
@@ -7147,8 +7193,16 @@ class Hud {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 32 + Math.floor(i / 2) * 56;
       const sid = u ? u.subUnits[i] : null;
       const sub = sid === null || sid === undefined ? null : world.unitById(sid);
-      this.button('panel', -i - 1, sub ? 'fullCount' : 'unitSlot', x, y);
-      this.region(sub ? F.lockedSlot : F.emptySlot, x, y);
+      // BuildingPanel.setUnit(): an occupied slot shows the sub-unit's
+      // 78x48 unit-type icon (disabled while it is still in production).
+      // Empty/locked indicators only cover the unused capacity.
+      this.button('panel', -i - 1, sub && sub.count > 0 ? 'fullCount' : 'unitSlot', x, y);
+      if (sub) {
+        this.region(sub.count === 0 ? F.unitTypeIcon : F.unitTypeIconDisabled,
+          x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
+      } else {
+        this.region(i < (t ? t.capacity : 0) ? F.emptySlot : F.lockedSlot, x, y);
+      }
     }
   }
 
@@ -7160,12 +7214,19 @@ class Hud {
         { icon: this.commandIcon(i), labelY: 29, size: 12 });
     }
     const u = this._panelUnit;
+    const capacity = u ? UNIT_TYPES[u.typeId].capacity : 0;
     for (let i = 0; i < 6; i++) {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 204 + Math.floor(i / 2) * 56;
       const sid = u ? u.subUnits[i] : null;
       const sub = sid === null || sid === undefined ? null : world.unitById(sid);
-      this.button('panel', -i - 1, sub ? 'fullCount' : 'unitSlot', x, y);
-      this.region(sub ? F.lockedSlot : F.emptySlot, x, y);
+      // CarrierUnitPanel.setUnit(): slotIcons carry the sub-unit type icon.
+      this.button('panel', -i - 1, sub && sub.count > 0 ? 'fullCount' : 'unitSlot', x, y);
+      if (sub) {
+        this.region(sub.count === 0 ? F.unitTypeIcon : F.unitTypeIconDisabled,
+          x + 1, y + 1, 78, 48, sub.typeId * 79, 0);
+      } else {
+        this.region(i < capacity ? F.emptySlot : F.lockedSlot, x, y);
+      }
     }
   }
 
@@ -7308,6 +7369,47 @@ class Hud {
     return o;
   }
 
+  // ScoreDialog.java extends OkDialog(967,622,540,388): Player/Enemy columns,
+  // three labelled statistic rows with rating stars, and the victory/defeat
+  // message in OkDialog's ScrollPane(56,210,431,103).
+  scoreRows(s) {
+    // TextFormatter.formatTenths(): damage stats are stored in health units.
+    const tenths = n => `${Math.floor((n || 0) / 1000)}.${Math.floor((n || 0) / 100) % 10}`;
+    return [
+      { key: 'UnitsDestroyedLost', y: 91, ry: 88, own: String(s.destroyedUnits || 0),
+        foe: String(s.lostUnits || 0), rating: unitsRating(s) },
+      { key: 'DamageInflicedSustained', y: 123, ry: 120, own: tenths(s.damageInflicted),
+        foe: tenths(s.damageReceived), rating: damageRating(s) },
+      { key: 'BasesCapturedLost', y: 155, ry: 152, own: String(s.basesCaptured || 0),
+        foe: String(s.basesLost || 0), rating: basesRating(s) },
+    ];
+  }
+
+  drawScoreDialog(world, okLabel) {
+    const o = this.dialog('score', F.scoreDialog, [{ label: okLabel, data: 'closeScore' }]);
+    // GameScreen: setTitle("Victory!") / setTitle("Defeat!"), not "Score".
+    const won = this.game.sessionVictory !== false;
+    this.dialogTitle(won ? (messages['Victory'] || 'Victory!') : (messages['Defeat'] || 'Defeat!'), o);
+    const s = (world.player(0) || {}).stats || {};
+    const head = argb(-8355712), ink = argb(-6250336);
+    const own = argb(-7168), foe = argb(-65536);
+    const centered = { maxWidth: 75, align: 'center' };
+    this.label(messages['Player'] || 'Player', o.x + 275, o.y + 58, { ...centered, color: head });
+    this.label(messages['Enemy'] || 'Enemy', o.x + 360, o.y + 58, { ...centered, color: head });
+    for (const r of this.scoreRows(s)) {
+      this.label(messages[r.key] || r.key, o.x + 59, o.y + r.y, { color: ink });
+      // Shadow labels at (+1,+1) are added before their coloured counterparts.
+      this.label(r.own, o.x + 276, o.y + r.y + 1, { ...centered, color: '#000000' });
+      this.label(r.own, o.x + 275, o.y + r.y, { ...centered, color: own });
+      this.label(r.foe, o.x + 361, o.y + r.y + 1, { ...centered, color: '#000000' });
+      this.label(r.foe, o.x + 360, o.y + r.y, { ...centered, color: foe });
+      this.region(F.scoreRating, o.x + 461, o.y + r.ry, 22, 20, 23 * r.rating, 0);
+    }
+    // OkDialog.setMessage(GameMode.getVictoryMessage/getDefeatMessage).
+    const message = this.game.sessionMessage || this.game.renderer.sessionMessage || '';
+    this.label(message, o.x + 56, o.y + 210, { maxWidth: 403, color: ink });
+  }
+
   drawDialogs(world) {
     const okLabel = messages['OK'] || 'OK';
     if (this.menuOpen) {
@@ -7315,15 +7417,7 @@ class Hud {
     } else if (this.confirm) {
       this.drawConfirmDialog(this.confirmContent(this.confirm));
     } else if (this.scoreOpen) {
-      const o = this.dialog('score', F.scoreDialog, [{ label: okLabel, data: 'closeScore' }]);
-      const p = world.player(0);
-      const s = p ? p.stats : {};
-      this.dialogTitle('Score', o);
-      const rows = [
-        `Units Lost: ${s.unitsLost || 0}`, `Units Destroyed: ${s.unitsDestroyed || 0}`,
-        `Damage Dealt: ${Math.round(s.damageDealt || 0)}`, `Damage Taken: ${Math.round(s.damageTaken || 0)}`,
-      ];
-      rows.forEach((r, i) => this.label(r, o.x + 70, o.y + 90 + i * 30, { maxWidth: 400, size: 14 }));
+      this.drawScoreDialog(world, okLabel);
     }
     if (this.briefingOpen) {
       const o = this.dialog('briefing', F.missionBriefing, [{ label: okLabel, data: 'briefingAccept' }]);
@@ -7351,16 +7445,17 @@ class Hud {
   }
 
   drawResultBanner(world) {
-    if (!world.gameOver) return;
-    const text = this.game.renderer.sessionMessage || 'Game Over';
-    const w = Math.min(this.W - 40, 720), h = 68;
-    const x = (this.W - w) / 2, y = this.H / 2 - 34;
-    this.rect(x, y, w, h, 'rgba(0,0,0,0.72)');
-    this.region(F.resultSeparator, x, y, 1, h);
-    this.region(F.resultSeparator, x + w - 1, y, 1, h);
-    this.label(text, x, y + 20, { maxWidth: w, align: 'center', color: '#ffe000', size: 18 });
-    this.zone('result', x, y, w, h);
-    this.button('result', 'score', 'dialogButton', x + (w - 192) / 2, y + h + 6, 'Score');
+    // GameScreen.setScene(): MissionTerminated shows ResultBanner and
+    // ScoreDialog shows the score dialog; they are mutually exclusive.
+    if (!world.gameOver || this.scoreOpen || this.confirm || this.menuOpen || this.briefingOpen) return;
+    const h = F.resultSeparator.h, y = (this.H - h) / 2;
+    // ResultBanner.resize(): separatorImage stretched to the screen width.
+    this.region(F.resultSeparator, 0, y, this.W, h);
+    const banner = this.game.sessionVictory === false ? F.resultBannerDefeat : F.resultBannerVictory;
+    this.region(banner, (this.W - banner.w) / 2, y + (h - banner.h) / 2 + 1);
+    this.zone('result', 0, y, this.W, h);
+    // Port affordance for GameScreen's timed switch to GameScene.ScoreDialog.
+    this.button('result', 'score', 'dialogButton', (this.W - S.dialogButton.w) / 2, y + h + 6, 'Score');
   }
 
   // TutorialHintBox: hintBoxNinePatch + hintBoxButtonStyle + layoutByAnchor.

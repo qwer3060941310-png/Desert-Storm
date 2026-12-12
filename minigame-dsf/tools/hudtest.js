@@ -299,6 +299,38 @@ game.handleHudAction(hud.action(byCompData('panel', 1), game.world));
 assert.ok(p.resources <= 5000 - cost || game.world.units.length >= unitsBefore,
   'production button issues the original build command');
 
+// BuildingPanel.setUnit(): occupied slots show the sub-unit's 78x48 type icon
+// (disabled during production, enabled once the unit is ready).
+const iconBlits = [], savedCtx = game.ui.ctx, savedGui = game.ui.gui;
+game.ui.gui = {};
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (img, sx, sy, sw, sh, dx, dy) => iconBlits.push({ sx, sy, sw, sh, dx, dy });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+game.renderer.selected = new Set([base.id]);
+assert.ok(base.subUnits.length > 0, 'base has a queued unit');
+const queued = game.world.unitById(base.subUnits[0]);
+const panelO = hud.panelOrigin(F.buildingPanel.h);
+const slotIcon = (y) => iconBlits.some(b => b.sy === y && b.sw === 78 && b.sh === 48
+  && b.sx === queued.typeId * 79 && b.dy === Math.round(panelO.y + 33));
+hud.draw(game.world);
+assert.ok(slotIcon(F.unitTypeIconDisabled.y), 'queued unit shows its disabled type icon');
+assert.ok(!slotIcon(F.unitTypeIcon.y), 'in-production unit does not use the enabled icon row');
+assert.ok(iconBlits.some(b => b.sx === F.emptySlot.x && b.sy === F.emptySlot.y
+  && b.sw === 80 && b.sh === 48), 'remaining capacity keeps empty-slot indicators');
+queued.count = 0;
+iconBlits.length = 0;
+hud.draw(game.world);
+assert.ok(slotIcon(F.unitTypeIcon.y), 'finished unit switches to the enabled type icon');
+game.ui.ctx = savedCtx;
+game.ui.gui = savedGui;
+
 // Offline chat feedback (ChatHud.send + ChatSender rejection).
 hud.setChatState({ visible: true, minimized: false, input: 'hello' });
 assert.strictEqual(game.sendChat(), false);
@@ -403,4 +435,77 @@ assert.deepStrictEqual(
 assert.strictEqual(hud.zones.find(z => z.comp === 'confirm').h, F.messageDialog.h);
 hud.confirm = null;
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume');
+// --- ScoreDialog.java / ResultBanner.java: mutually exclusive game-over screens ---
+const st0 = game.world.player(0).stats;
+Object.assign(st0, { destroyedUnits: 7, lostUnits: 2, damageInflicted: 3200,
+  damageReceived: 1500, basesCaptured: 1, basesLost: 1 });
+game.sessionVictory = true;
+game.sessionMessage = messages['CampaignSuccessETC'].replace('{0}', '725');
+game.world.gameOver = { winnerIds: [0] };
+hud.scoreOpen = true;
+const sBlits = [], sTexts = [], sCtx = game.ui.ctx, sGui = game.ui.gui;
+game.ui.gui = {};
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (img, sx, sy, sw, sh, dx, dy, dw, dh) => {
+      if (dw !== undefined) sBlits.push({ sx, sy, sw, sh, dx, dy, dw, dh });
+    };
+    if (k === 'fillText') return (v, x, y) => sTexts.push({ text: String(v), x, y, color: t.fillStyle });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+hud.draw(game.world);
+const scX = (hud.W - F.scoreDialog.w) / 2, scY = (hud.H - F.scoreDialog.h) / 2;
+assert.ok(sBlits.some(b => b.sx === 967 && b.sy === 622
+  && b.dx === Math.round(scX) && b.dy === Math.round(scY)),
+  'ScoreDialog panel (967,622,540,388) centred');
+assert.ok(!hud.widgets.some(w => w.comp === 'result'), 'ResultBanner hidden behind ScoreDialog');
+assert.ok(!hud.zones.some(z => z.comp === 'result'), 'no full-width result zone over the dialog');
+assert.deepStrictEqual(
+  { x: hud.widgets.find(w => w.comp === 'score').x, y: hud.widgets.find(w => w.comp === 'score').y },
+  { x: scX + 174, y: scY + 329 }, 'OkDialog OK button at (174,329)');
+const hasText = (text, y, color) => sTexts.some(t => t.text === text && t.y === y && (!color || t.color === color));
+assert.ok(hasText(messages['Victory'], scY + 16, '#ffffff'), 'ScoreDialog title is Victory');
+assert.ok(hasText(messages['Victory'], scY + 18, '#000000'), 'title shadow at (47,18)');
+assert.ok(!hasText('Score', scY + 16), 'no hardcoded "Score" title');
+assert.ok(hasText(messages['Player'], scY + 58, '#808080'), 'Player column header');
+assert.ok(hasText(messages['Enemy'], scY + 58, '#808080'), 'Enemy column header');
+for (const [key, y] of [['UnitsDestroyedLost', 91], ['DamageInflicedSustained', 123], ['BasesCapturedLost', 155]]) {
+  assert.ok(hasText(messages[key], scY + y, '#a0a0a0'), `${key} row at (59,${y})`);
+}
+assert.ok(hasText('7', scY + 91, '#ffe400') && hasText('2', scY + 91, '#ff0000'), 'units row values');
+assert.ok(hasText('3.2', scY + 123, '#ffe400') && hasText('1.5', scY + 123, '#ff0000'),
+  'damage row uses TextFormatter.formatTenths');
+assert.ok(hasText('1', scY + 155, '#ffe400') && hasText('1', scY + 155, '#ff0000'), 'bases row values');
+assert.deepStrictEqual(sBlits.filter(b => b.sy === 912 && b.sw === 22).map(b => b.sx),
+  [325, 325, 279], 'rating stars at 256 + 23*rating');
+assert.ok(hasText(game.sessionMessage, scY + 210, '#a0a0a0'),
+  'victory message in OkDialog ScrollPane(56,210,431,103)');
+
+sBlits.length = 0; sTexts.length = 0;
+hud.scoreOpen = false;
+hud.draw(game.world);
+const bannerY = (hud.H - F.resultSeparator.h) / 2;
+assert.ok(sBlits.some(b => b.sx === 565 && b.sy === 967 && b.dx === 0 && b.dy === bannerY
+  && b.dw === hud.W && b.dh === 68), 'ResultBanner separator stretched to screen width');
+assert.ok(sBlits.some(b => b.sx === 0 && b.sy === 967 && b.sw === 287
+  && b.dx === (hud.W - 287) / 2 && b.dy === bannerY + 1), 'VICTORY banner centred');
+assert.strictEqual(hud.widgets.find(w => w.comp === 'result').y, bannerY + 74,
+  'Score button sits below the banner strip');
+sBlits.length = 0;
+game.sessionVictory = false;
+hud.draw(game.world);
+assert.ok(sBlits.some(b => b.sx === 288 && b.sy === 967 && b.sw === 275), 'DEFEAT banner on loss');
+game.ui.ctx = sCtx;
+game.ui.gui = sGui;
+game.world.gameOver = null;
+game.sessionMessage = null;
+game.sessionVictory = null;
+Object.assign(st0, { destroyedUnits: 0, lostUnits: 0, damageInflicted: 0,
+  damageReceived: 0, basesCaptured: 0, basesLost: 0 });
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner');

@@ -87,6 +87,7 @@ class Renderer {
     this.drawTerrain(world);
     this.drawSites(world);
     this.drawFog(world);
+    this.drawRallyPointFlags(world);
 
     const player = world.player(0);
     const order = world.units.filter(u => !world.isDestroyed(u)
@@ -211,6 +212,24 @@ class Renderer {
       const ox = frame ? frame.x : item.hx - item.w / 2;
       const oy = frame ? frame.y : item.hy - item.h / 2;
       ctx.drawImage(img, u, v, w, h, sx + ox * z, sy + oy * z, w * z, h * z);
+    }
+  }
+
+  // GameScreen.drawUnitMoveTargetMarker(): a building's rally point gets an
+  // animated 48x80 flag from texture_units.png (8 frames at v=1040), drawn in
+  // the base layer queue so it sits under the units. i2 = gameTimeMillis/100.
+  drawRallyPointFlags(world) {
+    const img = this.assets && this.assets.images['texture_units.png'];
+    if (!img) return;
+    const z = this.scale / BASE_TILE;
+    const frame = Math.floor(world.time * 1000 / 100) % 8;
+    const player = world.player(0);
+    const owner = player ? player.id : 0;
+    for (const u of world.units) {
+      if (world.isDestroyed(u) || u.owner !== owner || !u.hasMoveTarget) continue;
+      const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
+      if (sx < -64 || sx > this.canvas.width + 64 || sy < -128 || sy > this.canvas.height + 128) continue;
+      this.drawSprite(img, frame * 48, 1040, 48, 80, sx - 4 * z, sy - 70 * z, z);
     }
   }
 

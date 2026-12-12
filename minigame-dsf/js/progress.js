@@ -14,6 +14,11 @@ function damageRating(st) {
   if (!st || st.damageReceived === 0) return 3;
   return Math.min(3, Math.floor(st.damageInflicted * 3 / (st.damageReceived * 2)));
 }
+// PlayerStatistics.getBasesRating(): 3 when no base was lost, else a 0..3 ratio.
+function basesRating(st) {
+  if (!st || st.basesLost === 0) return 3;
+  return Math.min(3, Math.floor(st.basesCaptured * 3 / (st.basesLost * 2)));
+}
 
 function memoryStorage() {
   const data = Object.create(null);
@@ -162,4 +167,4 @@ function clampInt(v, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, Math.floor(n)));
 }
 
-module.exports = { CampaignProgress, unitsRating, damageRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };
+module.exports = { CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };

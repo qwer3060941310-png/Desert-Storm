@@ -56,6 +56,7 @@ class Game {
     this.session = null;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.tutorial = null;
 
     this.ui = new UI(canvas, this.assets);
@@ -171,6 +172,7 @@ class Game {
     this.session = kind;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.tutorial = kind === 'tutorial' ? new TutorialHintBox() : null;
     this.renderer.tutorial = this.tutorial;
     this.renderer.sessionMessage = null;
@@ -198,6 +200,7 @@ class Game {
     this.session = r.session;
     this._sessionResolved = false;
     this.sessionMessage = null;
+    this.sessionVictory = null;
     this.world = r.world;
     this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
     this.acc = 0;
@@ -268,6 +271,7 @@ class Game {
       this.sessionMessage = won ? text('TutorialSuccessETC', 'That concludes the tutorial!')
         : text('TutorialFailureETC', 'The tutorial was not completed!');
     }
+    this.sessionVictory = won;
     this.renderer.sessionMessage = this.sessionMessage;
     if (this.audio) {
       if (won) this.audio.playVictoryMusic();
@@ -318,6 +322,17 @@ class Game {
   }
 
   zoom(delta) { return this.zoomTo(delta > 0 ? 1 : 0.5); }
+
+  // GameScreen.handleInput(): an order placed on the map closes the selection
+  // panel, collapses the group bar and returns to GameScene.Default.
+  closeSelectionAfterOrder() {
+    if (this.renderer.selected.size === 0) return;
+    this.renderer.selected.clear();
+    this.renderer.orderMode = null;
+    this.hud.groupExpanded = false;
+    this.hud.selectedGroup = -1;
+    this.notifyTutorial('ClosePanel');
+  }
 
   // HUD listener equivalents (GameScreen.handleInput + the *Listener classes).
   handleHudAction(a) {
@@ -656,6 +671,7 @@ class Game {
         if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
         this.notifyTutorial('MoveGroundToEnemyFixed');
+        this.closeSelectionAfterOrder();
         return;
       }
       if (picked && picked.owner !== HUMAN_ID) {
@@ -668,6 +684,7 @@ class Game {
         emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
       }
       this.notifyTutorial('MoveGroundToEnemyFixed');
+      this.closeSelectionAfterOrder();
       return;
     }
 
@@ -729,6 +746,7 @@ class Game {
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }
+    this.closeSelectionAfterOrder();
     // Tapping empty ground must not pre-select the army: the left panel is
     // shown only after the player taps a unit/building.
   }
