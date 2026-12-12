@@ -540,6 +540,12 @@ async function wxBoot() {
       'the iOS mute switch must not silence the game');
     assert.ok(audioOptions.length === 1 && audioOptions[0].obeyMuteSwitch === false,
       'the global audio option must ignore the mute switch');
+    // Entering a battle must open a music context from the packaged bank.
+    g.setState('playing');
+    const musicCtx = audioSrcs.find(c => /\.mp3$/.test(c.src));
+    assert.ok(musicCtx, 'the battle music must open an audio context');
+    assert.strictEqual(musicCtx.src.indexOf('audio/music_ingame_'), 0,
+      'the battle track comes from the packaged sound bank: ' + musicCtx.src);
   } finally {
     delete global.wx;
     delete global.window;
