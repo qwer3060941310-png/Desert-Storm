@@ -52,11 +52,11 @@ assert.strictEqual(GROUP_TOGGLE, -1);
 assert.strictEqual(hud.scale, 1);
 assert.strictEqual(hud.W, 1280);
 assert.strictEqual(hud.H, 720);
-assert.strictEqual(hud.minimapOrigin().x, 1280 - 255);
+assert.deepStrictEqual(hud.minimapOrigin(), { x: 1280 - 255, y: 0 }, 'minimap hugs the top-right corner');
 assert.deepStrictEqual(hud.groupBarOrigin(), { x: 245 + ((1280 - 245) - 541) / 2, y: 720 - 81 });
 game.setSafeArea({ top: 20, left: 30, right: 1250, bottom: 700 }, 1280, 720);
 assert.deepStrictEqual(game.safeInsets, { top: 20, right: 30, bottom: 20, left: 30 });
-assert.strictEqual(hud.minimapOrigin().x, 1280 - 255 - 30);
+assert.deepStrictEqual(hud.minimapOrigin(), { x: 1280 - 255, y: 0 }, 'minimap ignores safe-area insets');
 assert.strictEqual(hud.groupBarOrigin().y, 720 - 81 - 20);
 // GameScreen.layout(): status bar + in-game menu button keep (0,0) regardless
 // of safe-area/capsule insets (they belong to the top-left corner).

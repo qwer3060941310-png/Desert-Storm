@@ -8191,8 +8191,11 @@ class Hud {
   }
 
   // ---- MinimapPanel + MinimapRenderer ----
+  // MinimapPanel owns the top-right desktop corner; unlike the bottom group bar
+  // it is not nudged by the safe-area/capsule insets, so the frame always hugs
+  // the screen edge (its own inner diamond stays clear of the border).
   minimapOrigin() {
-    return { x: this.W - L.minimapW - this.insets.right, y: this.insets.top };
+    return { x: this.W - L.minimapW, y: 0 };
   }
 
   drawMinimap(world) {
