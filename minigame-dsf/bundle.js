@@ -3131,11 +3131,11 @@ class Renderer {
     return this._layerCtx;
   }
 
-  // The tile art has semi-transparent diamond edges. Two adjacent tiles
-  // composited with source-over still leave a thin background-coloured crack
-  // because a + b - ab < 1. Make the terrain rows' non-empty edge pixels fully
-  // opaque once at load time; the 1px destination bleed then makes neighbours
-  // overlap with solid colour instead of alpha fringes.
+  // Semi-transparent diamond edges leave visible grid lines even when tiles
+  // overlap: source-over of two partially transparent edges never reaches
+  // alpha 1. Build a one-time copy of the terrain rows where every non-empty
+  // edge pixel takes the RGB of the nearest fully opaque pixel. Transparent
+  // corners stay transparent; the diamond edges become solid colour.
   getTileAtlas() {
     const img = this.assets && this.assets.images['texture_tiles.png'];
     if (!img || this._tileAtlas !== undefined) return this._tileAtlas || img;
@@ -3151,12 +3151,29 @@ class Renderer {
     c.drawImage(img, 0, 0);
     let data;
     try { data = c.getImageData(0, 0, canvas.width, canvas.height); } catch (e) { return img; }
-    const px = data.data;
-    const terrainRows = Math.min(384, canvas.height);
-    for (let y = 0; y < terrainRows; y++) {
-      for (let x = 0; x < canvas.width; x++) {
-        const i = (y * canvas.width + x) * 4 + 3;
-        if (px[i] > 0) px[i] = 255;
+    const px = data.data, w = canvas.width;
+    const rows = Math.min(384, canvas.height);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (px[i + 3] === 0 || px[i + 3] === 255) continue;
+        let best = -1, bd = Infinity;
+        for (let dy = -3; dy <= 3; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= rows) continue;
+          for (let dx = -3; dx <= 3; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= w) continue;
+            const j = (ny * w + nx) * 4;
+            if (px[j + 3] !== 255) continue;
+            const d = dx * dx + dy * dy;
+            if (d < bd) { bd = d; best = j; }
+          }
+        }
+        if (best >= 0) {
+          px[i] = px[best]; px[i + 1] = px[best + 1]; px[i + 2] = px[best + 2];
+        }
+        px[i + 3] = 255;
       }
     }
     c.putImageData(data, 0, 0);
@@ -3349,10 +3366,11 @@ class Renderer {
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
     const s = this.scale, tw = s, th = s / 2;
     const bleed = target ? 1 / grid : 0;
-    const drawLayer = (isSet, vBase, fill) => {
+    const drawLayer = (isSet, vBase, fill, skip) => {
       const b = this.visibleTileBounds();
       for (let ty = b.minY; ty <= b.maxY; ty++) {
         for (let tx = b.minX; tx <= b.maxX; tx++) {
+          if (skip && skip(tx, ty)) continue;
           let mask = 0;
           if (!isSet(tx, ty)) mask |= 1;
           if (!isSet(tx + 1, ty)) mask |= 2;
@@ -3372,7 +3390,13 @@ class Renderer {
         }
       }
     };
-    if (player.fog) drawLayer((x, y) => fow.isCornerVisible(x, y), 512, 'rgba(0,0,0,0.55)');
+    // GameScreen.updateFogOfWarGeometry(): a fog quad is masked out (i11=0)
+    // when all four corners are unexplored -- those tiles belong to the
+    // exploration pass, so drawing fog there too darkens them differently from
+    // the surrounding fully-explored-but-unseen terrain.
+    const unexplored = (x, y) => !fow.isCornerExplored(x, y) && !fow.isCornerExplored(x + 1, y)
+      && !fow.isCornerExplored(x + 1, y + 1) && !fow.isCornerExplored(x, y + 1);
+    if (player.fog) drawLayer((x, y) => fow.isCornerVisible(x, y), 512, 'rgba(0,0,0,0.55)', unexplored);
     if (player.explore) drawLayer((x, y) => fow.isCornerExplored(x, y), 640, 'rgba(0,0,0,0.75)');
   }
 
@@ -3608,11 +3632,6 @@ class Renderer {
       }
     }
 
-    // Neutral (uncaptured) capturable buildings: the original shows them as
-    // dimmed ruins until captured. Tone down the full-colour sprite (notably
-    // the bright yellow runway grid) so it blends with the surrounding art.
-    const neutralBuilding = t.speed === 0 && t.capturable && u.owner < 0;
-
     ctx.save();
     if (!this.useSprites || !item) {
       const size = (t.speed === 0 ? 22 : 12 + t.size * 14) * z;
@@ -3639,16 +3658,6 @@ class Renderer {
     const damagedBuilding = t.speed === 0
       ? u.owner >= 0 && u.health > 0 && u.health < HEALTH_SCALE / 2
       : u.health <= 250;
-    if (neutralBuilding && this.useSprites && item) {
-      const frame = progressFrame(item, u.guarding, u.moveProgress);
-      if (frame) {
-        ctx.save();
-        ctx.globalAlpha = 0.45;
-        ctx.fillStyle = '#8a7d63'; // surrounding sand/rock tone
-        ctx.fillRect(sx + frame.x * z, sy + frame.y * z, frame.w * z, frame.h * z);
-        ctx.restore();
-      }
-    }
     if (damagedBuilding) {
       const atlas = this.assets && this.assets.images['texture_units.png'];
       const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);
@@ -6704,8 +6713,8 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
-    // Keep the picture at native device resolution: a saved "smooth"/"auto"
-    // setting used to drop the canvas to 1x on 3x phones and blur everything.
+    // Keep the canvas at native device resolution: a saved smooth/auto setting
+    // used to fall back to 1x on 3x phones and blur the whole picture.
     this.settings.renderQuality = 'high';
     // Migrate a configuration saved before the audio switch existed: the
     // options screen only offers "audio on/off" now, the packaged bank is
@@ -7420,17 +7429,12 @@ class Game {
   // original 1.2-tile ground-distance test as a fallback.
   pickUnit(wx, wy, sx, sy) {
     const r = this.renderer;
-    // GameScreen only hovers own units and enemies: allies are never picked,
-    // so tapping an allied building falls through to a plain map click
-    // instead of showing the invalid-cross marker.
-    const pickable = (u) => u.owner === HUMAN_ID || u.owner < 0
-      || isEnemyOf(this.world, HUMAN_ID, u.owner);
     if (sx !== undefined && sy !== undefined) {
       const z = r.scale / 128;
       let best = null, bestD = Infinity;
       for (let i = this.world.units.length - 1; i >= 0; i--) {
         const u = this.world.units[i];
-        if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u) || !pickable(u)) continue;
+        if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
         const t = UNIT_TYPES[u.typeId];
         const [ux, uy] = r.worldToScreen(u.x, u.y);
         let rects = null;
@@ -7458,7 +7462,7 @@ class Game {
     }
     let picked = null, bd = 1.2;
     for (const u of this.world.units) {
-      if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u) || !pickable(u)) continue;
+      if (this.world.isDestroyed(u) || u.hostedIn !== null || !this.unitVisibleToPlayer(u)) continue;
       const d = Math.hypot(u.x - wx, u.y - wy);
       if (d < bd) { bd = d; picked = u; }
     }

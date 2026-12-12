@@ -3,7 +3,6 @@
 const assert = require('assert');
 const { Game } = require('../js/game.js');
 const { UNIT_TYPES, ID, Ammo } = require('../js/data.js');
-const { isEnemyOf } = require('../js/commander.js');
 
 const ctxStub = new Proxy({}, {
   get(t, k) {
@@ -583,19 +582,6 @@ assert.ok(!game.renderer.targeted.has(enemyTap.id), 'an enemy tap keeps no persi
 assert.ok(game.renderer.clickMarkerUntil > world.time, 'the enemy tap uses the transient invalid-click marker');
 assert.strictEqual(game.renderer.selected.size, 0, 'tapping an enemy unit does not open an own-unit panel');
 game.renderer.targeted.clear();
-
-// GameScreen only hovers own units and enemies, so an allied building is not
-// picked and a tap falls through to the map: no invalid-cross marker.
-const allyOwner = [1, 2, 3, 4, 5, 6, 7].find(o => world.player(o) && !isEnemyOf(world, 0, o));
-assert.ok(allyOwner !== undefined, 'the test map has an allied player');
-const ally = world.spawn(ID.OILFIELD, 13.5, 10.5, allyOwner);
-game.renderer.cameraX = ally.x; game.renderer.cameraY = ally.y;
-const ap = game.renderer.worldToScreen(ally.x, ally.y);
-game.renderer.clickMarkerUntil = -1;
-game.pointerDown(ap[0], ap[1] - 12 * feedbackZ);
-game.pointerUp(ap[0], ap[1] - 12 * feedbackZ);
-assert.ok(!(game.renderer.clickMarkerUntil > world.time), 'an allied tap shows no invalid cross');
-assert.ok(!game.renderer.selected.has(ally.id), 'the allied building itself is not selected');
 if (human) human.fogOfWar = savedFow;
 
 // Every render scale composites terrain/fog into an offscreen layer at DEVICE
