@@ -16,6 +16,7 @@ const { TutorialHintBox } = require('./tutorial.js');
 const { Hud } = require('./hud.js');
 const { MultiplayerSession } = require('./session.js');
 const { GameAudio } = require('./audio.js');
+const { isEnemyOf } = require('./commander.js');
 const msg = require('./i18n.js');
 
 const HUMAN_ID = 0;
@@ -687,7 +688,9 @@ class Game {
         this.closeSelectionAfterOrder();
         return;
       }
-      if (picked && picked.owner !== HUMAN_ID) {
+      // Teammates are never attack targets (Player.isEnemyOf); neutral units
+      // are still targetable so a capturing unit can walk up to a neutral base.
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
         if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
@@ -732,7 +735,7 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && picked.owner !== HUMAN_ID && ids.length > 0) {
+    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner)) && ids.length > 0) {
       const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
       const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
       if (ids.length === 1) frame.unitId = ids[0];

@@ -10,8 +10,15 @@ function sameTeam(world, a, b) {
   const pa = world.player(a.owner), pb = world.player(b.owner);
   return pa && pb && pa.team != null && pa.team === pb.team;
 }
+// Player.isEnemyOf(): different players, with no team or with different teams.
+// Neutral (owner -1 == Java's null owner) is never an enemy; it can only be
+// captured. Teammates share a team and are never enemies.
+function isEnemyOf(world, ownerId, otherOwnerId) {
+  const a = world.player(ownerId), b = world.player(otherOwnerId);
+  return !!a && !!b && a.id !== b.id && (a.team == null || a.team !== b.team);
+}
 function enemies(world, a, b) {
-  return a && b && a.owner !== b.owner && b.owner >= 0 && !sameTeam(world, a, b);
+  return !!a && !!b && isEnemyOf(world, a.owner, b.owner);
 }
 function isDeployed(unit) {
   return unit.hostedIn === null || (unit.health >= HEALTH_SCALE && (!isFlying(unit) || unit.progress >= typeOf(unit).flyHeight));
@@ -34,8 +41,12 @@ function canGuard(a, b) {
 function canCaptureUnit(a, b) {
   return a.owner !== b.owner && typeOf(a).canCapture && typeOf(b).capturable;
 }
+// Unit.canAttackUnit(): hostile, non-neutral, alive, not in the same team,
+// visible through the attacker's fog of war, not docked in a host, and the
+// damage matrix must allow this attacker to hurt this target type.
 function canAttackUnit(world, a, b) {
   return enemies(world, a, b) && !world.isDestroyed(b) && b.hostedIn === null
+    && world.isUnitVisible(world.player(a.owner), b)
     && damageAgainst(b.typeId, a.typeId) > 0;
 }
 function canInteractWith(world, a, b) {
@@ -416,7 +427,7 @@ function applyCommand(world, frame) {
 }
 
 module.exports = {
-  applyCommand, isCommandable, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
+  applyCommand, isCommandable, isEnemyOf, sameTeam, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
   moveUnitToInternal, moveUnitsTo, targetUnitInternal, targetUnits, attackUnitInternal,
   attackMoveInternal, repairUnit, repairUnits, setAuto, toggleHostedAuto,
   toggleHostedAutoUnits, stopUnit, stopUnits, formSquad, assignSquad, leaveSquad,

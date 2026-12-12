@@ -14,6 +14,12 @@ class TerrainGrid {
     // per-cell static site terrain id (-1 none) and variant index
     this.site = new Int16Array(width * height).fill(-1);
     this.siteVariant = new Int16Array(width * height).fill(0);
+    // GridCell.unit: only immobile units occupy a cell (World.spawnUnit).
+    // staticUnitType / staticUnitDir let the pathfinder redirect a blocked tile
+    // to the building's approach tile (TerrainGrid.buildTerrainWithPathFinder).
+    this.staticUnit = new Uint8Array(width * height);
+    this.staticUnitType = new Int16Array(width * height).fill(-1);
+    this.staticUnitDir = new Int8Array(width * height).fill(-1);
     // per-cell list of dynamic units (ids), filled by world
     this.cellUnits = new Array(width * height);
     for (let i = 0; i < this.cellUnits.length; i++) this.cellUnits[i] = [];
@@ -63,12 +69,34 @@ class TerrainGrid {
 
   inBoundsTile(x, y) { return x >= 0 && y >= 0 && x < this.width && y < this.height; }
 
-  // canDomainEnter: Ground -> not fully water; Water -> not fully land; Air/Amphibian -> any.
+  // GridCell.isBlocked(): ANY site (cliff, mountain, flora, bridge, ...) or an
+  // immobile unit on the tile blocks it. Sites are painted by the .world parser;
+  // static units are registered by World.spawn(). There is no per-terrain-type
+  // passability rule in the original: all 12 TerrainType sites block equally.
+  isCellBlocked(x, y) {
+    if (!this.inBoundsTile(x, y)) return false;
+    const at = this.idx(x, y);
+    return this.site[at] >= 0 || this.staticUnit[at] === 1;
+  }
+  setStaticUnit(x, y, on, typeId = -1, dir = -1) {
+    if (!this.inBoundsTile(x, y)) return;
+    const at = this.idx(x, y);
+    this.staticUnit[at] = on ? 1 : 0;
+    this.staticUnitType[at] = on ? typeId : -1;
+    this.staticUnitDir[at] = on ? dir : -1;
+  }
+
+  // TerrainGrid.canDomainEnter(): Air ignores everything, Amphibian ignores the
+  // land/water split, Ground needs at least one land corner, Water at least one
+  // water corner. Coast tiles (mixed corners) are enterable by both, but the
+  // position is clamped to the correct side by clampPositionToDomain().
   canDomainEnter(domain, x, y) {
     if (!this.inBoundsTile(x, y)) return false;
+    if (domain === Domain.Air) return true;
+    if (this.isCellBlocked(x, y)) return false;
     if (domain === Domain.Ground) return !this.isAllWaterTile(x, y);
     if (domain === Domain.Water) return !this.isAllLandTile(x, y);
-    return true; // Air, Amphibian
+    return true; // Amphibian
   }
 
   // TerrainGrid.canDomainMoveBetween: corner-level passability for one edge of

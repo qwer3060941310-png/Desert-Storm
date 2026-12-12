@@ -13,7 +13,9 @@ function makeWorld(teams) {
   const lines = [
     'dsf', 'setup:', 'size = 4x6', 'name = Command Test',
     'goal = CAPTURE_FLAG(600, 0:0)', 'time_limit = ', 'nations:',
-    ...(teams || ['N/A', 'N/A', 'N/A']).map((team, i) => `${i} = ${NATIONS[i]} ${team} 5000 300 YES NO 0`),
+    // Unit.canAttackUnit() requires fog visibility; run these command-dispatch
+    // checks on a fully revealed map (fog NO) so targeting is not gated by scouting.
+    ...(teams || ['N/A', 'N/A', 'N/A']).map((team, i) => `${i} = ${NATIONS[i]} ${team} 5000 300 NO NO 0`),
     'units:', 'A0 = BASE_STATION', 'G0 = HUMVEE', 'F0 = TRUCK', 'C0 = AIRFIELD', 'M0 = FIGHTER_PLANE', 'map:',
   ];
   const corner = 'xxxxx';

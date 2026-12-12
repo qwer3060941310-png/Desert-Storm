@@ -129,6 +129,14 @@ function parseWorld(mapModule) {
       }
     }
   }
+  // MapDefinition.paintSite() -> TerrainGrid.setSite(): a site occupies its
+  // GridCell and therefore blocks Ground/Water/Amphibian entry (Air ignores it).
+  for (const s of out.sites) {
+    if (!out.grid.inBoundsTile(s.x, s.y)) continue;
+    const at = out.grid.idx(s.x, s.y);
+    out.grid.site[at] = s.terrainId;
+    out.grid.siteVariant[at] = s.variant;
+  }
   return out;
 }
 

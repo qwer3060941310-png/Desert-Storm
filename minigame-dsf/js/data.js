@@ -55,11 +55,25 @@ const CODE_TO_ID = {
   C: 19, O: 20, D: 21,
 };
 
-// UnitType table. health == cost. producedBy/canProduce hold unit ids.
+// UnitType table. cost == UnitType.health (build cost / production counter),
+// NOT hit points: every unit uses the fixed HEALTH_SCALE = 1000 health scale.
+// Field semantics come from their USAGE in Unit.java / WorldSimulator.java, not
+// from the field names:
+//   damage    -> muzzle offset along the 8-way facing (Unit.fireAt:504-505)
+//   range     -> initial projectile height origin.z (Unit.fireAt:506)
+//   rangeTiles-> real firing / target-acquisition range in tiles
+//   sight     -> projectile lifetime (Volley.intensity limit), not vision
+//   vision    -> fog-of-war reveal radius (World.updateFogOfWar)
+//   moveFactor-> height the projectile's z converges to (WorldSimulator:312)
+//   speed     -> movement step per second (== 0 means immobile)
+//   reload    -> seconds between shots; salvo -> rounds before resupply (0 = unlimited)
+//   ammo      -> null means unarmed; Ammo.Bullets is 0, so never use truthiness
+// Real damage is DAMAGE[targetId][attackerId], see damageAgainst().
 // Fields: id,key,code,name,cost,building,layer,domain,size,moveFactor,speed,
 //         flyHeight,requiresFacing,ammo,damage,range,salvo,reload,
 //         isGeneral,canCapture,capturable,canRepair,truck,vision,rangeTiles,sight,
-//         producedBy[],canProduce[],capacity,canCarryAircraft
+//         producedBy[],canProduce[],capacity,canCarryAircraft,
+//         noRangeBrake (UnitType.r(), fighter plane only), verticalOffset (derived)
 const UNIT_TYPES = [
   { id: 0, key: 'GENERAL', code: 'H', name: 'General', cost: 500, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.34, moveFactor: 0.17, speed: 0.34, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: true, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 1, key: 'HUMVEE', code: 'G', name: 'Humvee', cost: 100, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.36, moveFactor: 0.17, speed: 0.34, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: true, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
@@ -69,7 +83,7 @@ const UNIT_TYPES = [
   { id: 5, key: '4X4', code: '4', name: '4x4', cost: 80, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.33, moveFactor: 0.17, speed: 0.3, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 3, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 6, key: 'MECHANIC', code: 'E', name: 'Mechanic', cost: 300, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.36, moveFactor: 0.17, speed: 0.22, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: false, canRepair: true, truck: false, vision: 1, rangeTiles: 0, sight: 0, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 7, key: 'TRUCK', code: 'F', name: 'Truck', cost: 100, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.37, moveFactor: 0.17, speed: 0.21, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: true, vision: 1, rangeTiles: 0, sight: 0, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
-  { id: 8, key: 'FIGHTER_PLANE', code: 'M', name: 'Fighter Plane', cost: 250, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.2, moveFactor: 1.0, speed: 0.88, flyHeight: 26, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
+  { id: 8, key: 'FIGHTER_PLANE', code: 'M', name: 'Fighter Plane', cost: 250, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.2, moveFactor: 1.0, speed: 0.88, flyHeight: 26, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false, noRangeBrake: true },
   { id: 9, key: 'HELICOPTER', code: 'N', name: 'Helicopter', cost: 300, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.17, moveFactor: 1.0, speed: 0.5, flyHeight: 22, requiresFacing: false, ammo: Ammo.Missile, damage: 0.2, range: 1.0, salvo: 3, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 6, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 10, key: 'GUNBOAT', code: 'P', name: 'Gunboat', cost: 200, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.28, moveFactor: 0.11, speed: 0.24, flyHeight: 0, requiresFacing: false, ammo: Ammo.Shell, damage: 0.2, range: 0.1, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 11, key: 'SUBMARINE', code: 'Q', name: 'Submarine', cost: 400, building: false, layer: Layer.Under, domain: Domain.Water, size: 0.21, moveFactor: 0, speed: 0.2, flyHeight: 0, requiresFacing: false, ammo: Ammo.Torpedo, damage: 0.2, range: 0, salvo: 0, reload: 2.0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 7, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
@@ -84,6 +98,18 @@ const UNIT_TYPES = [
   { id: 20, key: 'OILFIELD', code: 'O', name: 'Oil Field', cost: 2000, building: true, layer: Layer.Base, domain: Domain.Ground, size: 0.5, moveFactor: 0.17, speed: 0, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: true, canRepair: false, truck: false, vision: 2, rangeTiles: 0, sight: 0, producedBy: [5], canProduce: [5], capacity: 8, canCarryAircraft: false },
   { id: 21, key: 'INFANTRY', code: 'D', name: 'Infantry', cost: 60, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.18, moveFactor: 0.17, speed: 0.17, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: true, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
 ];
+
+// UnitType.initialize(): verticalOffset is derived from the flying unit's speed
+// and the speed of its fastest producer (carrier / airfield). The auto-acquire
+// patrol radius in WorldSimulator is (int)(flyHeight - verticalOffset).
+for (const t of UNIT_TYPES) {
+  if (t.flyHeight === 0) { t.verticalOffset = 0; continue; }
+  let producerSpeed = 0;
+  for (const p of UNIT_TYPES) {
+    if (p.canProduce.indexOf(t.id) >= 0 && p.speed > producerSpeed) producerSpeed = p.speed;
+  }
+  t.verticalOffset = (t.speed + producerSpeed) / (2 * t.speed) * t.flyHeight + 0.04;
+}
 
 // Damage matrix indexed [targetId][attackerId]. Sparse rows expanded from
 // DsfRuleset.java lines 86-408 plus the infantry patch (lines 423-479).

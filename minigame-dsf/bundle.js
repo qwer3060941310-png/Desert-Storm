@@ -59,11 +59,25 @@ const CODE_TO_ID = {
   C: 19, O: 20, D: 21,
 };
 
-// UnitType table. health == cost. producedBy/canProduce hold unit ids.
+// UnitType table. cost == UnitType.health (build cost / production counter),
+// NOT hit points: every unit uses the fixed HEALTH_SCALE = 1000 health scale.
+// Field semantics come from their USAGE in Unit.java / WorldSimulator.java, not
+// from the field names:
+//   damage    -> muzzle offset along the 8-way facing (Unit.fireAt:504-505)
+//   range     -> initial projectile height origin.z (Unit.fireAt:506)
+//   rangeTiles-> real firing / target-acquisition range in tiles
+//   sight     -> projectile lifetime (Volley.intensity limit), not vision
+//   vision    -> fog-of-war reveal radius (World.updateFogOfWar)
+//   moveFactor-> height the projectile's z converges to (WorldSimulator:312)
+//   speed     -> movement step per second (== 0 means immobile)
+//   reload    -> seconds between shots; salvo -> rounds before resupply (0 = unlimited)
+//   ammo      -> null means unarmed; Ammo.Bullets is 0, so never use truthiness
+// Real damage is DAMAGE[targetId][attackerId], see damageAgainst().
 // Fields: id,key,code,name,cost,building,layer,domain,size,moveFactor,speed,
 //         flyHeight,requiresFacing,ammo,damage,range,salvo,reload,
 //         isGeneral,canCapture,capturable,canRepair,truck,vision,rangeTiles,sight,
-//         producedBy[],canProduce[],capacity,canCarryAircraft
+//         producedBy[],canProduce[],capacity,canCarryAircraft,
+//         noRangeBrake (UnitType.r(), fighter plane only), verticalOffset (derived)
 const UNIT_TYPES = [
   { id: 0, key: 'GENERAL', code: 'H', name: 'General', cost: 500, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.34, moveFactor: 0.17, speed: 0.34, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: true, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 1, key: 'HUMVEE', code: 'G', name: 'Humvee', cost: 100, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.36, moveFactor: 0.17, speed: 0.34, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: true, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
@@ -73,7 +87,7 @@ const UNIT_TYPES = [
   { id: 5, key: '4X4', code: '4', name: '4x4', cost: 80, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.33, moveFactor: 0.17, speed: 0.3, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 3, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 6, key: 'MECHANIC', code: 'E', name: 'Mechanic', cost: 300, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.36, moveFactor: 0.17, speed: 0.22, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: false, canRepair: true, truck: false, vision: 1, rangeTiles: 0, sight: 0, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 7, key: 'TRUCK', code: 'F', name: 'Truck', cost: 100, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.37, moveFactor: 0.17, speed: 0.21, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: true, vision: 1, rangeTiles: 0, sight: 0, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
-  { id: 8, key: 'FIGHTER_PLANE', code: 'M', name: 'Fighter Plane', cost: 250, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.2, moveFactor: 1.0, speed: 0.88, flyHeight: 26, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
+  { id: 8, key: 'FIGHTER_PLANE', code: 'M', name: 'Fighter Plane', cost: 250, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.2, moveFactor: 1.0, speed: 0.88, flyHeight: 26, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false, noRangeBrake: true },
   { id: 9, key: 'HELICOPTER', code: 'N', name: 'Helicopter', cost: 300, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.17, moveFactor: 1.0, speed: 0.5, flyHeight: 22, requiresFacing: false, ammo: Ammo.Missile, damage: 0.2, range: 1.0, salvo: 3, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 6, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 10, key: 'GUNBOAT', code: 'P', name: 'Gunboat', cost: 200, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.28, moveFactor: 0.11, speed: 0.24, flyHeight: 0, requiresFacing: false, ammo: Ammo.Shell, damage: 0.2, range: 0.1, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 11, key: 'SUBMARINE', code: 'Q', name: 'Submarine', cost: 400, building: false, layer: Layer.Under, domain: Domain.Water, size: 0.21, moveFactor: 0, speed: 0.2, flyHeight: 0, requiresFacing: false, ammo: Ammo.Torpedo, damage: 0.2, range: 0, salvo: 0, reload: 2.0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 7, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
@@ -88,6 +102,18 @@ const UNIT_TYPES = [
   { id: 20, key: 'OILFIELD', code: 'O', name: 'Oil Field', cost: 2000, building: true, layer: Layer.Base, domain: Domain.Ground, size: 0.5, moveFactor: 0.17, speed: 0, flyHeight: 0, requiresFacing: false, ammo: null, damage: 0, range: 0, salvo: 0, reload: 0, isGeneral: false, canCapture: false, capturable: true, canRepair: false, truck: false, vision: 2, rangeTiles: 0, sight: 0, producedBy: [5], canProduce: [5], capacity: 8, canCarryAircraft: false },
   { id: 21, key: 'INFANTRY', code: 'D', name: 'Infantry', cost: 60, building: false, layer: Layer.Base, domain: Domain.Ground, size: 0.18, moveFactor: 0.17, speed: 0.17, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.0, isGeneral: false, canCapture: true, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
 ];
+
+// UnitType.initialize(): verticalOffset is derived from the flying unit's speed
+// and the speed of its fastest producer (carrier / airfield). The auto-acquire
+// patrol radius in WorldSimulator is (int)(flyHeight - verticalOffset).
+for (const t of UNIT_TYPES) {
+  if (t.flyHeight === 0) { t.verticalOffset = 0; continue; }
+  let producerSpeed = 0;
+  for (const p of UNIT_TYPES) {
+    if (p.canProduce.indexOf(t.id) >= 0 && p.speed > producerSpeed) producerSpeed = p.speed;
+  }
+  t.verticalOffset = (t.speed + producerSpeed) / (2 * t.speed) * t.flyHeight + 0.04;
+}
 
 // Damage matrix indexed [targetId][attackerId]. Sparse rows expanded from
 // DsfRuleset.java lines 86-408 plus the infantry patch (lines 423-479).
@@ -169,6 +195,12 @@ class TerrainGrid {
     // per-cell static site terrain id (-1 none) and variant index
     this.site = new Int16Array(width * height).fill(-1);
     this.siteVariant = new Int16Array(width * height).fill(0);
+    // GridCell.unit: only immobile units occupy a cell (World.spawnUnit).
+    // staticUnitType / staticUnitDir let the pathfinder redirect a blocked tile
+    // to the building's approach tile (TerrainGrid.buildTerrainWithPathFinder).
+    this.staticUnit = new Uint8Array(width * height);
+    this.staticUnitType = new Int16Array(width * height).fill(-1);
+    this.staticUnitDir = new Int8Array(width * height).fill(-1);
     // per-cell list of dynamic units (ids), filled by world
     this.cellUnits = new Array(width * height);
     for (let i = 0; i < this.cellUnits.length; i++) this.cellUnits[i] = [];
@@ -218,12 +250,34 @@ class TerrainGrid {
 
   inBoundsTile(x, y) { return x >= 0 && y >= 0 && x < this.width && y < this.height; }
 
-  // canDomainEnter: Ground -> not fully water; Water -> not fully land; Air/Amphibian -> any.
+  // GridCell.isBlocked(): ANY site (cliff, mountain, flora, bridge, ...) or an
+  // immobile unit on the tile blocks it. Sites are painted by the .world parser;
+  // static units are registered by World.spawn(). There is no per-terrain-type
+  // passability rule in the original: all 12 TerrainType sites block equally.
+  isCellBlocked(x, y) {
+    if (!this.inBoundsTile(x, y)) return false;
+    const at = this.idx(x, y);
+    return this.site[at] >= 0 || this.staticUnit[at] === 1;
+  }
+  setStaticUnit(x, y, on, typeId = -1, dir = -1) {
+    if (!this.inBoundsTile(x, y)) return;
+    const at = this.idx(x, y);
+    this.staticUnit[at] = on ? 1 : 0;
+    this.staticUnitType[at] = on ? typeId : -1;
+    this.staticUnitDir[at] = on ? dir : -1;
+  }
+
+  // TerrainGrid.canDomainEnter(): Air ignores everything, Amphibian ignores the
+  // land/water split, Ground needs at least one land corner, Water at least one
+  // water corner. Coast tiles (mixed corners) are enterable by both, but the
+  // position is clamped to the correct side by clampPositionToDomain().
   canDomainEnter(domain, x, y) {
     if (!this.inBoundsTile(x, y)) return false;
+    if (domain === Domain.Air) return true;
+    if (this.isCellBlocked(x, y)) return false;
     if (domain === Domain.Ground) return !this.isAllWaterTile(x, y);
     if (domain === Domain.Water) return !this.isAllLandTile(x, y);
-    return true; // Air, Amphibian
+    return true; // Amphibian
   }
 
   // TerrainGrid.canDomainMoveBetween: corner-level passability for one edge of
@@ -328,7 +382,7 @@ __m["js/pathfinder.js"]=function(module,require){
 // The Java build() precomputes a W*H*W*H byte field for every possible target.
 // We compute the same Dijkstra field for a target on demand and cache it,
 // which is identical for queries but avoids a multi-MB allocation at load time.
-const { Domain } = require("js/data.js");
+const { Domain, UNIT_TYPES, DIRECTIONS } = require("js/data.js");
 
 const INT_MAX = 0x7fffffff;
 const ORTHOGONAL_COST = 10000;
@@ -364,14 +418,16 @@ class DirectionFieldPathFinder {
     this.height = height;
     this.fields = new Map();
     // TerrainGrid.buildTerrainWithPathFinder(): renderPositions / renderPositionsAlt.
-    // With no units docked on a tile these are the tile center itself when the
-    // domain may enter, and null otherwise.
+    // A tile blocked by a site has no render position; a tile occupied by an
+    // immobile unit is redirected to the neighbouring approach tile chosen by
+    // the building's facing (and its producedBy domain for water buildings).
     this.renderPositions = new Array(width * height);
     this.renderPositionsAlt = new Array(width * height);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        this.renderPositions[this.idx(x, y)] = this.grid.canDomainEnter(Domain.Ground, x, y) ? [x, y] : null;
-        this.renderPositionsAlt[this.idx(x, y)] = this.grid.canDomainEnter(Domain.Water, x, y) ? [x, y] : null;
+        const at = this.idx(x, y);
+        this.renderPositions[at] = this.renderPositionFor(Domain.Ground, x, y);
+        this.renderPositionsAlt[at] = this.renderPositionFor(Domain.Water, x, y);
       }
     }
     this.tileRenderLists = null; // lazily built: needs Ground direction queries
@@ -379,6 +435,23 @@ class DirectionFieldPathFinder {
 
   idx(x, y) { return y * this.width + x; }
   inTile(x, y) { return x >= 0 && y >= 0 && x < this.width && y < this.height; }
+
+  renderPositionFor(domain, x, y) {
+    if (this.grid.canDomainEnter(domain, x, y)) return [x, y];
+    const at = this.idx(x, y);
+    const typeId = this.grid.staticUnitType[at];
+    if (typeId === undefined || typeId < 0) return null;
+    const t = UNIT_TYPES[typeId];
+    const waterProducer = t.producedBy.some(id => UNIT_TYPES[id].domain === Domain.Water);
+    // Shipyards (producedBy hasDomain Water) use the opposite facing for the
+    // ground field, and only they get a water-side approach tile.
+    if (domain === Domain.Water && !waterProducer) return null;
+    const facing = this.grid.staticUnitDir[at];
+    if (facing === undefined || facing < 0) return null;
+    const dir = DIRECTIONS[domain === Domain.Water || !waterProducer ? facing : ((facing + 4) & 7)];
+    const nx = x + dir.dx, ny = y + dir.dy;
+    return this.inTile(nx, ny) ? [nx, ny] : null;
+  }
 
   // TerrainGrid.buildTerrainWithPathFinder(): for every ground render position,
   // collect reachable coast tiles in expanding square rings (max 12 per ring).
@@ -754,6 +827,14 @@ function parseWorld(mapModule) {
         }
       }
     }
+  }
+  // MapDefinition.paintSite() -> TerrainGrid.setSite(): a site occupies its
+  // GridCell and therefore blocks Ground/Water/Amphibian entry (Air ignores it).
+  for (const s of out.sites) {
+    if (!out.grid.inBoundsTile(s.x, s.y)) continue;
+    const at = out.grid.idx(s.x, s.y);
+    out.grid.site[at] = s.terrainId;
+    out.grid.siteVariant[at] = s.variant;
   }
   return out;
 }
@@ -1227,8 +1308,15 @@ function sameTeam(world, a, b) {
   const pa = world.player(a.owner), pb = world.player(b.owner);
   return pa && pb && pa.team != null && pa.team === pb.team;
 }
+// Player.isEnemyOf(): different players, with no team or with different teams.
+// Neutral (owner -1 == Java's null owner) is never an enemy; it can only be
+// captured. Teammates share a team and are never enemies.
+function isEnemyOf(world, ownerId, otherOwnerId) {
+  const a = world.player(ownerId), b = world.player(otherOwnerId);
+  return !!a && !!b && a.id !== b.id && (a.team == null || a.team !== b.team);
+}
 function enemies(world, a, b) {
-  return a && b && a.owner !== b.owner && b.owner >= 0 && !sameTeam(world, a, b);
+  return !!a && !!b && isEnemyOf(world, a.owner, b.owner);
 }
 function isDeployed(unit) {
   return unit.hostedIn === null || (unit.health >= HEALTH_SCALE && (!isFlying(unit) || unit.progress >= typeOf(unit).flyHeight));
@@ -1251,8 +1339,12 @@ function canGuard(a, b) {
 function canCaptureUnit(a, b) {
   return a.owner !== b.owner && typeOf(a).canCapture && typeOf(b).capturable;
 }
+// Unit.canAttackUnit(): hostile, non-neutral, alive, not in the same team,
+// visible through the attacker's fog of war, not docked in a host, and the
+// damage matrix must allow this attacker to hurt this target type.
 function canAttackUnit(world, a, b) {
   return enemies(world, a, b) && !world.isDestroyed(b) && b.hostedIn === null
+    && world.isUnitVisible(world.player(a.owner), b)
     && damageAgainst(b.typeId, a.typeId) > 0;
 }
 function canInteractWith(world, a, b) {
@@ -1633,7 +1725,7 @@ function applyCommand(world, frame) {
 }
 
 module.exports = {
-  applyCommand, isCommandable, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
+  applyCommand, isCommandable, isEnemyOf, sameTeam, canEmbark, canGuard, canCaptureUnit, canAttackUnit,
   moveUnitToInternal, moveUnitsTo, targetUnitInternal, targetUnits, attackUnitInternal,
   attackMoveInternal, repairUnit, repairUnits, setAuto, toggleHostedAuto,
   toggleHostedAutoUnits, stopUnit, stopUnits, formSquad, assignSquad, leaveSquad,
@@ -1661,6 +1753,9 @@ const ORD = 10000, DIAG = 14142;   // movement cost units (Java)
 const ARRIVE_D2 = 0.7056;          // 0.84^2 arrival radius
 const HIT_EPS = 0.12;              // WorldSimulator projectile hit threshold
 const EFFECT_TIME = 1.5;           // hit effect duration
+const ROTATION_MASK = 31;          // (unit.id & 31) == (turn & 31) firing rotation
+const FACING_ARC = Math.PI / 4;    // requiresFacingTarget opening arc
+const GUARD_BRAKE = 0.5;           // stop at rangeInTiles - 0.5 tiles
 
 // FogOfWar.java: two corner grids; tile visibility is the OR of four corners.
 class FogOfWar {
@@ -1705,12 +1800,12 @@ class World {
     const p = parseWorld(mapModule);
     this.map = p;
     this.grid = p.grid;
-    this.pathfinder = new DirectionFieldPathFinder(p.grid, p.width, p.height);
     this.width = p.width;
     this.height = p.height;
     this.time = 0;
     this.tick = 0;
     this.units = [];
+    this.unitsByTile = null; // lazy tile index used by findAttackTarget()
     this.nextId = 1;
     this.turn = 0;
     this.gameOver = null; // {winnerIds, winnerId, winnerTeam, reason}
@@ -1745,6 +1840,11 @@ class World {
       }
     }
 
+    // World.buildTerrain() runs after map units are spawned: the direction
+    // field needs the immobile-unit occupancy to pick approach tiles.
+    this._pathfinder = new DirectionFieldPathFinder(p.grid, p.width, p.height);
+    this._pathfinderDirty = false;
+
     // Retail WorldSerializer: mode chosen by setup/goal, with map time_limit override.
     this.mode = createGameMode(p);
     this.mode.setWorld(this);
@@ -1760,6 +1860,17 @@ class World {
 
   on(evt, fn) { if (this.listeners[evt]) this.listeners[evt].push(fn); }
   emit(evt, a, b) { (this.listeners[evt] || []).forEach(fn => fn(a, b)); }
+
+  // TerrainGrid.buildTerrain() snapshots immobile-unit occupancy into render
+  // positions. Rebuild lazily when static occupancy changes after construction
+  // (e.g. headless tests spawning a base on an empty world).
+  get pathfinder() {
+    if (this._pathfinderDirty) {
+      this._pathfinder = new DirectionFieldPathFinder(this.grid, this.width, this.height);
+      this._pathfinderDirty = false;
+    }
+    return this._pathfinder;
+  }
 
   // Unit.setAngle(): angle and Direction are one state in Java. Keeping the
   // single setter makes every left/right turn update both fields consistently.
@@ -1790,8 +1901,29 @@ class World {
     };
     // Unit.create: immobile && player==null -> health 0
     if (owner < 0 && t.speed === 0) u.health = 0;
+    // World.spawnUnit(): immobile units occupy their tile (GridCell.unit), so
+    // canDomainEnter() treats the tile as blocked for Ground/Water/Amphibian.
+    if (t.speed === 0 && this.grid.inBoundsTile(Math.floor(x), Math.floor(y))) {
+      this.grid.setStaticUnit(Math.floor(x), Math.floor(y), true, typeId, u.dir);
+      if (this._pathfinder) this._pathfinderDirty = true;
+    }
     this.units.push(u);
+    this.unitsByTile = null;
     return u;
+  }
+
+  // TerrainGrid.getUnitsAtTile() / getUnitAtTile(): index the live units by tile
+  // so spiral target acquisition does not scan the whole unit list per tile.
+  rebuildUnitTiles() {
+    const map = new Map();
+    for (const u of this.units) {
+      if (this.isDestroyed(u)) continue;
+      const key = Math.floor(u.y) * this.width + Math.floor(u.x);
+      let list = map.get(key);
+      if (!list) { list = []; map.set(key, list); }
+      list.push(u);
+    }
+    this.unitsByTile = map;
   }
 
   unitById(id) { return this.units.find(u => u.id === id) || null; }
@@ -1834,7 +1966,14 @@ class World {
       const u = this.units[i];
       // Java deactivates the effect when its elapsed time exceeds 1.5s (strictly),
       // so a zero-ish remaining timer still survives one more tick.
-      if (this.isDestroyed(u) && u.effects < -dt / 2 && !u.volleyActive) this.units.splice(i, 1);
+      if (this.isDestroyed(u) && u.effects < -dt / 2 && !u.volleyActive) {
+        if (UNIT_TYPES[u.typeId].speed === 0) {
+          this.grid.setStaticUnit(Math.floor(u.x), Math.floor(u.y), false);
+          this._pathfinderDirty = true;
+        }
+        this.units.splice(i, 1);
+        this.unitsByTile = null;
+      }
     }
 
     // WorldSimulator: fog is refreshed for one player every eight ticks.
@@ -1851,7 +1990,11 @@ class World {
     // combat + movement per unit (index order, like Java)
     for (const u of this.units) this.stepUnit(u, dt);
 
-    // volleys resolved inside stepUnit (simplified direct-fire) - see resolveAttack
+    // WorldSimulator runs two id-based rotations AFTER the per-unit loop:
+    // (turn+16)&31 = auto acquisition / hosted-auto propagation,
+    // (turn)&31    = main firing rotation. Keeping them outside stepUnit() means
+    // docked units (e.g. a tank still inside its base station) are considered too.
+    this.stepRotations(dt);
 
     // periodic: 0.2s = 6 ticks
     if (this.tick % 6 === 0) this.periodicPoint2();
@@ -1904,7 +2047,6 @@ class World {
       if (!target || this.isDestroyed(target)) Commander.stopGuarding(u);
       else { u.guardX = target.x; u.guardY = target.y; }
     }
-    if (u.orderMode === 'auto' && this.tick % 15 === 0) this.autoAcquire(u);
     if (u.orderMode === 'repair' && !u.guarding) {
       const player = this.player(u.owner);
       if (player) Commander.repairUnit(this, player, u);
@@ -1912,9 +2054,6 @@ class World {
 
     // movement
     if (u.guarding) this.moveToward(u, u.guardX, u.guardY, dt);
-
-    // firing rotation: (id & 31) == (turn & 31)
-    if ((u.id & 31) === (this.turn & 31)) this.tryFire(u, dt);
 
     // WorldSimulator: flying units burn `progress` by this tick's step budget
     // (f11) and are destroyed when the allowance reaches zero.
@@ -1928,20 +2067,83 @@ class World {
     }
   }
 
-  autoAcquire(u) {
-    const t = UNIT_TYPES[u.typeId];
-    if (!t.damage || t.damage <= 0) return;
-    let best = null, bd = Math.max(t.sight, t.rangeTiles) ** 2;
-    for (const o of this.units) {
-      if (o.owner === u.owner || o.owner < 0 || this.isDestroyed(o)) continue;
-      if (damageAgainst(o.typeId, u.typeId) <= 0) continue;
-      const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
-      if (d2 < bd) { bd = d2; best = o; }
+  // WorldSimulator.java:675-813 - the two id-hash rotations spread target
+  // acquisition and firing over 32 frames instead of scanning every unit each tick.
+  stepRotations(dt) {
+    // Tile lists reflect position AFTER this tick's movement (Java refreshes
+    // them at the end of every unit's update).
+    this.rebuildUnitTiles();
+    const autoSlot = (this.turn + 16) & ROTATION_MASK;
+    const fireSlot = this.turn & ROTATION_MASK;
+    for (const u of this.units) {
+      const slot = u.id & ROTATION_MASK;
+      if (slot === autoSlot) this.autoRotation(u);
+      if (slot === fireSlot) this.tryFire(u, dt);
     }
-    if (!best) return;
-    Commander.guardUnit(u, best);
-    if (u.hostedIn !== null) Commander.setRallyToUnit(u, this.unitById(u.hostedIn));
-    else Commander.setRallyToPosition(u, u.x, u.y);
+  }
+
+  autoRotation(u) {
+    // WorldSimulator.java:735-745: a carrier/airfield with hostedAuto keeps its
+    // docked aircraft in auto order mode.
+    if (u.hostedAuto) {
+      for (const sid of u.subUnits) {
+        const sub = this.unitById(sid);
+        if (sub && sub.orderMode !== 'auto' && sub.count === 0) sub.orderMode = 'auto';
+      }
+    }
+    this.autoAcquire(u);
+  }
+
+  // WorldSimulator.java:689-733: auto units docked inside a host scan for
+  // targets within (int)(flyHeight - verticalOffset), prioritising damage and
+  // breaking ties by distance; the host becomes the return rally point.
+  autoAcquire(u) {
+    if (u.orderMode !== 'auto' || u.guarding || u.count !== 0 || this.isDestroyed(u)) return;
+    if (u.hostedIn === null) return;
+    const host = this.unitById(u.hostedIn);
+    if (!host || host.hostedIn !== null) return;
+    const player = this.player(u.owner);
+    if (!player) return;
+    const t = UNIT_TYPES[u.typeId];
+    const radius = Math.trunc(t.flyHeight - t.verticalOffset);
+    const radius2 = radius * radius;
+    let best = null, bestDamage = 0, bestD2 = radius2;
+    for (const o of this.units) {
+      const d2 = Math.trunc((o.x - u.x) ** 2 + (o.y - u.y) ** 2);
+      if (d2 > radius2) continue;
+      const dmg = damageAgainst(o.typeId, u.typeId);
+      if (!(dmg > bestDamage || (dmg === bestDamage && d2 <= bestD2))) continue;
+      if (!this.isUnitVisible(player, o) || !Commander.canAttackUnit(this, u, o)) continue;
+      best = o; bestDamage = dmg; bestD2 = d2;
+    }
+    if (best) {
+      // Fighter planes are aimed at a position (strafing run), everything else
+      // is guarded as a unit; both return to the carrier/airfield afterwards.
+      if (best.typeId === ID.FIGHTER_PLANE) Commander.guardPosition(u, best.x, best.y);
+      else Commander.guardUnit(u, best);
+      Commander.setRallyToUnit(u, host);
+    } else if (u.typeId === ID.FIGHTER_PLANE && (player.explore || player.fog)) {
+      // No target: scout in a circle around the host.
+      const angle = ((Math.trunc(this.time * 10000) % 360) / 360) * 2 * Math.PI;
+      const px = u.x + Math.cos(angle) * radius, py = u.y + Math.sin(angle) * radius;
+      if (this.grid.inBoundsTile(Math.floor(px), Math.floor(py))) {
+        Commander.guardPosition(u, px, py);
+        Commander.setRallyToUnit(u, host);
+      }
+    }
+  }
+
+  // Unit.hasAttackableGuardTarget / hasCapturableGuardTarget.
+  guardTarget(u) {
+    return u.guarding && u.guardUnitId !== null ? this.unitById(u.guardUnitId) : null;
+  }
+  hasAttackableGuardTarget(u) {
+    const g = this.guardTarget(u);
+    return !!g && Commander.canAttackUnit(this, u, g);
+  }
+  hasCapturableGuardTarget(u) {
+    const g = this.guardTarget(u);
+    return !!g && Commander.canCaptureUnit(u, g);
   }
 
   moveToward(u, tx, ty, dt) {
@@ -1956,6 +2158,34 @@ class World {
     let step = t.speed * dt;
     if (u.health <= 250) step *= 0.75;
     if (t.domain === Domain.Amphibian && this.grid.isAllWaterTile(Math.floor(u.x), Math.floor(u.y))) step *= 1.7;
+
+    // WorldSimulator.java:347-390 - guard branch ("guard == attack"): a guard
+    // target that can be attacked or captured inside rangeTiles brakes the unit
+    // at (rangeTiles - 0.5) and fires on reload. Capturing units must keep
+    // closing to the 0.84-tile capture radius, and the fighter plane (r()/p)
+    // never brakes.
+    const guard = this.guardTarget(u);
+    const attackable = this.hasAttackableGuardTarget(u);
+    const capturable = this.hasCapturableGuardTarget(u);
+    if (guard && (attackable || (capturable && guard.owner >= 0))) {
+      const guardDist = Math.sqrt(dist2);
+      if (guardDist <= t.rangeTiles) {
+        const closingInForCapture = t.canCapture && UNIT_TYPES[guard.typeId].capturable
+          && guard.owner !== u.owner;
+        if (!t.noRangeBrake && u.hostedIn === null && !closingInForCapture) {
+          const brakeAt = t.rangeTiles - GUARD_BRAKE;
+          if (guardDist > brakeAt) step = Math.min(step, guardDist - brakeAt);
+          else step = 0;
+        }
+        if (u.hostedIn === null && !u.volleyActive && u.readyTime < this.time
+            && (t.salvo === 0 || u.salvo > 0)) {
+          this.fireVolley(u, guard);
+          u.readyTime = this.time + t.reload;
+          if (t.salvo !== 0) u.salvo = Math.max(0, u.salvo - 1);
+        }
+        if (step <= 0) return;
+      }
+    }
 
     // WorldSimulator movement: follow the direction field's neighbor, then aim
     // at its edge offset (or the exact guard point when on the last tile).
@@ -2069,38 +2299,86 @@ class World {
     u.guarding = false;
   }
 
+  // WorldSimulator.java:771-813 - main firing rotation. There is no explicit
+  // "immobile units cannot fire" test: buildings are disarmed by the ruleset
+  // (ammo null, rangeTiles 0, zero damage matrix columns).
   tryFire(u, dt) {
     const t = UNIT_TYPES[u.typeId];
-    if (!t.ammo || t.damage <= 0 || t.reload <= 0) return;
-    if (u.volleyActive || this.time < u.readyTime) return;
-    // hasSalvo() = salvo != 0. Units with salvo 0 have unlimited ammo.
-    const hasSalvo = t.salvo !== 0;
-    if (hasSalvo && u.salvo <= 0) u.salvo = t.salvo; // replenish when empty (docked/passive)
+    const hasSalvo = t.salvo !== 0; // UnitType.hasSalvo(): 0 means unlimited ammo
     if (hasSalvo && u.salvo <= 0) return;
-    // find nearest visible enemy in rangeTiles
-    let target = null, bd = t.rangeTiles * t.rangeTiles;
-    for (const o of this.units) {
-      if (o.owner === u.owner || o.owner < 0 || this.isDestroyed(o)) continue;
-      const ot = UNIT_TYPES[o.typeId];
-      if (damageAgainst(ot.id, t.id) <= 0) continue;
-      const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
-      if (d2 <= bd) { bd = d2; target = o; }
+    // A guard target owned by someone else is handled by the guard branch in
+    // moveToward(); do not fire twice from the same unit in one tick.
+    const guard = this.guardTarget(u);
+    if (guard && guard.owner !== u.owner) return;
+    if (this.isDestroyed(u) || u.count !== 0 || u.owner < 0) return;
+    if (u.volleyActive || u.readyTime >= this.time) return;  // one volley + reload
+    // Docked units cannot fire, except a ground Shell/Cannonball unit inside an
+    // immobile host (a freshly produced tank/artillery firing from its base).
+    if (u.hostedIn !== null) {
+      const host = this.unitById(u.hostedIn);
+      if (!host || UNIT_TYPES[host.typeId].speed !== 0 || t.domain !== Domain.Ground
+          || (t.ammo !== Ammo.Shell && t.ammo !== Ammo.Cannonball)) return;
     }
+    const target = this.findAttackTarget(u);
     if (!target) return;
-    // requiresFacing: must be roughly aimed
+    let mayFire;
     if (t.requiresFacing) {
       const desired = Math.atan2(target.y - u.y, target.x - u.x);
-      let diff = Math.abs(this.angleDiff(desired, u.angle));
-      if (diff > Math.PI / 4) {
-        // turn toward target at 2*pi*dt per second
-        const d = this.angleDiff(desired, u.angle);
-        this.setAngle(u, u.angle + Math.sign(d) * Math.min(Math.abs(d), 2 * Math.PI * dt));
-        return;
+      if (!u.guarding) {
+        // Java's turn rate is 2*PI*dt*32 (the rotation bucket count).
+        const diff = this.angleDiff(desired, u.angle);
+        const turn = 2 * Math.PI * dt * (ROTATION_MASK + 1);
+        this.setAngle(u, u.angle + Math.sign(diff) * Math.min(Math.abs(diff), turn));
       }
+      mayFire = Math.abs(this.angleDiff(desired, u.angle)) < FACING_ARC;
+    } else {
+      // Salvo units (helicopter) may not fire from the rotation while they have
+      // an attackable/capturable guard target: the guard branch owns their fire.
+      mayFire = !hasSalvo || (!this.hasAttackableGuardTarget(u) && !this.hasCapturableGuardTarget(u));
     }
+    if (!mayFire) return;
     this.fireVolley(u, target);
     u.readyTime = this.time + t.reload;
-    if (hasSalvo) u.salvo--;
+    if (hasSalvo) u.salvo = Math.max(0, u.salvo - 1);
+  }
+
+  // WorldSimulator.findAttackTarget(): expanding square rings from 1 to
+  // rangeInTiles-1, picking the HIGHEST damage-matrix value (not the nearest).
+  // canAttackUnit() supplies team/neutral/fog/hosted/damage-matrix filtering.
+  findAttackTarget(u) {
+    const t = UNIT_TYPES[u.typeId];
+    const limit2 = t.rangeTiles * t.rangeTiles;
+    if (limit2 <= 0 || !this.unitsByTile) this.rebuildUnitTiles();
+    const docked = u.hostedIn !== null;
+    const cx = Math.floor(u.x), cy = Math.floor(u.y);
+    let best = null, bestDamage = 0;
+    for (let ring = 1; ring < t.rangeTiles; ring++) {
+      const right = ring * 2, down = ring * 4, left = right + down, perimeter = ring * 8;
+      let x = cx - ring, y = cy - ring;
+      for (let step = 0; step < perimeter; step++) {
+        if (x >= 0 && x < this.width && y >= 0 && y < this.height) {
+          const list = this.unitsByTile.get(y * this.width + x);
+          if (list) {
+            for (const o of list) {
+              // Java checks getUnitAtTile (immobile) only for undocked units;
+              // docked units can only see mobile units in the tile list.
+              if (docked && UNIT_TYPES[o.typeId].speed === 0) continue;
+              const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
+              if (d2 >= limit2) continue;
+              const dmg = damageAgainst(o.typeId, t.id);
+              if (dmg > bestDamage && Commander.canAttackUnit(this, u, o)) {
+                best = o; bestDamage = dmg;
+              }
+            }
+          }
+        }
+        if (step < right) x++;
+        else if (step < down) y++;
+        else if (step < left) x--;
+        else y--;
+      }
+    }
+    return best;
   }
 
   angleDiff(a, b) {
@@ -2110,12 +2388,13 @@ class World {
     return d;
   }
 
-  // Unit.fireAt():弹药类型、炮口偏移、初始高度与朝向都来自原版。
+  // Unit.fireAt(): ammo type, muzzle offset (damage), initial height (range)
+  // and the 8-way quantized facing (Direction.getAngle()) come from the original.
   fireVolley(attacker, target) {
     const t = UNIT_TYPES[attacker.typeId];
     let ammo = t.ammo;
     if (UNIT_TYPES[target.typeId].layer === Layer.Under) ammo = Ammo.Torpedo;
-    const heading = attacker.angle;
+    const heading = DIRECTIONS[attacker.dir].angle;
     const projectiles = [];
     for (let i = 0; i < MAX_SUB_PROJECTILES; i++) {
       projectiles.push({ launchTime: 0, active: false, position: { x: 0, y: 0, z: 0 } });
@@ -5348,6 +5627,7 @@ const { TutorialHintBox } = require("js/tutorial.js");
 const { Hud } = require("js/hud.js");
 const { MultiplayerSession } = require("js/session.js");
 const { GameAudio } = require("js/audio.js");
+const { isEnemyOf } = require("js/commander.js");
 const msg = require("js/i18n.js");
 
 const HUMAN_ID = 0;
@@ -6019,7 +6299,9 @@ class Game {
         this.closeSelectionAfterOrder();
         return;
       }
-      if (picked && picked.owner !== HUMAN_ID) {
+      // Teammates are never attack targets (Player.isEnemyOf); neutral units
+      // are still targetable so a capturing unit can walk up to a neutral base.
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
         if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
@@ -6064,7 +6346,7 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && picked.owner !== HUMAN_ID && ids.length > 0) {
+    if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner)) && ids.length > 0) {
       const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
       const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
       if (ids.length === 1) frame.unitId = ids[0];

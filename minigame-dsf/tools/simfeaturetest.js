@@ -1,7 +1,8 @@
 // Simulation feature gate: projectiles, fog-of-war and player statistics.
 const assert = require('assert');
 const { World } = require('../js/world.js');
-const { ID, UNIT_TYPES, AMMO, MAX_SUB_PROJECTILES, HEALTH_SCALE } = require('../js/data.js');
+const { ID, UNIT_TYPES, AMMO, MAX_SUB_PROJECTILES, HEALTH_SCALE, Domain } = require('../js/data.js');
+const Commander = require('../js/commander.js');
 
 const NATIONS = ['USA', 'IRAQ', 'FRANCE'];
 const OVERRIDES = {
@@ -117,4 +118,115 @@ assert.strictEqual(MAX_SUB_PROJECTILES, 10);
   assert.ok(w.player(0).stats.damageInflicted >= 1);
 }
 
-console.log('SIMFEATURE_OK ammo volley torpedo fog memory stats');
+// ---- Attack capability parity: DsfRuleset / Unit.canAttackUnit / WorldSimulator ----
+function revealed(w) {
+  for (const p of w.players) { p.fog = false; p.fogOfWar.setAllVisible(1); }
+  w.mode.isGameOver = () => false; // Java's tick() never evaluates victory
+  return w;
+}
+
+// Ammo.Bullets is enum 0: armed units must not be rejected by a truthiness test.
+{
+  const w = revealed(makeWorld());
+  const shooter = fresh(w, ID.HUMVEE, 0, 2.5, 2.5);
+  const enemy = fresh(w, ID.HUMVEE, 1, 3.5, 2.5);
+  assert.strictEqual(UNIT_TYPES[ID.HUMVEE].ammo, 0);
+  for (let i = 0; i < 120; i++) w.step();
+  assert.ok(w.player(0).stats.damageInflicted > 0, 'Bullets (ammo 0) units must fire');
+  assert.ok(enemy.health < HEALTH_SCALE, 'bullet volley must damage its target');
+  assert.ok(shooter.readyTime > 0, 'reload timer must be set');
+}
+
+// findAttackTarget(): highest damage-matrix value wins over the nearest target.
+{
+  const w = revealed(makeWorld());
+  const tank = fresh(w, ID.BATTLE_TANK, 0, 3.5, 3.5);
+  fresh(w, ID.MECHANIC, 1, 4.5, 3.5);                  // 100 damage, 1 tile away
+  const juicy = fresh(w, ID.HUMVEE, 1, 5.5, 3.5);      // 220 damage, 2 tiles away
+  assert.strictEqual(w.findAttackTarget(tank), juicy);
+}
+
+// Player.isEnemyOf / Unit.canAttackUnit: teammates, neutrals and fog.
+{
+  const w = revealed(makeWorld('CAPTURE_FLAG(600, 0:0)', ['A', 'A', 'B']));
+  const a = fresh(w, ID.HUMVEE, 0, 1.5, 1.5);
+  const mate = fresh(w, ID.HUMVEE, 1, 2.5, 1.5);
+  const foe = fresh(w, ID.HUMVEE, 2, 3.5, 1.5);
+  const neutral = fresh(w, ID.HUMVEE, -1, 4.5, 1.5);
+  assert.strictEqual(Commander.isEnemyOf(w, 0, 1), false);
+  assert.strictEqual(Commander.isEnemyOf(w, 0, 2), true);
+  assert.strictEqual(Commander.canAttackUnit(w, a, mate), false, 'teammates are not attackable');
+  assert.strictEqual(Commander.canAttackUnit(w, a, foe), true);
+  assert.strictEqual(Commander.canAttackUnit(w, a, neutral), false, 'neutral is captured, not attacked');
+  w.player(0).fogOfWar.setAllVisible(0);
+  assert.strictEqual(Commander.canAttackUnit(w, a, foe), false, 'unseen enemies are not attackable');
+}
+
+// Guard branch: brake at rangeInTiles - 0.5 and fire while guarding a target.
+{
+  const w = revealed(makeWorld());
+  const a = fresh(w, ID.HUMVEE, 0, 1.5, 3.5);
+  const e = fresh(w, ID.HUMVEE, 1, 5.5, 3.5);
+  Commander.guardUnit(a, e);
+  for (let i = 0; i < 600; i++) w.step();
+  assert.ok(Math.abs(Math.hypot(e.x - a.x, e.y - a.y) - 1.5) < 0.1, 'guard range brake');
+  assert.ok(e.health < HEALTH_SCALE, 'guard branch must open fire');
+}
+
+// requiresFacingTarget: 2*PI*dt*32 turn rate and a +/-PI/4 firing arc.
+{
+  const w = revealed(makeWorld());
+  const art = fresh(w, ID.ARTILLERY, 0, 3.5, 3.5);
+  fresh(w, ID.HUMVEE, 1, 4.5, 3.5);
+  w.setAngle(art, Math.PI);
+  w.step();
+  assert.ok(Math.abs(art.angle) < 0.01, 'facing rotation must reach the target direction');
+  assert.strictEqual(art.volleyActive, true, 'fire inside the facing arc');
+}
+
+// Salvo rounds are consumed and only replenished inside a host; a docked
+// Ground + Shell/Cannonball unit may fire from an immobile host.
+{
+  const w = revealed(makeWorld());
+  const heli = fresh(w, ID.HELICOPTER, 0, 2.5, 2.5);
+  fresh(w, ID.HUMVEE, 1, 3.5, 2.5);
+  for (let i = 0; i < 600; i++) w.step();
+  assert.strictEqual(heli.salvo, 0, 'salvo must not auto-replenish in the field');
+}
+{
+  const w = revealed(makeWorld());
+  const base = fresh(w, ID.BASE_STATION, 0, 3.5, 3.5);
+  const tank = fresh(w, ID.BATTLE_TANK, 0, base.x, base.y);
+  tank.hostedIn = base.id;
+  base.subUnits.push(tank.id);
+  const enemy = fresh(w, ID.HUMVEE, 1, 4.5, 3.5);
+  for (let i = 0; i < 120; i++) w.step();
+  assert.ok(enemy.health < HEALTH_SCALE, 'docked Shell unit fires from its base');
+}
+
+// Terrain passability: sites / static units / all-land / all-water / coast.
+{
+  const w = revealed(makeWorld());
+  const g = w.grid;
+  g.site[g.idx(1, 1)] = 10; // MOUNTAIN site -> GridCell.isBlocked
+  for (const domain of [Domain.Ground, Domain.Water, Domain.Amphibian]) {
+    assert.strictEqual(g.canDomainEnter(domain, 1, 1), false, 'sites block non-air domains');
+  }
+  assert.strictEqual(g.canDomainEnter(Domain.Air, 1, 1), true, 'air ignores terrain');
+  assert.strictEqual(g.canDomainEnter(Domain.Ground, 2, 2), true, 'all-land tile');
+  assert.strictEqual(g.canDomainEnter(Domain.Water, 2, 2), false, 'water cannot enter all-land');
+  g.setCornerLand(3, 3, false); // tile (2,2) becomes a coast tile
+  assert.strictEqual(g.isCoastTile(2, 2), true);
+  assert.strictEqual(g.canDomainEnter(Domain.Ground, 2, 2), true);
+  assert.strictEqual(g.canDomainEnter(Domain.Water, 2, 2), true);
+  for (const [x, y] of [[5, 5], [6, 5], [6, 6], [5, 6]]) g.setCornerLand(x, y, false);
+  assert.strictEqual(g.isAllWaterTile(5, 5), true);
+  assert.strictEqual(g.canDomainEnter(Domain.Ground, 5, 5), false);
+  assert.strictEqual(g.canDomainEnter(Domain.Water, 5, 5), true);
+  g.setStaticUnit(6, 1, true, ID.BASE_STATION, 1); // facing E -> approach tile (7,1)
+  assert.strictEqual(g.canDomainEnter(Domain.Ground, 6, 1), false);
+  assert.strictEqual(g.canDomainEnter(Domain.Air, 6, 1), true);
+  assert.deepStrictEqual(w.pathfinder.renderPositionFor(Domain.Ground, 6, 1), [7, 1]);
+}
+
+console.log('SIMFEATURE_OK ammo volley torpedo fog memory stats attack facing salvo terrain');

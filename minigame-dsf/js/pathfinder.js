@@ -2,7 +2,7 @@
 // The Java build() precomputes a W*H*W*H byte field for every possible target.
 // We compute the same Dijkstra field for a target on demand and cache it,
 // which is identical for queries but avoids a multi-MB allocation at load time.
-const { Domain } = require('./data.js');
+const { Domain, UNIT_TYPES, DIRECTIONS } = require('./data.js');
 
 const INT_MAX = 0x7fffffff;
 const ORTHOGONAL_COST = 10000;
@@ -38,14 +38,16 @@ class DirectionFieldPathFinder {
     this.height = height;
     this.fields = new Map();
     // TerrainGrid.buildTerrainWithPathFinder(): renderPositions / renderPositionsAlt.
-    // With no units docked on a tile these are the tile center itself when the
-    // domain may enter, and null otherwise.
+    // A tile blocked by a site has no render position; a tile occupied by an
+    // immobile unit is redirected to the neighbouring approach tile chosen by
+    // the building's facing (and its producedBy domain for water buildings).
     this.renderPositions = new Array(width * height);
     this.renderPositionsAlt = new Array(width * height);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        this.renderPositions[this.idx(x, y)] = this.grid.canDomainEnter(Domain.Ground, x, y) ? [x, y] : null;
-        this.renderPositionsAlt[this.idx(x, y)] = this.grid.canDomainEnter(Domain.Water, x, y) ? [x, y] : null;
+        const at = this.idx(x, y);
+        this.renderPositions[at] = this.renderPositionFor(Domain.Ground, x, y);
+        this.renderPositionsAlt[at] = this.renderPositionFor(Domain.Water, x, y);
       }
     }
     this.tileRenderLists = null; // lazily built: needs Ground direction queries
@@ -53,6 +55,23 @@ class DirectionFieldPathFinder {
 
   idx(x, y) { return y * this.width + x; }
   inTile(x, y) { return x >= 0 && y >= 0 && x < this.width && y < this.height; }
+
+  renderPositionFor(domain, x, y) {
+    if (this.grid.canDomainEnter(domain, x, y)) return [x, y];
+    const at = this.idx(x, y);
+    const typeId = this.grid.staticUnitType[at];
+    if (typeId === undefined || typeId < 0) return null;
+    const t = UNIT_TYPES[typeId];
+    const waterProducer = t.producedBy.some(id => UNIT_TYPES[id].domain === Domain.Water);
+    // Shipyards (producedBy hasDomain Water) use the opposite facing for the
+    // ground field, and only they get a water-side approach tile.
+    if (domain === Domain.Water && !waterProducer) return null;
+    const facing = this.grid.staticUnitDir[at];
+    if (facing === undefined || facing < 0) return null;
+    const dir = DIRECTIONS[domain === Domain.Water || !waterProducer ? facing : ((facing + 4) & 7)];
+    const nx = x + dir.dx, ny = y + dir.dy;
+    return this.inTile(nx, ny) ? [nx, ny] : null;
+  }
 
   // TerrainGrid.buildTerrainWithPathFinder(): for every ground render position,
   // collect reachable coast tiles in expanding square rings (max 12 per ring).
