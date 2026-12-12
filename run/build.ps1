@@ -13,6 +13,19 @@ $mirror = Join-Path $srcRoot 'build'           # 源码根下的构建产物副�
 New-Item -ItemType Directory -Force -Path $out    | Out-Null
 New-Item -ItemType Directory -Force -Path $mirror | Out-Null
 
+# Remove previously emitted classes before compiling.
+#
+# Why this is required: javac never deletes a .class whose source disappeared, so without this
+# the output tree keeps accumulating dead classes (verified: after deleting GameServer.java and
+# six other sources, all seven .class files were still present). That had two consequences:
+#   1. build.classes measured accumulated history, not the current source tree, so a source file
+#      that quietly stopped compiling was NOT detected - its old .class kept the count up;
+#   2. the mirror we ship contained classes for source files that no longer exist.
+# Only *.class is removed: $out also holds compile.log, and the mirror holds tooling reports
+# (rename-report.tsv, reports/...) that must be preserved.
+Get-ChildItem -Path $out    -Recurse -Filter '*.class' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem -Path $mirror -Recurse -Filter '*.class' -ErrorAction SilentlyContinue | Remove-Item -Force
+
 # 依赖：libGDX + LWJGL 后端 + 原生库 + 辅助库（按候选部署根聚合，不再依赖单一 $root）
 $cp = (@((Get-DsfClasspath)) + @(Get-DsfGetdownJars)) -join ';'
 
@@ -34,8 +47,14 @@ $exit = $LASTEXITCODE
 
 # NOTE: keep this script ASCII-only; non-ASCII literals are decoded as GBK and corrupted.
 $err = (Get-Content $log | Where-Object { $_ -match 'error:' }).Count
-$cls = (Get-ChildItem -Path $out -Recurse -Filter '*.class').Count
-Write-Host "BUILD_DONE exit=$exit errors=$err classes=$cls"
+$all = Get-ChildItem -Path $out -Recurse -Filter '*.class'
+$cls = $all.Count
+# Top-level classes only: 'Foo$1.class' / 'Foo$Bar.class' are nested types. This is the count
+# run\test.ps1 gates on, because it maps ~1:1 onto source files (verified: 419 top-level classes
+# for 421 .java files) while the raw total also moves whenever a refactor adds or removes an
+# anonymous class - churn that says nothing about whether the tree compiled fully.
+$topCls = ($all | Where-Object { $_.Name -notlike '*$*' }).Count
+Write-Host "BUILD_DONE exit=$exit errors=$err classes=$cls topClasses=$topCls"
 if ($exit -ne 0) {
     Write-Host 'BUILD FAILED - first diagnostics:'
     Get-Content $log | Select-Object -First 12

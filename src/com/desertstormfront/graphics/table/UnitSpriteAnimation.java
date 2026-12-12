@@ -23,6 +23,7 @@ public final class UnitSpriteAnimation {
     private int progressTotal;
     private List timedFrames;
     private int timedTotal;
+    private String sheet;
 
     public UnitSpriteAnimation(int i1, int i2, SpriteRegion spriteRegion, List list, List list2) {
         int i6;
@@ -55,6 +56,19 @@ public final class UnitSpriteAnimation {
 
     public int getFacing() {
         return this.facing;
+    }
+
+    /*
+     * Optional per-unit texture sheet (declared as the 6th token of the "unit:" line in
+     * graphic_unit.cfg, e.g. "unit: INFANTRY 0 0 0 0 infantry.png"). Null means the shared
+     * unit atlas (texture_units.png); GameScreen binds the named sheet while drawing the unit.
+     */
+    public String getSheet() {
+        return this.sheet;
+    }
+
+    public void setSheet(String string) {
+        this.sheet = string;
     }
 
     public SpriteRegion getProgressRegion(boolean bl, float f2) {

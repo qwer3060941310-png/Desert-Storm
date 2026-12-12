@@ -461,34 +461,53 @@ extends BaseMenuScreen {
                         f21 = (float)(this.timeLimitListBox.getSelectedIndex() - 1) * 300.0f;
                     }
                     Difficulty difficulty = Difficulty.values()[this.difficultyListBox.getSelectedIndex()];
+                    // 房间列表里显示用的标签。刻意按分支各自赋值: 走 n5 的分支里 n5 才被赋值,
+                    // 直接在分支之后读它会有「可能未初始化」的问题。
+                    String mapLabel = "";
                     if (this.mapListBox.getSelectedIndex() < this.skirmishSaves.length) {
                         n5 = this.skirmishSaves[this.mapListBox.getSelectedIndex()].a;
+                        mapLabel = n5;
                         world = WorldSerializer.load(n5);
                     } else if (this.mapListBox.getSelectedIndex() < this.skirmishSaves.length + 1 * this.randomMapVariants) {
                         int n6 = this.mapListBox.getSelectedIndex() - this.skirmishSaves.length - 0 * this.randomMapVariants;
                         i25 = 32 + 8 * n6;
-                        world = World.create(GameConfig.getMapDefinition(), "Supremacy " + i25 + "x" + i25, ScenarioType.Supremacy, i25, i25, n);
+                        mapLabel = "Supremacy " + i25 + "x" + i25;
+                        world = World.create(GameConfig.getMapDefinition(), mapLabel, ScenarioType.Supremacy, i25, i25, n);
                     } else if (this.mapListBox.getSelectedIndex() < this.skirmishSaves.length + 2 * this.randomMapVariants) {
                         int n4 = this.mapListBox.getSelectedIndex() - this.skirmishSaves.length - 1 * this.randomMapVariants;
                         i25 = 32 + 8 * n4;
-                        world = World.create(GameConfig.getMapDefinition(), "Capture the Flag " + i25 + "x" + i25, ScenarioType.CaptureTheFlag, i25, i25, n);
+                        mapLabel = "Capture the Flag " + i25 + "x" + i25;
+                        world = World.create(GameConfig.getMapDefinition(), mapLabel, ScenarioType.CaptureTheFlag, i25, i25, n);
                     } else if (this.mapListBox.getSelectedIndex() < this.skirmishSaves.length + 3 * this.randomMapVariants) {
                         int n6 = this.mapListBox.getSelectedIndex() - this.skirmishSaves.length - 2 * this.randomMapVariants;
                         i25 = 32 + 8 * n6;
-                        world = World.create(GameConfig.getMapDefinition(), "Defense " + i25 + "x" + i25, ScenarioType.Survival, i25, i25, n);
+                        mapLabel = "Defense " + i25 + "x" + i25;
+                        world = World.create(GameConfig.getMapDefinition(), mapLabel, ScenarioType.Survival, i25, i25, n);
                     } else {
                         n5 = this.campaignSaves[this.mapListBox.getSelectedIndex() - this.skirmishSaves.length - 3 * this.randomMapVariants].a;
+                        mapLabel = n5;
                         world = WorldSerializer.load(n5);
                     }
                     if (this.gameMode instanceof MultiplayerGameMode) {
+                        // 多人: 席位全设为真人 (服务端等全部真人就绪才开战), 再把这份世界
+                        // 整体上传给后端换一间云端战局。本机不监听端口、不跑权威模拟。
                         int n7 = 0;
                         while (n7 < n) {
                             world.activateHumanPlayer();
                             ++n7;
                         }
-                    } else {
-                        world.activateHumanPlayer(faction);
+                        world.setupPlayers(bl, n, i6, i7, i18, i19, (this.moneyListBox.getSelectedIndex() == 0), l13, i15, l16, i8, i9, i10, i11, true, null, i20, f21, difficulty);
+                        try {
+                            ((MultiplayerGameMode)this.gameMode).hostCloudGame(world,
+                                    Messages.format("CloudGameWillBeHostedAsXGame[i18n]: Game will be hosted as \"Game: {0}\".", System.getProperty("user.name")), mapLabel);
+                        }
+                        catch (Exception exception) {
+                            OsfLog.info("Multiplayer: could not host a cloud game: " + exception);
+                            return new MultiplayerLobbyScreen(exception);
+                        }
+                        return new LoadGameScreen(this.gameMode);
                     }
+                    world.activateHumanPlayer(faction);
                     world.setupPlayers(bl, n, i6, i7, i18, i19, (this.moneyListBox.getSelectedIndex() == 0), l13, i15, l16, i8, i9, i10, i11, true, null, i20, f21, difficulty);
                     this.gameMode.startSession(world);
                     return new LoadGameScreen(this.gameMode);

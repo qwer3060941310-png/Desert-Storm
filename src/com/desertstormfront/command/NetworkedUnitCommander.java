@@ -31,7 +31,7 @@ import com.desertstormfront.game.model.UnitList;
 import com.desertstormfront.game.model.UnitType;
 import com.desertstormfront.game.player.Player;
 import com.desertstormfront.game.player.UnitGroup;
-import com.desertstormfront.session.impl.GameClient;
+import com.desertstormfront.session.client.GameClient;
 
 public final class NetworkedUnitCommander
 extends UnitCommander {

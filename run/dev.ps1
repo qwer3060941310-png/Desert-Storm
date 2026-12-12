@@ -1,6 +1,6 @@
 # Unified dev task runner (offline build system; ASCII only).
 # Usage: powershell -File run\dev.ps1 <task> [-TimeoutMs N]
-# Tasks: build | run | smoke | test | screen | package | exe | clean | map | javadoc | env | audit | comments | probe
+# Tasks: build | run | smoke | test | screen | package | exe | clean | fresh | map | javadoc | env | audit | comments | probe
 param(
     [Parameter(Position = 0)][string]$Task = 'build',
     [int]$TimeoutMs = 20000
@@ -49,13 +49,65 @@ switch ($Task.ToLower()) {
     }
 
     'clean' {
-        foreach ($d in @((Join-Path $root 'appbuild'), (Join-Path $root 'dist'),
-                         (Join-Path $srcRoot 'build'), (Join-Path $srcRoot 'dist'))) {
-            if (Test-Path $d) { Remove-Item $d -Recurse -Force; Write-Host "removed: $d" }
+        # Regenerable outputs only. The previous version deleted <root>\dist and
+        # <srcRoot>\build WHOLESALE and would have destroyed two things that no script
+        # rebuilds:
+        #
+        #   dist\DesertStormfrontOnline-client.zip (130 MB) + dist\client\
+        #       'DesertStormfrontOnline' appears in no .ps1/.bat/.gradle/js file - the
+        #       Online client is a pre-existing deliverable, so a blanket dist\ delete
+        #       loses it for good.
+        #   <srcRoot>\build\reports\ + rename-report.tsv
+        #       build.ps1's own comment says the mirror "holds tooling reports
+        #       (rename-report.tsv, reports/...) that must be preserved"; only the class
+        #       mirror (com\) and compile.log belong to the build.
+        #
+        # Everything removed below is recreated by build.ps1 / package.ps1 /
+        # package-exe.ps1. Verified that every jar under dist\ also exists in lib\
+        # (except the generated DesertStormfront.jar), so removing dist\*.jar is safe.
+        $dirs = @(
+            (Join-Path $root 'appbuild'),
+            (Join-Path $root 'dist\win'),
+            (Join-Path $root 'dist\data'),
+            (Join-Path $root 'dist\mod'),
+            (Join-Path $srcRoot 'build\com'),
+            (Join-Path $srcRoot 'build\classes'),
+            # Stale second app image. package-exe.ps1's comment asks to keep this deleted:
+            # launching it fails with 'Error opening ...\app\DesertStormfront.cfg', and
+            # run\run-exe.ps1 deliberately resolves the deploy root instead of this path.
+            (Join-Path $srcRoot 'dist\win'),
+            (Join-Path $srcRoot 'dist\data'),
+            (Join-Path $srcRoot 'dist\mod')
+        )
+        foreach ($d in $dirs) {
+            if (Test-Path $d) { Remove-Item $d -Recurse -Force; Write-Host "removed dir : $d" }
+        }
+        foreach ($r in @($root, $srcRoot)) {
+            $dist = Join-Path $r 'dist'
+            if (-not (Test-Path $dist)) { continue }
+            Get-ChildItem -Path $dist -File -Filter '*.jar' -ErrorAction SilentlyContinue |
+                ForEach-Object { Remove-Item $_.FullName -Force; Write-Host "removed file: $($_.FullName)" }
+        }
+        foreach ($f in @((Join-Path $root 'appbuild\classes\compile.log'),
+                         (Join-Path $srcRoot 'build\compile.log'))) {
+            if (Test-Path $f) { Remove-Item $f -Force; Write-Host "removed file: $f" }
         }
         Get-ChildItem -Path $runDir -Filter '*.log' -ErrorAction SilentlyContinue |
             ForEach-Object { Remove-Item $_.FullName -Force }
         Write-Host 'CLEAN_DONE'
+    }
+
+    'fresh' {
+        # Clean then rebuild the whole desktop chain from scratch, so the shipped exe can
+        # never contain a stale class or jar. Rationale: package-exe.ps1 only rebuilds the
+        # main jar when it is MISSING, so an incremental 'exe' can silently package an old
+        # jar (hit for real: a 12-day-old app image was being launched).
+        foreach ($t in @('clean', 'build', 'package', 'exe')) {
+            Write-Host ("fresh: " + $t)
+            & $PSCommandPath $t
+            if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "fresh: task '$t' failed ($LASTEXITCODE)" }
+        }
+        Write-Host 'FRESH_DONE'
     }
 
     'run' {
@@ -75,7 +127,7 @@ switch ($Task.ToLower()) {
 
     default {
         Write-Host "unknown task: $Task"
-        Write-Host "available: build run smoke package exe clean map javadoc env"
+        Write-Host "available: build run smoke package exe clean fresh map javadoc env"
         exit 1
     }
 }

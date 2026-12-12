@@ -334,7 +334,13 @@ public final class WorldSimulator {
                 if (unitType.getDomain() == Domain.Amphibian && terrainGrid.isAllWaterTileAtPosition((Vec2)object4)) {
                     f22 *= 1.7f;
                 }
-                float f = unit3 != null ? 0.84f : (f11 = f22 * f2 * (unit.getHealth() <= 250 ? 0.75f : 1.0f));
+                // Dock-and-emerge fix: a unit still hosted inside its producer (unit3 != null)
+                // was left with f11 == 0 because the 0.84f emergence-speed factor was discarded
+                // into an unused local. As a result docked units never moved, so produced/loaded
+                // units could never leave the base. Compute f11 in BOTH branches (the docked branch
+                // simply uses the 0.84f emergence factor instead of the health factor); the
+                // zeroing below still keeps units that are mid-production from leaving early.
+                f11 = f22 * f2 * (unit3 != null ? 0.84f : (unit.getHealth() <= 250 ? 0.75f : 1.0f));
                 if (unit3 != null && (unit.getHealth() < unitType.getHealthScale() || unit.getProgress() < unitType.getAltitude() || unit.getSalvoCount() < unitType.getSalvo())) {
                     f11 = 0.0f;
                 }
@@ -349,8 +355,16 @@ public final class WorldSimulator {
                     float f29;
                     f10 = ((Vec2)object4).distanceTo(unit.getGuardPositionOrNull());
                     int n = unitType.getRangeInTiles();
+                    // A capturing unit must keep closing in instead of halting at firing range:
+                    // the capture check below fires at ~0.84 tiles, which is closer than any
+                    // weapon range, so stopping out here would make an enemy base impossible to
+                    // capture (matching the old behaviour where only neutral bases could be taken).
+                    Unit captureGuardTarget = unit.getGuardPositionOrNull().getUnit();
+                    boolean closingInForCapture = unitType.canCapture() && captureGuardTarget != null
+                            && captureGuardTarget.getUnitType().isCapturable()
+                            && captureGuardTarget.getOwner() != unit.getOwner();
                     if ((unit.hasAttackableGuardTarget() || unit.hasCapturableGuardTarget() && unit.getGuardPositionOrNull().getUnit().getOwner() != null) && f10 <= (float)n) {
-                        if (!unitType.r() && unit.getPosition().getUnit() == null) {
+                        if (!unitType.r() && unit.getPosition().getUnit() == null && !closingInForCapture) {
                             f9 = 0.5f;
                             if (f10 > (float)n - f9) {
                                 if (f11 > f10 - ((float)n - f9)) {
@@ -398,6 +412,43 @@ public final class WorldSimulator {
                         bl = false;
                         f4 = unit.getGuardPositionOrNull().getX();
                         f29 = unit.getGuardPositionOrNull().getY();
+                    }
+                    // Dock-and-emerge (step 2): a hosted unit whose move order points at a free
+                    // map tile must actually step off the (blocked) building tile. The step below
+                    // is computed from f9/f8 as if the unit already stood on a normal tile, but a
+                    // docked unit's position IS the host's tile, so the first step never lines up
+                    // and the unit stays stuck inside the base. Emerge it onto the passable
+                    // neighbour of the host that is closest to the move target, then let the normal
+                    // movement code take over. Only the explicit move case (guard is a free tile,
+                    // getUnit() == null) is affected; guarding/following another unit keeps it docked.
+                    if (unit3 != null && f11 > 0.0f && unit.getGuardPositionOrNull().getUnit() == null) {
+                        int hx = (int) f9;
+                        int hy = (int) f8;
+                        int bestX = hx;
+                        int bestY = hy;
+                        float bestD = Float.MAX_VALUE;
+                        int[][] directions = new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                        for (int[] direction : directions) {
+                            int nx = hx + direction[0];
+                            int ny = hy + direction[1];
+                            if (terrainGrid.isInsideGrid((float) nx, (float) ny)
+                                    && terrainGrid.canDomainEnter(unitType.getDomain(), nx, ny)
+                                    && !terrainGrid.isCellBlocked(nx, ny)) {
+                                float d = (nx - f4) * (nx - f4) + (ny - f29) * (ny - f29);
+                                if (d < bestD) {
+                                    bestD = d;
+                                    bestX = nx;
+                                    bestY = ny;
+                                }
+                            }
+                        }
+                        if (bestD != Float.MAX_VALUE && (bestX != hx || bestY != hy)) {
+                            unit.setPosition((float) bestX + 0.5f, (float) bestY + 0.5f);
+                            object4 = unit.getPosition();
+                            unit3 = ((UnitPosition) object4).getUnit();
+                            f9 = ((UnitPosition) object4).getX();
+                            f8 = ((UnitPosition) object4).getY();
+                        }
                     }
                     Neighbor neighbor = terrainGrid.findReachableNeighbor(unitType.getDomain(), f9, f8, f4, f29);
                     if (neighbor.isValid()) {
@@ -498,7 +549,12 @@ public final class WorldSimulator {
                         }
                         unit.setMoveProgress(unit.getMoveProgress() + f44);
                         unit.setPosition(unitList2, unitList3);
-                        if (f45 * f45 + f41 * f41 > f11 * f11 * 0.9f) {
+                        // Turn towards the move direction whenever the unit is actually moving
+                        // (f44 is this step's length, zero only when blocked or already there).
+                        // The old test compared the step against the FULL step budget, so near
+                        // the destination - and in particular while backing away from it - the
+                        // whole block was skipped and the unit kept its previous facing.
+                        if (f44 > 1.0E-4f) {
                             if (unit3 != null) {
                                 unit.setAngle(f46);
                             } else {
@@ -519,7 +575,8 @@ public final class WorldSimulator {
                             if (f25.canEmbark(unit)) {
                                 unit.dockInto(unit.getGuardPositionOrNull().getUnit());
                                 unit.executeOrder();
-                            } else if (f25.getUnitType().isCapturable() && unitType.canCapture() && f25.getOwner() == null) {
+                            } else if (f25.getUnitType().isCapturable() && unitType.canCapture()
+                                    && (f25.getOwner() == null || f25.getOwner() != unit.getOwner())) {
                                 CaptureTheFlagMode captureTheFlagMode;
                                 f25.setOwner(unit.getOwner());
                                 f25.setHealth(f25.getUnitType().getHealthScale() / 3);

@@ -416,6 +416,10 @@ extends MapDefinition {
         Object var2_1 = null;
         this.unitTypes.add(this.infantry);
         this.baseStation.getProducedBy().add(this.infantry);
+        // canProduce is what Unit.canProduceOrCarry / canEmbark consult, so without this entry
+        // the infantry could be *built* (the HUD lists producedBy) but never walk back into the
+        // base - and therefore could never use the docked-unit repair/regeneration pass.
+        this.baseStation.getCanProduce().add(this.infantry);
         int[][] nArray22 = this.costMatrix;
         int i4 = nArray22.length;
         int[][] nArray23 = new int[i4 + 1][];
@@ -429,6 +433,49 @@ extends MapDefinition {
         }
         nArray23[17][21] = 60;
         nArray23[i4] = new int[nArray23[0].length];
+        // The matrix is indexed [target][attacker]. Only [base station][infantry] used to be
+        // filled in, so Unit.canAttackUnit (which requires getDamageAgainst(target) > 0)
+        // rejected every other target and the infantry could only ever shoot at a base.
+        // Column 21 = what the infantry deals to each target.
+        nArray23[0][21] = 60;    // general
+        nArray23[1][21] = 50;    // humvee
+        nArray23[2][21] = 10;    // battle tank (small arms bounce off armour)
+        nArray23[3][21] = 20;    // artillery
+        nArray23[4][21] = 10;    // missile tank
+        nArray23[5][21] = 40;    // 4x4
+        nArray23[6][21] = 20;    // mechanic
+        nArray23[7][21] = 30;    // truck
+        nArray23[8][21] = 5;     // fighter plane
+        nArray23[9][21] = 10;    // helicopter
+        nArray23[10][21] = 10;   // gunboat
+        nArray23[11][21] = 0;    // submarine (nothing to shoot at from the surface)
+        nArray23[12][21] = 5;    // cruiser
+        nArray23[13][21] = 5;    // chinnook
+        nArray23[14][21] = 5;    // carrier
+        nArray23[15][21] = 5;    // transport ship
+        nArray23[16][21] = 10;   // hovercraft
+        nArray23[18][21] = 20;   // shipyard
+        nArray23[19][21] = 20;   // airfield
+        nArray23[20][21] = 20;   // oil field
+        // Row 21 = what the infantry takes from each attacker (it used to be all zero,
+        // which made the infantry immune to every weapon in the game).
+        nArray23[21][0] = 20;    // general
+        nArray23[21][1] = 60;    // humvee
+        nArray23[21][2] = 100;   // battle tank
+        nArray23[21][3] = 80;    // artillery
+        nArray23[21][4] = 10;    // missile tank
+        nArray23[21][5] = 50;    // 4x4
+        nArray23[21][6] = 10;    // mechanic
+        nArray23[21][7] = 0;     // truck (unarmed)
+        nArray23[21][8] = 20;    // fighter plane
+        nArray23[21][9] = 80;    // helicopter
+        nArray23[21][10] = 20;   // gunboat
+        nArray23[21][11] = 0;    // submarine (cannot surface)
+        nArray23[21][12] = 60;   // cruiser
+        nArray23[21][13] = 10;   // chinnook
+        nArray23[21][14] = 30;   // carrier
+        nArray23[21][15] = 10;   // transport ship
+        nArray23[21][16] = 80;   // hovercraft
         this.costMatrix = nArray23;
     }
 

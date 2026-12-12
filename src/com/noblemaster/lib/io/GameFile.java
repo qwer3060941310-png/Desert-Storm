@@ -8,6 +8,7 @@
  */
 package com.noblemaster.lib.io;
 
+import com.badlogic.gdx.Application.ApplicationType;
 import com.badlogic.gdx.Files;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
@@ -87,6 +88,11 @@ public class GameFile {
             return Gdx.files.classpath(this.name);
         }
         if (this.location == FileLocation.EXTERNAL) {
+            // On Android, scoped storage makes the external root unwritable without special
+            // permission, so use the app-private local store instead (no permission, survives install).
+            if (Gdx.app != null && Gdx.app.getType() == ApplicationType.Android) {
+                return Gdx.files.local(this.name);
+            }
             return Gdx.files.external(this.name);
         }
         throw new RuntimeException("File type not supported: " + (Object)((Object)this.location));

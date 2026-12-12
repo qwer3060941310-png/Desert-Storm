@@ -391,11 +391,6 @@ extends BaseMenuScreen {
             }
             case 102: {
                 UserConfig.setFullScreen(!UserConfig.isFullScreen());
-                if (UserConfig.isFullScreen()) {
-                    Gdx.graphics.setDisplayMode(Gdx.graphics.getDesktopDisplayMode());
-                } else {
-                    Gdx.graphics.setDisplayMode(GameConfig.getScreenWidth(), GameConfig.getScreenHeight(), false);
-                }
                 this.resetCursor();
                 return null;
             }

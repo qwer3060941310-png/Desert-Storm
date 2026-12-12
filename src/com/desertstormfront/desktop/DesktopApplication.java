@@ -7,7 +7,10 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.desertstormfront.app.GameApplication;
 import com.desertstormfront.config.GameConfig;
+import com.desertstormfront.net.transport.LocalGameServer;
+import com.desertstormfront.net.transport.ServerLocator;
 import com.desertstormfront.desktop.DesktopLauncher;
+import com.desertstormfront.desktop.DesktopLocalGameServer;
 import com.desertstormfront.desktop.DesktopPortMapper;
 import com.desertstormfront.desktop.MissingGlyphDetector;
 import com.desertstormfront.desktop.PlatformCursor;
@@ -61,6 +64,16 @@ extends GameApplication {
     @Override
     public PortMappingCallback getPortMappingCallback() {
         return new DesktopPortMapper(this);
+    }
+
+    @Override
+    public ServerLocator getServerLocator() {
+        return new ServerLocatorPC(this.getAddressProvider(), this.getPortMappingCallback());
+    }
+
+    @Override
+    public LocalGameServer getLocalGameServer() {
+        return new DesktopLocalGameServer();
     }
 
     @Override

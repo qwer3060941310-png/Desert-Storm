@@ -59,7 +59,28 @@ public strictfp final class World {
     private final float[] wind = new float[2];
     private final UnitList scratchUnits = new UnitList(32);
 
+    /**
+     * 创建一个世界, 随机数用时间播种 —— 每次调用都得到不同的地形。
+     *
+     * <p>真实开局走这个重载; 需要可复现的世界请用 {@link #create(MapDefinition, String, ScenarioType, int, int, int, long)}。
+     */
     public static final World create(MapDefinition mapDefinition, String string, ScenarioType scenarioType, int i3, int i4, int i5) {
+        return create(mapDefinition, string, scenarioType, i3, i4, i5, System.nanoTime());
+    }
+
+    /**
+     * 创建一个世界, 随机数用给定种子播种 —— 同一组参数可复现出完全相同的世界。
+     *
+     * <p><b>种子必须在这里传入。</b>地形、地图模板、角落分配、单位归属全部在**本方法内部**
+     * 由随机数生成; 等 create 返回之后再调用 {@code setRandom(new FastRandom(seed))} 已经
+     * 太晚 —— 地形早已用时间播种的随机烘好, 换种子只能改变后续 tick 的随机行为, 不会改变
+     * 地形。实测: 同一固定种子在同一 JVM 内连建三个世界, 地形校验和三者互不相同。
+     *
+     * <p>需要可复现世界的场景都必须走这个重载: 门禁测试、自建房上传给服务端的世界、
+     * 录像/回放。服务端下发的世界快照自带种子 (见 {@code WorldSerializer}), 因此客户端
+     * 重放与房主生成的世界严格一致。
+     */
+    public static final World create(MapDefinition mapDefinition, String string, ScenarioType scenarioType, int i3, int i4, int i5, long seed) {
         int n;
         int n2;
         Object object;
@@ -78,7 +99,7 @@ public strictfp final class World {
         world.setMapDefinition(mapDefinition);
         world.setName(string);
         world.setDescription((String)null);
-        world.setRandom(new FastRandom());
+        world.setRandom(new FastRandom(seed));
         world.setUnits(new UnitList(2048));
         world.setBirds(new BirdList(16));
         PlayerList playerList = new PlayerList();

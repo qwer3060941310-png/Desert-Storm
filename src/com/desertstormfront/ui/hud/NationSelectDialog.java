@@ -22,6 +22,15 @@ public final class NationSelectDialog
 extends MessageDialog {
     private List nationList;
     private List teamList;
+    /** 房主「踢出」按钮, 与 teamList 一一对应; 单机局/无管理权时为 null。 */
+    private List kickList;
+
+    /**
+     * 踢出按钮的 data 编码: 席位号 + KICK_OFFSET。
+     * 与占席按钮的 data(就是席位号)区分开, 这样同一个 ActionListener 里就能
+     * 用数值区分「点席位」和「点踢出」。
+     */
+    public static final int KICK_OFFSET = 1000;
 
     public NationSelectDialog(PlayerList playerList) {
         this(playerList, null);
@@ -58,11 +67,39 @@ extends MessageDialog {
             this.teamList.add(button);
             ++i5;
         }
+        // 只有传了玩家名(多人局)才需要踢出按钮; 单机局 stringArray 为 null
+        if (stringArray != null) {
+            this.kickList = new ArrayList();
+            i5 = 0;
+            while (i5 < playerList.size()) {
+                float f6 = 98 + i5 % 4 * 102 + (playerList.size() < 4 ? (4 - playerList.size()) * 51 : 0);
+                float f7 = 91 + i5 / 4 * 126 + (playerList.size() <= 4 ? 51 : 0);
+                Button kick = new Button(GuiAssets.getMenuButtonStyle());
+                kick.setData(Integer.valueOf(NationSelectDialog.KICK_OFFSET + i5));
+                kick.setX(f6 - (float)(kick.getStyle().width / 2) + 1.0f);
+                kick.setY(f7 + 34.0f);
+                kick.setVisible(false);
+                this.addChild(kick);
+                this.kickList.add(kick);
+                ++i5;
+            }
+        }
         this.setPlayers(playerList, stringArray);
         this.pack();
     }
 
+    /** 兼容旧调用: 不显示踢出按钮。 */
     public void setPlayers(PlayerList playerList, String[] stringArray) {
+        this.setPlayers(playerList, stringArray, false, -1);
+    }
+
+    /**
+     * 刷新席位显示。
+     *
+     * @param canKick   本机是否有房主管理权 (即持有 AdminChannelClient)
+     * @param ownSlot   本机占用的席位, 该席位不显示「踢出」; -1 表示还没占位
+     */
+    public void setPlayers(PlayerList playerList, String[] stringArray, boolean canKick, int ownSlot) {
         boolean i3 = GameConfig.isDarkTheme();
         int i4 = 0;
         while (i4 < playerList.size()) {
@@ -77,6 +114,12 @@ extends MessageDialog {
             } else {
                 ((Label)this.nationList.get(i4)).setText("<open>\n" + (player.getTeam() != null ? (i3 ? Messages.get(player.getTeam().getName()) : Messages.getFallback(player.getTeam().getName())) : ""));
                 ((Button)this.teamList.get(i4)).setEnabled(true);
+            }
+            if (this.kickList != null) {
+                // 只在「有管理权 且 席位已有人 且 不是自己」时允许踢
+                Button kick = (Button)this.kickList.get(i4);
+                boolean allowed = canKick && string != null && i4 != ownSlot;
+                kick.setVisible(allowed);
             }
             ++i4;
         }

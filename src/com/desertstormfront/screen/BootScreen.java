@@ -19,6 +19,12 @@ extends BaseScreen {
     public BaseScreen update() {
         if (this.getLicense().isValid()) {
             GameConfig.setMacBuild(this.getLicense().isMacBuild());
+            // 登录门: 仅在「配了控制面地址 + 没有有效会话 + 玩家没有选择跳过」时插入。
+            // 进入登录门后无论登录还是「离线进入」都会回到这条正常启动链 (PublisherSplashScreen),
+            // 因此对单人战役/遭遇战/自建房零影响。
+            if (LoginScreen.needsLogin()) {
+                return new LoginScreen();
+            }
             return new PublisherSplashScreen();
         }
         // Fail-safe: an invalid/expired license (e.g. the Review market's 90-day trial) used to

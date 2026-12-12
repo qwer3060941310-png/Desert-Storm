@@ -1,0 +1,462 @@
+// Canvas 2D isometric renderer using the ORIGINAL textures + frame configs.
+// Projection, tile UV selection (mask+hash), unit frames and draw order mirror
+// app/support/IsoMathHelper.java and screen/GameScreen.java.
+const { UNIT_TYPES, TERRAIN, TERRAIN_BY_CODE, ID, Layer, Domain, HEALTH_SCALE } = require('./data.js');
+const { progressFrame, timedFrame } = require('./sprites.js');
+
+// Original uses 2:1 isometric: toScreenX(x,y,128)=(x-y)*64, toScreenY(x,y,64)=(x+y)*32.
+// So scale=tile width (128); X factor = scale/2, Y factor = scale/4.
+const BASE_TILE = 128;
+const TEAM_COLORS = ['#3b82f6', '#ef4444', '#eab308', '#a855f7', '#22c55e', '#f97316', '#06b6d4', '#ec4899', '#94a3b8', '#84cc16'];
+// DsfRuleset Faction ids -> rows of texture_flags_xxx.png (32px per row).
+const FACTION_IDS = {
+  USA: 0, AFGHANISTAN: 1, FRANCE: 2, ENGLAND: 3, ITALY: 4,
+  SAUDI_ARABIA: 5, IRAQ: 6, IRAN: 7, EGYPT: 8, REBELS: 9,
+};
+
+function toScreenX(x, y, scale) { return (x - y) * (scale / 2); }
+function toScreenY(x, y, scale) { return (x + y) * (scale / 4); }
+function fromScreen(sx, sy, scale) {
+  const a = scale / 2, b = scale / 4; // sx=(x-y)*a ; sy=(x+y)*b
+  const d = sx / a, s = sy / b;
+  return [(s + d) / 2, (s - d) / 2];
+}
+
+// Deterministic hash matching java HashUtils.hash(x,y) well enough for stable variants.
+function hash2(x, y) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = (h ^ (h >> 13)) * 1274126177 | 0;
+  return (h ^ (h >> 16)) >>> 0;
+}
+
+class Renderer {
+  constructor(canvas, assets) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.assets = assets;
+    this.scale = BASE_TILE;
+    this.cameraX = 20;
+    this.cameraY = 20;
+    this.offsetX = canvas.width / 2;
+    this.offsetY = 80;
+    this.selected = new Set();
+    this.buildMode = null;
+    this.orderMode = null; // pending unit-panel order (attack/patrol/rally)
+    this.hudBuildTypes = [];
+    this._buttonRects = [];
+    this._tutorialNextRect = null;
+    this.tutorial = null;       // TutorialHintBox (tutorial session only)
+    this.sessionMessage = null; // SessionMode victory/defeat message
+    this.hud = null;            // original texture_gui.png widget tree
+    this.useSprites = false; // flips true once assets ready
+    this.renderDetails = true; // UserConfig.isRenderDetails(): timed sprite loops
+    this.frameCounter = 0;   // Java GameScreen frame counter (flag waves)
+  }
+
+  resize(w, h) {
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.offsetX = w / 2;
+  }
+
+  worldToScreen(x, y) {
+    const sx = toScreenX(x, y, this.scale) - toScreenX(this.cameraX, this.cameraY, this.scale) + this.offsetX;
+    const sy = toScreenY(x, y, this.scale) - toScreenY(this.cameraX, this.cameraY, this.scale) + this.offsetY;
+    return [sx, sy];
+  }
+  screenToWorld(sx, sy) {
+    const wx = sx - this.offsetX + toScreenX(this.cameraX, this.cameraY, this.scale);
+    const wy = sy - this.offsetY + toScreenY(this.cameraX, this.cameraY, this.scale);
+    return fromScreen(wx, wy, this.scale);
+  }
+
+  render(world) {
+    const ctx = this.ctx;
+    const W = this.canvas.width, H = this.canvas.height;
+    // Play state follows menu states that leave a scaled UI transform behind.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, W, H);
+    // ocean backdrop (texture tiles water tiles will cover land area; deep water stays this)
+    ctx.fillStyle = '#1a3348';
+    ctx.fillRect(0, 0, W, H);
+    this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
+    this.frameCounter++;
+
+    this.drawTerrain(world);
+    this.drawSites(world);
+    this.drawFog(world);
+
+    const player = world.player(0);
+    const order = world.units.filter(u => !world.isDestroyed(u)
+      && world.isUnitVisible(player, u)).slice();
+    order.sort((a, b) => {
+      const la = UNIT_TYPES[a.typeId].layer, lb = UNIT_TYPES[b.typeId].layer;
+      if (la !== lb) return la - lb;
+      return (a.x + a.y) - (b.x + b.y);
+    });
+    for (const u of order) this.drawUnit(world, u);
+
+    this.drawSelectionMarkers(world);
+    if (this.hud) this.hud.draw(world);
+    else {
+      if (this.useSprites) this.drawMinimapSprites(world); else this.drawMinimap(world);
+      this.drawHud(world);
+    }
+    this.drawTutorial(world);
+  }
+
+  // ---- terrain: original draws flush 128x64 RECTANGLES at (toScreenX-64, toScreenY).
+  // The tile images themselves carry the diamond shape + transparency, so neighbors
+  // tile seamlessly. X uses scale/2, Y uses scale/4 (2:1 isometric). ----
+  drawTerrain(world) {
+    const ctx = this.ctx;
+    const g = world.grid;
+    const s = this.scale;
+    const tw = s;       // tile image width  (128 at scale 128)
+    const th = s / 2;   // tile image height (64 at scale 128)
+    const tiles = this.assets && this.assets.images['texture_tiles.png'];
+    for (let ty = 0; ty < world.height; ty++) {
+      for (let tx = 0; tx < world.width; tx++) {
+        const [sx, sy] = this.worldToScreen(tx, ty); // tile projection point
+        // Round to integer pixels: fractional coordinates make Canvas resample the
+        // anti-aliased diamond edges, leaving a dark seam between tiles.
+        const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
+        if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+        const mask = g.cornerMask(tx, ty);
+        if (this.useSprites) {
+          const uv = this.tileUv(mask, tx, ty, g, world);
+          ctx.drawImage(tiles, uv.u, uv.v, uv.w, uv.h, dx, dy, tw, th);
+        } else {
+          const fill = mask === 0 ? '#20405c' : mask === 15 ? '#b89b63' : '#6b8f6a';
+          ctx.fillStyle = fill;
+          ctx.fillRect(dx, dy, tw, th);
+        }
+      }
+    }
+  }
+
+  // Port of GameScreen.createGlResources tile UV logic (texture_tiles.png 1024x1024).
+  tileUv(mask, x, y, g, world) {
+    const h = hash2(x, y) >>> 0;
+    let u = 0, v = 0, w = 128, hgt = 64;
+    // mask bit=1 means WATER (matches Java GameScreen). Texture rows measured:
+    // v=256 -> sand/land (mask 0), v=320 -> teal water (mask 15).
+    if (mask === 0) { // all land
+      v = 256; u = 128 * (h % 6);
+    } else if (mask === 15) { // all water
+      v = 320; u = 128 * (h % 6);
+    } else {
+      // coast / partial: columns 0..7 by mask nibble, rows by hash parity
+      const m = mask >= 8 ? mask - 8 : mask - 1;
+      v = 128 * (h % 2) + (mask >= 8 ? 64 : 0);
+      u = 128 * Math.max(0, Math.min(7, m));
+    }
+    return { u: u % 1024, v: v % 1024, w, h: hgt };
+  }
+
+  // GameScreen fog/exploration masks: corner bits 1,2,4,8; UV rows 512/576
+  // (fog) and 640/704 (exploration) of texture_tiles.png.
+  drawFog(world) {
+    const player = world.player(0);
+    if (!player || !player.fogOfWar) return;
+    const fow = player.fogOfWar;
+    const tiles = this.assets && this.assets.images['texture_tiles.png'];
+    const s = this.scale, tw = s, th = s / 2;
+    const drawLayer = (isSet, vBase, fill) => {
+      for (let ty = 0; ty < world.height; ty++) {
+        for (let tx = 0; tx < world.width; tx++) {
+          let mask = 0;
+          if (!isSet(tx, ty)) mask |= 1;
+          if (!isSet(tx + 1, ty)) mask |= 2;
+          if (!isSet(tx + 1, ty + 1)) mask |= 4;
+          if (!isSet(tx, ty + 1)) mask |= 8;
+          if (mask === 0) continue;
+          const [sx, sy] = this.worldToScreen(tx, ty);
+          const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
+          if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+          if (this.useSprites && tiles) {
+            this.ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
+              128, 64, dx, dy, tw, th);
+          } else {
+            this.ctx.fillStyle = fill;
+            this.ctx.fillRect(dx, dy, tw, th);
+          }
+        }
+      }
+    };
+    if (player.fog) drawLayer((x, y) => fow.isCornerVisible(x, y), 512, 'rgba(0,0,0,0.55)');
+    if (player.explore) drawLayer((x, y) => fow.isCornerExplored(x, y), 640, 'rgba(0,0,0,0.75)');
+  }
+
+  drawSites(world) {
+    if (!this.useSprites || !this.assets.sites) return;
+    const ctx = this.ctx;
+    const z = this.scale / BASE_TILE;
+    const sites = world.map.sites || [];
+    for (const s of sites) {
+      const tt = TERRAIN[s.terrainId];
+      if (!tt) continue;
+      const set = this.assets.sites[tt.key];
+      if (!set || !set.items.length) continue;
+      const item = set.items[s.variant % set.items.length] || set.items[0];
+      const img = this.assets.images['texture_units.png'];
+      if (!img) continue;
+      const [sx, sy] = this.worldToScreen(s.x + 0.5, s.y + 0.5);
+      if (sx < -160 || sx > this.canvas.width + 160 || sy < -160 || sy > this.canvas.height + 160) continue;
+      const frame = item.extra && item.extra.length ? item.extra[0] : null;
+      const u = frame ? frame.u : item.u, v = frame ? frame.v : item.v;
+      const w = frame ? frame.w : item.w, h = frame ? frame.h : item.h;
+      const ox = frame ? frame.x : item.hx - item.w / 2;
+      const oy = frame ? frame.y : item.hy - item.h / 2;
+      ctx.drawImage(img, u, v, w, h, sx + ox * z, sy + oy * z, w * z, h * z);
+    }
+  }
+
+  // GameScreen.drawSprite: (x, y, u, v, w, h) in world pixels, scaled by cameraZoom.
+  drawSprite(img, u, v, w, h, x, y, z) {
+    if (!img) return false;
+    this.ctx.drawImage(img, u, v, w, h, x, y, w * z, h * z);
+    return true;
+  }
+
+  drawUnitFrame(set, frame, sx, sy, z, dir) {
+    const img = (set.sheet && this.assets.images[set.sheet]) || this.assets.images['texture_units.png'];
+    if (!img) return;
+    const x = sx + frame.x * z, y = sy + frame.y * z;
+    const w = frame.w * z, h = frame.h * z;
+    // GameScreen.drawSpriteMirrored: only the mod infantry sheet needs UV flipping.
+    if (set.sheet && DIRECTION_VEC[dir] && DIRECTION_VEC[dir][0] < 0) {
+      this.ctx.save();
+      this.ctx.translate(x + w / 2, 0);
+      this.ctx.scale(-1, 1);
+      this.ctx.drawImage(img, frame.u, frame.v, frame.w, frame.h, -w / 2, y, w, h);
+      this.ctx.restore();
+    } else {
+      this.ctx.drawImage(img, frame.u, frame.v, frame.w, frame.h, x, y, w, h);
+    }
+  }
+
+  drawUnit(world, u) {
+    const ctx = this.ctx;
+    const t = UNIT_TYPES[u.typeId];
+    const [sx, sy] = this.worldToScreen(u.x, u.y);
+    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    const z = this.scale / BASE_TILE;
+    const lift = t.flyHeight > 0 ? 16 : 0;
+    let item = null;
+    let set = null;
+
+    if (this.useSprites && this.assets.units) {
+      set = this.assets.units[t.key];
+      if (set) {
+        // UnitSpriteTable.getAnimation() indexes the 8 cfg columns by
+        // Direction.getIndex() directly. Structures only define diagonal
+        // columns (1,3,5,7), so fall back to the nearest valid one.
+        item = set.items[u.dir] || set.items[u.dir | 1] || set.items.find(Boolean) || null;
+        const frame = progressFrame(item, u.guarding, u.moveProgress);
+        if (frame) this.drawUnitFrame(set, frame, sx, sy, z, u.dir);
+        if ((!frame || this.renderDetails)) {
+          const timed = timedFrame(item, world.time * 1000);
+          if (timed) this.drawUnitFrame(set, timed, sx, sy, z, u.dir);
+        }
+      }
+    }
+
+    ctx.save();
+    if (!this.useSprites || !item) {
+      const size = (t.speed === 0 ? 22 : 12 + t.size * 14) * z;
+      const color = u.owner >= 0 ? TEAM_COLORS[u.owner % TEAM_COLORS.length] : '#9ca3af';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 2, size * 0.9, size * 0.45, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
+      ctx.beginPath();
+      if (t.speed === 0) ctx.rect(sx - size, sy - lift - size, size * 2, size * 2);
+      else if (u.typeId === ID.INFANTRY || u.typeId === ID.GENERAL) ctx.arc(sx, sy - lift, size * 0.7, 0, Math.PI * 2);
+      else { ctx.moveTo(sx, sy - lift - size * 0.6); ctx.lineTo(sx + size, sy - lift); ctx.lineTo(sx, sy - lift + size * 0.6); ctx.lineTo(sx - size, sy - lift); ctx.closePath(); }
+      ctx.fillStyle = color; ctx.fill();
+    }
+    if (this.selected.has(u.id)) {
+      const n = Math.floor(world.time * 1000 / 160) % 6;
+      const col = n < 4 ? n : 6 - n;
+      if (!this.drawSprite(this.assets && this.assets.images['texture_units.png'],
+        768 + col * 96, 1024, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 2; ctx.stroke();
+      }
+    }
+    this.drawUnitOverlays(world, u, t, sx, sy, item, z);
+    ctx.restore();
+  }
+
+  // GameScreen.drawUnitSpriteAndOverlays: the flag, the VERTICAL 10-segment
+  // health bar, altitude bar, rank/group/carrier badges, all from the original
+  // atlas. texture_flags_xxx.png is composited at (1792,1024) in Java, so its
+  // cells are read from a separate image here.
+  drawUnitOverlays(world, u, t, sx, sy, item, z) {
+    if (u.owner < 0) return; // Java: only units with an owner get a flag
+    const ctx = this.ctx;
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    const flags = this.assets && this.assets.images['texture_flags_xxx.png'];
+    const n = sx + (item ? item.hx : 0) * z;
+    const i13 = sy + (item ? item.hy : -34) * z;
+    const player = world.players.find(p => p.id === u.owner);
+    const faction = FACTION_IDS[player && player.nation] || 0;
+    const wave = (this.frameCounter + u.id) % 8;
+    const put = (u0, v0, w, h, x, y) => this.drawSprite(atlas, u0, v0, w, h, x, y, z);
+
+    if (flags) {
+      this.drawSprite(flags, wave * 32, faction * 32, 32, 32, n, i13 - 12 * z, z);
+    } else {
+      // Fallback flag: blue canton + red/white stripes, same 32x32 footprint.
+      const f = 32 * z, fx = n, fy = i13 - 12 * z;
+      ctx.fillStyle = '#f8fafc'; ctx.fillRect(fx, fy, f, f);
+      ctx.fillStyle = '#dc2626';
+      for (let i = 0; i < 5; i++) ctx.fillRect(fx, fy + (i * 2 + 1) * f / 10, f, f / 10);
+      ctx.fillStyle = '#1d4ed8'; ctx.fillRect(fx, fy, f * 0.45, f * 0.55);
+    }
+
+    // hpFrames = floor(health * 9 / healthScale); frames are 16x32 at v=1216.
+    const hpFrames = Math.max(0, Math.min(9, Math.floor(u.health * 9 / HEALTH_SCALE)));
+    const barX = n - 9 * z, barY = i13 - 18 * z;
+    if (!put(16 * hpFrames, 1216, 16, 32, barX, barY)) {
+      const w = 12 * z, h = 32 * z, seg = h / 10;
+      ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(barX, barY, w, h);
+      for (let i = 0; i < 10; i++) {
+        if (i >= 10 - hpFrames) ctx.fillStyle = i < 3 ? '#ef4444' : i < 5 ? '#eab308' : '#f8fafc';
+        else ctx.fillStyle = '#334155';
+        ctx.fillRect(barX + 1, barY + h - (i + 1) * seg + 1, w - 2, seg - 2);
+      }
+    }
+    if (t.flyHeight > 0) {
+      const alt = Math.max(0, Math.min(9, Math.round(u.progress * 9 / t.flyHeight)));
+      put(16 * alt, 1248, 16, 32, n - 16 * z, barY);
+    }
+    if (t.isGeneral) put(144, 1296, 16, 16, n + 6 * z, i13 - 9 * z);
+    else if (u.owner === 0) {
+      if (u.orderMode === 'rally') put(256, 1312, 16, 16, n + 6 * z, i13 - 9 * z);
+      else if (u.orderMode === 'repair') put(272, 1312, 16, 16, n + 6 * z, i13 - 9 * z);
+      else if (u.orderMode === 'auto' || u.hostedAuto) put(304, 1312, 16, 16, n + 6 * z, i13 - 9 * z);
+    }
+    if (u.rank >= 1 && u.rank <= 3) put(416, 1136 + (u.rank - 1) * 16, 32, 16, n - 2 * z, i13 - 28 * z);
+    if (u.groupId != null && u.owner === 0) {
+      const dom = t.domain === Domain.Amphibian ? 1 : t.domain;
+      const bx = n - 13 * z, by = i13 - 35 * z;
+      put(208 + 16 * dom, 1296, 16, 16, bx, by);
+      if (!put(272 + 16 * (u.groupId % 10), 1152, 16, 16, bx, by)) {
+        ctx.fillStyle = '#f59e0b'; ctx.font = `${12 * z}px sans-serif`;
+        ctx.fillText(String(u.groupId), bx + 4 * z, by + 13 * z);
+      }
+    }
+    if (t.canCarry) {
+      const count = Math.min(9, (u.subUnits || []).length);
+      put(16 * count, 1280, 16, 32, n - 23 * z, i13 - 19 * z);
+      const active = (u.subUnits || []).filter(id => {
+        const su = world.unitById(id); return su && su.health > 0;
+      }).length;
+      if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
+    }
+  }
+
+  drawSelectionMarkers(world) {
+    const ctx = this.ctx;
+    for (const u of world.units) {
+      if (!this.selected.has(u.id) || !u.guarding) continue;
+      const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
+      ctx.strokeStyle = 'rgba(34,211,238,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
+      ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
+      ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3); ctx.stroke();
+    }
+  }
+
+  drawMinimap(world) { this.drawMinimapSprites(world); }
+  drawMinimapSprites(world) {
+    const ctx = this.ctx;
+    const size = 132, x = this.canvas.width - size - 12, y = 12;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x - 3, y - 3, size + 6, size + 6);
+    const cell = size / Math.max(world.width, world.height);
+    for (let ty = 0; ty < world.height; ty++) for (let tx = 0; tx < world.width; tx++) {
+      const mask = world.grid.cornerMask(tx, ty);
+      ctx.fillStyle = mask === 0 ? '#20405c' : mask === 15 ? '#8a7d63' : '#6b8f6a';
+      ctx.fillRect(x + tx * cell, y + ty * cell, cell + 0.5, cell + 0.5);
+    }
+    for (const u of world.units) {
+      if (world.isDestroyed(u)) continue;
+      ctx.fillStyle = u.owner >= 0 ? TEAM_COLORS[u.owner % TEAM_COLORS.length] : '#9ca3af';
+      const s = UNIT_TYPES[u.typeId].speed === 0 ? 3 : 2;
+      ctx.fillRect(x + u.x * cell - s / 2, y + u.y * cell - s / 2, s, s);
+    }
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+    ctx.strokeRect(x + (this.cameraX - 8) * cell, y + (this.cameraY - 6) * cell, 16 * cell, 12 * cell);
+  }
+
+  drawHud(world) {
+    const ctx = this.ctx;
+    const pl = world.player(0);
+    ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(0, this.canvas.height - 72, this.canvas.width, 72);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '14px sans-serif';
+    ctx.fillText(`Resources: ${pl ? pl.resources : 0}`, 12, this.canvas.height - 50);
+    ctx.fillText(`Units: ${world.units.filter(u => u.owner === 0 && !world.isDestroyed(u)).length}`, 12, this.canvas.height - 28);
+    ctx.fillText(`Time: ${Math.floor(world.time)}s`, 140, this.canvas.height - 50);
+    const selBase = [...this.selected].map(id => world.unitById(id)).find(u => u && UNIT_TYPES[u.typeId].speed === 0);
+    this.hudBuildTypes = selBase ? UNIT_TYPES[selBase.typeId].producedBy : [];
+    const startX = 300; this._buttonRects = [];
+    for (let i = 0; i < this.hudBuildTypes.length; i++) {
+      const tid = this.hudBuildTypes[i], t = UNIT_TYPES[tid];
+      const bx = startX + i * 96, by = this.canvas.height - 62, bw = 90, bh = 44;
+      const affordable = pl && pl.resources >= t.cost;
+      ctx.fillStyle = affordable ? '#334155' : '#1e293b'; ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = this.buildMode && this.buildMode.typeId === tid ? '#22d3ee' : '#475569'; ctx.strokeRect(bx, by, bw, bh);
+      ctx.fillStyle = affordable ? '#f8fafc' : '#64748b'; ctx.font = '11px sans-serif';
+      ctx.fillText(t.name.slice(0, 10), bx + 4, by + 16); ctx.fillText(`${t.cost}`, bx + 4, by + 34);
+      this._buttonRects.push({ x: bx, y: by, w: bw, h: bh, typeId: tid, selBaseId: selBase.id });
+    }
+    if (world.gameOver) {
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, this.canvas.height / 2 - 30, this.canvas.width, 60);
+      ctx.fillStyle = '#fbbf24'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
+      const winnerLabel = world.gameOver.winnerTeam || (world.gameOver.winnerIds || []).join(', ') || 'none';
+      ctx.fillText(this.sessionMessage || `Game Over - ${winnerLabel} wins`,
+        this.canvas.width / 2, this.canvas.height / 2 + 8);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // TutorialHintBox.showPointerAt(): original hintPointerRegion with the ±10px
+  // bobbing animation; the hint box itself is drawn by Hud (texture_gui.png).
+  drawTutorial(world) {
+    const box = this.tutorial;
+    if (!box || !box.isVisible()) return;
+    const action = box.action();
+    if (!action || action.type !== 'arrow' || !world.units[action.unit]) return;
+    const ctx = this.ctx;
+    const u = world.units[action.unit];
+    const [sx, sy] = this.worldToScreen(u.x, u.y);
+    const bob = Math.sin(Date.now() / 250) * 10;
+    const gui = this.hud ? this.hud.ui.gui : (this.assets && this.assets.images['texture_gui.png']);
+    const f = { x: 549, y: 403, w: 63, h: 70 };
+    if (gui) ctx.drawImage(gui, f.x, f.y, f.w, f.h, sx - 31, sy - 50 + bob, f.w, f.h);
+    else {
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 18 + bob);
+      ctx.lineTo(sx - 8, sy - 32 + bob);
+      ctx.lineTo(sx + 8, sy - 32 + bob);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  hitTutorialNext(sx, sy) {
+    const r = this._tutorialNextRect;
+    return !!(r && sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h);
+  }
+
+  hitBuildButton(sx, sy) {
+    for (const b of this._buttonRects) if (sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) return b;
+    return null;
+  }
+}
+
+const DIRECTION_VEC = [[1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1]];
+module.exports = { Renderer, toScreenX, toScreenY, fromScreen, TEAM_COLORS };

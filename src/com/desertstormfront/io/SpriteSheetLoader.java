@@ -219,6 +219,9 @@ public final class SpriteSheetLoader {
             int i7 = 0;
             int i8 = 0;
             int i9 = 0;
+            // Optional per-unit texture sheet, declared as the 6th token of the "unit:" line
+            // (e.g. "unit: INFANTRY 0 0 0 0 infantry.png"). Null keeps the shared unit atlas.
+            String sheetName = null;
             while ((string = bufferedReader.readLine()) != null) {
                 String[] stringArray;
                 if (string.length() == 0 || string.charAt(0) == ' ' || string.charAt(0) == '#') continue;
@@ -230,6 +233,7 @@ public final class SpriteSheetLoader {
                     i7 = Integer.parseInt(stringArray[2].trim());
                     i8 = Integer.parseInt(stringArray[3].trim());
                     i9 = Integer.parseInt(stringArray[4].trim());
+                    sheetName = stringArray.length > 5 ? stringArray[5].trim() : null;
                     continue;
                 }
                 if (string.startsWith("unit-item:")) {
@@ -306,7 +310,9 @@ public final class SpriteSheetLoader {
                             }
                             ++i16;
                         }
-                        list.add(new UnitSpriteAnimation(n2, n3, spriteRegion, arrayList, arrayList2));
+                        UnitSpriteAnimation unitSpriteAnimation = new UnitSpriteAnimation(n2, n3, spriteRegion, arrayList, arrayList2);
+                        unitSpriteAnimation.setSheet(sheetName);
+                        list.add(unitSpriteAnimation);
                         continue;
                     }
                     OsfLog.error("No reference defined for: " + string);

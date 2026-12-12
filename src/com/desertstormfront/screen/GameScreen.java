@@ -87,6 +87,7 @@ import com.desertstormfront.screen.SquadBarListener;
 import com.desertstormfront.screen.UnitPanelListener;
 import com.desertstormfront.screen.ZoomButtonListener;
 import com.desertstormfront.session.SessionMode;
+import com.desertstormfront.session.client.GameClient;
 import com.desertstormfront.session.impl.CampaignGameMode;
 import com.desertstormfront.session.impl.MultiplayerGameMode;
 import com.desertstormfront.session.impl.SkirmishGameMode;
@@ -102,6 +103,7 @@ import com.desertstormfront.ui.VectorTextRenderer;
 import com.desertstormfront.ui.hud.BuildingPanel;
 import com.desertstormfront.ui.hud.CarrierUnitPanel;
 import com.desertstormfront.ui.hud.GroupBar;
+import com.desertstormfront.ui.hud.ChatHud;
 import com.desertstormfront.ui.hud.GuiAssets;
 import com.desertstormfront.ui.hud.InGameMenu;
 import com.desertstormfront.ui.hud.LoadingProgressDialog;
@@ -136,6 +138,8 @@ import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class GameScreen
 extends BaseScreen {
@@ -154,6 +158,10 @@ extends BaseScreen {
     private Vec2 escortTargetArea;
     private BuildingSpriteTable buildingSpriteTable;
     private UnitSpriteTable unitSpriteTable;
+    // Unit types whose frames live on their own texture (declared in graphic_unit.cfg): sheet name -> texture.
+    private Map<String, GlTexture> unitSheetTextures;
+    // Texture the not-yet-flushed sprite vertices belong to; see bindSpriteSheet.
+    private GlTexture boundSpriteTexture;
     private UnitCommander unitCommander;
     private AIPlanner[] aiPlanners;
     private int aiUpdateCount;
@@ -241,7 +249,10 @@ extends BaseScreen {
     private ActionListener inGameMenuButtonListener;
     private MinimapRenderer minimapRenderer;
     private MinimapPanel minimapPanel;
-    private Label zoomLabel;
+    /** 多人的悬浮聊天 HUD (替代原先的 zoomLabel 文本显示)。 */
+    private ChatHud chatHud;
+    /** 是否已给聊天 HUD 落过默认位置; 之后一律尊重玩家拖出来的位置。 */
+    private boolean chatHudPlaced;
     private ActionListener zoomButtonListener;
     private Label fpsLabel;
     private SingleUnitPanel singleUnitPanel;
@@ -1050,7 +1061,13 @@ extends BaseScreen {
             } else if (this.scene == GameScene.LanNotice) {
                 this.lanNoticeDialog.handleInput(this.lanNoticeListener, i13, i14, i7);
             } else if (this.scene == GameScene.NationSelect) {
-                this.nationSelectDialog.setPlayers(this.unitCommander.getWorld().getPlayers(), ((MultiplayerGameMode)this.gameMode).getClient().getPlayerNames());
+                MultiplayerGameMode multiplayerGameMode = (MultiplayerGameMode)this.gameMode;
+                        // 只有持有本局密钥(自建房房主)的人才有管理权, 才会显示「踢出」按钮
+                        this.nationSelectDialog.setPlayers(
+                                this.unitCommander.getWorld().getPlayers(),
+                                multiplayerGameMode.getClient().getPlayerNames(),
+                                multiplayerGameMode.getAdminChannel() != null,
+                                multiplayerGameMode.getClient().getPlayerIndex());
                 this.nationSelectDialog.handleInput(this.playerSlotListener, i13, i14, i7);
             } else if (this.scene == GameScene.WaitingForPlayers) {
                 if (!this.loadingComplete) {
@@ -1072,10 +1089,12 @@ extends BaseScreen {
                     this.setScene(GameScene.Default);
                     this.tutorialHintBox.notifyStepEvent("InitComplete");
                     if (this.gameMode instanceof MultiplayerGameMode) {
+                        // 纯客户端: 快照只带权威状态, 派生结构 (TerrainGrid 的
+                        // renderPositions / 占用网格 / 寻路场) 刚由 BackgroundTask
+                        // 重建完毕, 先通知客户端可以推进模拟, 再声明就绪。
+                        // 顺序很重要: 反了就会与本次重建并发访问同一个 world。
                         MultiplayerGameMode multiplayerGameMode = (MultiplayerGameMode)this.gameMode;
-                        if (multiplayerGameMode.getServer() != null) {
-                            multiplayerGameMode.getServer().shareTerrain(this.unitCommander.getWorld());
-                        }
+                        multiplayerGameMode.getClient().markWorldReady();
                         multiplayerGameMode.getClient().setReady(true);
                     }
                 } else {
@@ -1097,6 +1116,9 @@ extends BaseScreen {
             this.singleUnitPanel.handleInput(this.unitPanelListener, i13, i14, i7);
             this.squadPanel.handleInput(this.multiSelectPanelListener, i13, i14, i7);
             this.groupBar.handleInput(this.squadBarListener, i13, i14, i7);
+            // 聊天 HUD 放在最后: 它与其它面板可能重叠, 后处理的先拿到事件。
+            // 它自己会判断"是否在拖拽/是否落在标题条", 不命中就原样返回 false。
+            this.chatHud.handleInput(this.squadBarListener, i13, i14, i7);
             if (TouchDeviceFlags.isTouchDevice()) {
                 boolean bl = false;
                 int[] nArray = UserConfig.getSquadSelectKeys();
@@ -1156,18 +1178,29 @@ extends BaseScreen {
         }
         if (this.gameMode instanceof MultiplayerGameMode) {
             MultiplayerGameMode multiplayerGameMode = (MultiplayerGameMode)this.gameMode;
-            if (multiplayerGameMode.getClient().isConnected()) {
-                if (multiplayerGameMode.getClient().update(this.gameEventListener)) {
-                    if (this.loadingComplete && this.scene == GameScene.WaitingForPlayers) {
-                        this.setScene(GameScene.Default);
-                    }
-                } else if (this.loadingComplete && this.scene != GameScene.WaitingForPlayers && this.scene != GameScene.PauseMenu && this.scene != GameScene.RestartGame && this.scene != GameScene.RestartConfirm && this.scene != GameScene.QuitConfirm && this.scene != GameScene.ExitToMenu) {
-                    this.setScene(GameScene.WaitingForPlayers);
-                }
-            } else {
-                return new MultiplayerLobbyScreen(Messages.get("DisconnectedETC[i18n]: Disconnected from game. Possible causes include:\n\n(1) Host Closed\n(2) Bad Connection"));
+            GameClient multiplayerClient = multiplayerGameMode.getClient();
+            // 宽限期到点仍未重连 -> 判定放弃, 这时才退出对局。
+            // 暂时断开由 ReconnectController 在宽限期内自行重连, 不应把玩家踢回大厅。
+            if (multiplayerClient.isAbandoned()) {
+                return new MultiplayerLobbyScreen(Messages.get("ReconnectFailedETC[i18n]: Reconnect failed. Possible causes include:\n\n(1) Server Closed\n(2) Bad Connection"));
             }
-            this.zoomLabel.setText(multiplayerGameMode.getClient().getChatText());
+            if (multiplayerClient.update(this.gameEventListener)) {
+                if (this.loadingComplete && this.scene == GameScene.WaitingForPlayers) {
+                    this.setScene(GameScene.Default);
+                }
+            } else if (this.loadingComplete && this.scene != GameScene.WaitingForPlayers && this.scene != GameScene.PauseMenu && this.scene != GameScene.RestartGame && this.scene != GameScene.RestartConfirm && this.scene != GameScene.QuitConfirm && this.scene != GameScene.ExitToMenu) {
+                // 未在对战中 (等待/暂停/重连中): 盖上等待面板, update() 期间不推进模拟
+                this.setScene(GameScene.WaitingForPlayers);
+            }
+            // 聊天 HUD: 只在世界加载完成后出现 (加载/选国阶段的聊天没有意义, 且会挡住
+            // 那些界面), 且始终跟随客户端状态刷新 (未读对账、高亮、发送反馈计时)。
+            if (this.loadingComplete) {
+                this.chatHud.refresh(multiplayerClient, multiplayerClient.getLobbyState(),
+                        multiplayerClient.isConnected(), System.currentTimeMillis());
+            }
+            else {
+                this.chatHud.setVisible(false);
+            }
         } else if (!this.scene.isPanelOpen()) {
             this.aiElapsedTime += f4;
             if ((float)this.aiUpdateCount < 30.0f * this.aiElapsedTime) {
@@ -1239,7 +1272,7 @@ extends BaseScreen {
     }
 
     private boolean isPointOnHud(float f1, float f2) {
-        return this.buildingPanel.isVisible() && this.buildingPanel.contains(f1, f2) || this.carrierUnitPanel.isVisible() && this.carrierUnitPanel.contains(f1, f2) || this.singleUnitPanel.isVisible() && this.singleUnitPanel.contains(f1, f2) || this.squadPanel.isVisible() && this.squadPanel.contains(f1, f2) || this.minimapPanel.isVisible() && this.minimapPanel.contains(f1, f2) || this.groupBar.contains(f1, f2);
+        return this.buildingPanel.isVisible() && this.buildingPanel.contains(f1, f2) || this.carrierUnitPanel.isVisible() && this.carrierUnitPanel.contains(f1, f2) || this.singleUnitPanel.isVisible() && this.singleUnitPanel.contains(f1, f2) || this.squadPanel.isVisible() && this.squadPanel.contains(f1, f2) || this.minimapPanel.isVisible() && this.minimapPanel.contains(f1, f2) || this.groupBar.contains(f1, f2) || this.chatHud.isVisible() && this.chatHud.contains(f1, f2);
     }
 
     private void setScene(GameScene gameScene) {
@@ -1607,7 +1640,6 @@ extends BaseScreen {
         this.frameCount = 0;
         this.inputMultiplexer = new InputMultiplexer(Gdx.input.getInputProcessor(), new GameInputProcessor(this));
         Gdx.input.setInputProcessor(this.inputMultiplexer);
-        Gdx.input.setCatchBackKey(true);
         this.spectatingSince = Float.MAX_VALUE;
         this.world = this.gameMode.loadWorld();
         this.gameEventListener = new GameEventSoundListener(this);
@@ -1616,6 +1648,7 @@ extends BaseScreen {
         }
         this.buildingSpriteTable = SpriteSheetLoader.loadBuildingSpriteTable(this.world.getMapDefinition());
         this.unitSpriteTable = SpriteSheetLoader.loadUnitSpriteTable(this.world.getMapDefinition());
+        this.loadUnitSheetTextures();
         this.lastBuildActionTime = Long.MIN_VALUE;
         this.audio = new GameAudio(this.getMarket().getName());
         if (this.gameMode instanceof MultiplayerGameMode) {
@@ -1645,7 +1678,9 @@ extends BaseScreen {
         this.lastTapTime = Long.MIN_VALUE;
         this.doubleTap = false;
         this.clickMarkerUntilTime = 0.0f;
-        this.scene = this.unitCommander.getPlayer() == null ? (((MultiplayerGameMode)this.gameMode).getServer() != null && !((MultiplayerGameMode)this.gameMode).getServer().getMatchRecord().isPortOpen() ? GameScene.LanNotice : GameScene.NationSelect) : GameScene.MissionBriefing;
+        // 纯客户端: 端口映射与局域网可达性已由 ServerLocator 在选址阶段处理完,
+        // 进入对局后不再有 LanNotice 分支。
+        this.scene = this.unitCommander.getPlayer() == null ? GameScene.NationSelect : GameScene.MissionBriefing;
         this.backgroundTask = new BackgroundTask(this.world);
         this.loadingComplete = false;
         this.gameTimeNanos = 0L;
@@ -1918,9 +1953,38 @@ extends BaseScreen {
         this.minimapPanel.setZoomOutEnabled(this.cameraZoom > 0.5f);
         this.minimapPanel.setZoomInEnabled(this.cameraZoom < 1.0f);
         this.zoomButtonListener = new ZoomButtonListener(this);
-        this.zoomLabel = new Label(GuiAssets.getFontDokchampa15());
-        this.zoomLabel.setMaxWidth(350);
-        this.zoomLabel.setText("");
+        // 多人的悬浮聊天 HUD。原先聊天是画在 zoomLabel 上的一整段拼接文本 (最多 20 秒就
+        // 被裁剪掉、没有发送入口、也没法收起), 现由 ChatHud 承担; zoomLabel 因此被移除。
+        this.chatHud = new ChatHud();
+        this.chatHud.attachFocus(this);
+        this.chatHud.setSender(new ChatHud.ChatSender() {
+            @Override
+            public boolean send(String text) {
+                // 只有一个发送出口: 未连接时不发, 由 ChatHud 显示"未发送"而不是假装成功
+                if (!(GameScreen.this.gameMode instanceof MultiplayerGameMode)) {
+                    return false;
+                }
+                GameClient c = ((MultiplayerGameMode)GameScreen.this.gameMode).getClient();
+                if (c == null || !c.isConnected()) {
+                    return false;
+                }
+                c.sendChat(text);
+                return true;
+            }
+
+            @Override
+            public void typing() {
+                // 上报「正在输入」。失败无所谓 —— 它只影响别人的状态行, 不该打扰发送者,
+                // 所以这里与 send 不同, 不给任何反馈。节流在 GameClient.notifyTyping 里。
+                if (!(GameScreen.this.gameMode instanceof MultiplayerGameMode)) {
+                    return;
+                }
+                GameClient c = ((MultiplayerGameMode)GameScreen.this.gameMode).getClient();
+                if (c != null && c.isConnected()) {
+                    c.notifyTyping();
+                }
+            }
+        });
         this.fpsLabel = new Label(GuiAssets.getDefaultFont());
         this.fpsLabel.a(-65536);
         this.fpsLabel.pack();
@@ -1956,7 +2020,6 @@ extends BaseScreen {
         this.quitConfirmListener = new QuitConfirmListener(this);
         Container container = new Container();
         container.addChild(this.timeStatusBar);
-        container.addChild(this.zoomLabel);
         container.addChild(this.groupBar);
         container.addChild(this.minimapPanel);
         container.addChild(this.buildingPanel);
@@ -1974,6 +2037,10 @@ extends BaseScreen {
         container.addChild(this.restartDialog);
         container.addChild(this.quitDialog);
         container.addChild(this.tutorialHintBox);
+        // 聊天 HUD 最后加入: 子项按加入顺序绘制, 因此它落在其余 HUD 之上, 且拖到任何
+        // 面板上都不会被遮住 (Container.handleInput 对所有子项无条件调用, 命中与否由
+        // 各控件自己判定, 所以顺序只影响绘制层级)。
+        container.addChild(this.chatHud);
         if (UserConfig.isDisplayAi()) {
             container.addChild(this.fpsLabel);
         }
@@ -2052,9 +2119,33 @@ extends BaseScreen {
         this.squadPanel.setY((float)i5 + ((float)(i3 - i5) - (this.squadPanel.getHeight() - (float)i6)) / 2.0f);
         this.groupBar.setX(245.0f + ((float)(i2 - 245) - this.groupBar.getWidth()) / 2.0f);
         this.groupBar.setY((float)i3 - this.groupBar.getHeight());
-        this.zoomLabel.setX(5.0f);
-        this.zoomLabel.setY(this.timeStatusBar.getHeight() + 10.0f);
+        this.layoutChatHud();
         this.centerCameraOnPlayer(this.unitCommander.getPlayer());
+    }
+
+    /**
+     * 聊天 HUD 的响应式落位。
+     *
+     * <p>默认落在左上、时间状态条正下方 —— 与原先聊天文本的位置一致, 玩家不必重新找。
+     * 只有在玩家还没拖过时才用默认位置; 一旦拖过就尊重玩家的选择, 仅在屏幕尺寸变化时
+     * 把它钳制回可见区 (否则缩小窗口后落在右下角的面板会跑到屏幕外拿不回来)。
+     *
+     * <p>触摸设备默认**收起**: 展开态 300x190 在手机上占掉相当一块可视区, 而聊天在开局
+     * 阶段不是主要信息; 桌面默认展开, 因为屏幕足够且聊天本来就是想要随时看的。
+     */
+    private void layoutChatHud() {
+        this.chatHud.setScreenSize((float)this.getWidth(), (float)this.getHeight());
+        if (!this.chatHudPlaced) {
+            if (TouchDeviceFlags.isTouchDevice()) {
+                this.chatHud.getState().setMinimized(true, System.currentTimeMillis());
+            }
+            this.chatHud.applyLayout();
+            this.chatHud.setPanelPosition(5.0f, this.timeStatusBar.getHeight() + 10.0f);
+            this.chatHudPlaced = true;
+            return;
+        }
+        this.chatHud.applyLayout();
+        this.chatHud.reclamp();
     }
 
     private void updateProjection() {
@@ -2128,6 +2219,7 @@ extends BaseScreen {
             gL20.glDisableVertexAttribArray(this.positionAttribute);
             gL20.glDisableVertexAttribArray(this.texCoordAttribute);
             this.unitsTexture.bind();
+            this.boundSpriteTexture = this.unitsTexture;
             int i5 = (int)(this.gameTimeMillis / 100L);
             TerrainGrid terrainGrid = this.unitCommander.getWorld().getTerrainGrid();
             UnitList unitList = this.unitCommander.getWorld().getUnits();
@@ -2603,7 +2695,77 @@ extends BaseScreen {
         }
     }
 
+    /*
+     * Binds the texture the next sprite vertices belong to: the shared unit atlas by default,
+     * or a unit type's own sheet (see UnitSpriteAnimation.getSheet). Vertices already written
+     * belong to the previously bound texture, so they are flushed before the switch happens.
+     */
+    private final void bindSpriteSheet(String string) {
+        GlTexture glTexture = this.unitsTexture;
+        if (string != null && this.unitSheetTextures != null) {
+            GlTexture glTexture2 = (GlTexture)this.unitSheetTextures.get(string);
+            if (glTexture2 != null) {
+                glTexture = glTexture2;
+            }
+        }
+        if (this.boundSpriteTexture != glTexture) {
+            this.flushSprites();
+            glTexture.bind();
+            this.boundSpriteTexture = glTexture;
+        }
+    }
+
+    /*
+     * Loads one texture per sheet name declared by the unit table (e.g. "infantry.png" ->
+     * config_dsf/infantry.png, mod override applies). A missing or unreadable file is reported
+     * and skipped: the affected unit then falls back to the shared atlas instead of crashing
+     * the render thread on a broken mod asset.
+     */
+    private final void loadUnitSheetTextures() {
+        this.unitSheetTextures = null;
+        if (this.unitSpriteTable == null) {
+            return;
+        }
+        HashMap<String, GlTexture> hashMap = new HashMap<String, GlTexture>();
+        for (Object object : this.unitSpriteTable.getSheetNames()) {
+            String string = (String)object;
+            GameFile gameFile = GameConfig.getDataFileResolver().getInternal(GameConfig.getConfigDir() + string);
+            if (!gameFile.exists()) {
+                OsfLog.error("Unit sheet not found: " + string);
+                continue;
+            }
+            hashMap.put(string, new GlTexture(gameFile, 33071, 33071, 9729, 9729));
+        }
+        if (!hashMap.isEmpty()) {
+            this.unitSheetTextures = hashMap;
+        }
+    }
+
+    /*
+     * Draws one sprite region of a unit: binds the unit's own sheet when it declares one, and
+     * mirrors the sprite while the unit faces the western hemisphere. The mod infantry sheet is
+     * an action sequence without directional frames, so the flip is what makes the unit look
+     * like it turned; art on the shared atlas carries real 8-way frames and stays unmodified.
+     */
+    private final void drawAnimatedUnitSprite(Unit unit, UnitSpriteAnimation unitSpriteAnimation, SpriteRegion spriteRegion, int i4, int i5) {
+        String string = unitSpriteAnimation == null ? null : unitSpriteAnimation.getSheet();
+        int i6 = i4 + spriteRegion.getX();
+        int i7 = i5 + spriteRegion.getY();
+        int i8 = spriteRegion.getWidth();
+        int i9 = spriteRegion.getHeight();
+        int i10 = spriteRegion.getOffsetX();
+        int i11 = spriteRegion.getOffsetY();
+        this.bindSpriteSheet(string);
+        if (string != null && unit.getDirection().getDx() < 0) {
+            this.drawSpriteMirrored(i6, i7, i8, i9, i10, i11);
+        } else {
+            this.drawSprite(i6, i7, i8, i9, i10, i11);
+        }
+        this.bindSpriteSheet(null);
+    }
+
     private final void drawSite(Site site) {
+        this.bindSpriteSheet(null);
         Vec2 vec2 = site.getPosition();
         short i3 = (short)MathHelper.round(IsoMathHelper.toScreenX(vec2.getX(), vec2.getY(), 128));
         short i4 = (short)MathHelper.round(IsoMathHelper.toScreenY(vec2.getX(), vec2.getY(), 64));
@@ -2634,10 +2796,10 @@ extends BaseScreen {
             UnitSpriteAnimation unitSpriteAnimation = this.unitSpriteTable != null ? this.unitSpriteTable.getAnimation(unit) : null;
             SpriteRegion spriteRegion = unitSpriteAnimation == null ? null : unitSpriteAnimation.getProgressRegion(unit.isGuarding(), unit.getMoveProgress());
             if (spriteRegion != null) {
-                this.drawSprite(i5 + spriteRegion.getX(), i6 + spriteRegion.getY(), spriteRegion.getWidth(), spriteRegion.getHeight(), spriteRegion.getOffsetX(), spriteRegion.getOffsetY());
+                this.drawAnimatedUnitSprite(unit, unitSpriteAnimation, spriteRegion, i5, i6);
             }
             if (unitSpriteAnimation != null && (spriteRegion == null || UserConfig.isRenderDetails()) && (spriteRegion = unitSpriteAnimation.getTimedRegion(this.gameTimeMillis)) != null) {
-                this.drawSprite(i5 + spriteRegion.getX(), i6 + spriteRegion.getY(), spriteRegion.getWidth(), spriteRegion.getHeight(), spriteRegion.getOffsetX(), spriteRegion.getOffsetY());
+                this.drawAnimatedUnitSprite(unit, unitSpriteAnimation, spriteRegion, i5, i6);
             }
             if (effectTimer != null && (i10 = (int)(15.0f * effectTimer.getTime())) < 8) {
                 int i11 = (int)(1000.0f * (this.world.getGameTime() - effectTimer.getTime()));
@@ -2687,10 +2849,10 @@ extends BaseScreen {
             if (unitSpriteAnimation != null && unitType.getLayer() != Layer.Under) {
                 SpriteRegion spriteRegion = unitSpriteAnimation.getProgressRegion(unit.isGuarding(), unit.getMoveProgress());
                 if (spriteRegion != null) {
-                    this.drawSprite(i8 + spriteRegion.getX(), i9 + spriteRegion.getY(), spriteRegion.getWidth(), spriteRegion.getHeight(), spriteRegion.getOffsetX(), spriteRegion.getOffsetY());
+                    this.drawAnimatedUnitSprite(unit, unitSpriteAnimation, spriteRegion, i8, i9);
                 }
                 if ((spriteRegion == null || UserConfig.isRenderDetails()) && (spriteRegion = unitSpriteAnimation.getTimedRegion(this.gameTimeMillis)) != null) {
-                    this.drawSprite(i8 + spriteRegion.getX(), i9 + spriteRegion.getY(), spriteRegion.getWidth(), spriteRegion.getHeight(), spriteRegion.getOffsetX(), spriteRegion.getOffsetY());
+                    this.drawAnimatedUnitSprite(unit, unitSpriteAnimation, spriteRegion, i8, i9);
                 }
             }
             int n = i8 + (unitSpriteAnimation != null ? unitSpriteAnimation.getUnitTypeId() : 0);
@@ -3205,6 +3367,32 @@ extends BaseScreen {
         }
     }
 
+    /*
+     * Same as drawSprite but with the texture coordinates mirrored horizontally. The mod's
+     * infantry sheet is an action sequence without directional frames, so flipping the sprite
+     * is the only way to show that the unit turned; art on the shared unit atlas carries real
+     * 8-way frames and is never drawn through this path.
+     */
+    private final void drawSpriteMirrored(int i1, int i2, int i3, int i4, int i5, int i6) {
+        if (this.spriteVertexOffset >= this.spriteVertexCapacity) {
+            this.flushSprites();
+        }
+        if (i1 <= this.visibleMaxTileX && i2 <= this.visibleMaxTileY && i1 + i5 >= this.visibleMinTileX && i2 + i6 >= this.visibleMinTileY) {
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)i1;
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)i2;
+            this.spriteVertexData[this.spriteVertexOffset++] = this.packUv(i3 + i5, i4);
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)(i1 + i5);
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)i2;
+            this.spriteVertexData[this.spriteVertexOffset++] = this.packUv(i3, i4);
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)(i1 + i5);
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)(i2 + i6);
+            this.spriteVertexData[this.spriteVertexOffset++] = this.packUv(i3, i4 + i6);
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)i1;
+            this.spriteVertexData[this.spriteVertexOffset++] = (short)(i2 + i6);
+            this.spriteVertexData[this.spriteVertexOffset++] = this.packUv(i3 + i5, i4 + i6);
+        }
+    }
+
     private final void drawSpriteRegion(int i1, int i2, int i3, int i4, int i5, int i6, int i7, int i8) {
         if (this.spriteVertexOffset >= this.spriteVertexCapacity) {
             this.flushSprites();
@@ -3363,6 +3551,13 @@ extends BaseScreen {
         this.tilesTexture = null;
         this.disposeUnitsTexture();
         this.unitsTexture = null;
+        this.boundSpriteTexture = null;
+        if (this.unitSheetTextures != null) {
+            for (GlTexture glTexture : this.unitSheetTextures.values()) {
+                glTexture.dispose();
+            }
+            this.unitSheetTextures = null;
+        }
         this.spriteShaderProgram.dispose();
         if (this.vectorTextRenderer != null) {
             this.vectorTextRenderer.dispose();
@@ -3380,7 +3575,6 @@ extends BaseScreen {
         if (this.gameMode instanceof MultiplayerGameMode) {
             ((MultiplayerGameMode)this.gameMode).disconnect();
         }
-        Gdx.input.setCatchBackKey(false);
         this.inputMultiplexer = null;
         this.audio.dispose();
     }

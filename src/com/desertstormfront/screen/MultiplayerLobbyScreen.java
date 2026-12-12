@@ -4,11 +4,14 @@
 package com.desertstormfront.screen;
 
 import com.desertstormfront.config.GameConfig;
+import com.desertstormfront.config.UserConfig;
+import com.desertstormfront.net.match.BackendClient;
+import com.desertstormfront.net.transport.LocalGameServer;
+import com.desertstormfront.net.transport.ServerLocator;
 import com.desertstormfront.screen.BaseMenuScreen;
 import com.desertstormfront.screen.BaseScreen;
 import com.desertstormfront.screen.LoadGameScreen;
 import com.desertstormfront.screen.MainMenuScreen;
-import com.desertstormfront.screen.SkirmishSetupScreen;
 import com.desertstormfront.session.impl.MultiplayerGameMode;
 import com.desertstormfront.ui.Align;
 import com.desertstormfront.ui.Button;
@@ -30,6 +33,9 @@ import java.util.List;
 public final class MultiplayerLobbyScreen
 extends BaseMenuScreen
 implements Runnable {
+    /** 本地自建房的默认地图边长与真人席位数。 */
+    private static final int LOCAL_HOST_MAP_SIZE = 48;
+    private static final int LOCAL_HOST_SLOTS = 2;
     private String initialMessage;
     private NinePatchImage backgroundImage;
     private ScrollPane scrollPane;
@@ -107,8 +113,12 @@ implements Runnable {
             label.setVisible(n == 0);
             if (n == 0) {
                 ((Label)this.lobbyLabels.get(0)).setText(Messages.get("HostAGame[i18n]: Host a Game"));
-                String string = Messages.getLanguage() == Language.SPANISH ? Messages.format("GameWillBeHostedAsXGame[i18n]: Game will be hosted as \"Game: {0}\".", System.getProperty("user.name")) : Messages.formatFallback("GameWillBeHostedAsXGame[i18n]: Game will be hosted as \"Game: {0}\".", System.getProperty("user.name"));
-                ((Label)this.lobbyDetailLabels.get(0)).setText(string);
+                // 文案随架构更新: 已配置且已登录云端后端时走「上传世界 → 后端拉起战局」;
+                // 否则回退本机自建 (离线/局域网)。两条路径都不再向中央登记房间。
+                BackendClient backend = GameConfig.getBackendClient();
+                ((Label)this.lobbyDetailLabels.get(0)).setText(backend.isConfigured() && backend.hasLogin()
+                        ? Messages.format("GameWillBeHostedAsXGame[i18n]: Game will be hosted as \"Game: {0}\".", System.getProperty("user.name"))
+                        : Messages.get("HostingNeedsLocalServer[i18n]: Cloud backend not configured or signed in - hosting will run a server on this computer instead."));
             }
             ++n;
         }
@@ -253,15 +263,12 @@ implements Runnable {
     @Override
     protected BaseScreen handleWidgetAction(Widget widget) {
         if (widget.getData() instanceof MatchRecord) {
-            MatchRecord matchRecord = (MatchRecord)widget.getData();
-            MultiplayerGameMode multiplayerGameMode = GameConfig.getMultiplayerGameMode();
-            multiplayerGameMode.joinGame(this.getAddressProvider(), matchRecord);
-            return new LoadGameScreen(multiplayerGameMode);
+            return this.joinRoom((MatchRecord)widget.getData());
         }
         int n = (Integer)widget.getData();
         switch (n) {
             case 1: {
-                return new SkirmishSetupScreen(this, GameConfig.getMultiplayerGameMode());
+                return this.hostGame();
             }
             case 0: {
                 return new MainMenuScreen(this);
@@ -269,6 +276,81 @@ implements Runnable {
         }
         OsfLog.error("Action not implemented: " + n);
         return null;
+    }
+
+    /**
+     * 加入一个房间。房间来源有两条, 直连优先:
+     *   1. user.config 里配了 multiplayer_host -> 直接连该地址。这条路径让自建房
+     *      和局域网对局在没有中央匹配服务时也能开局。
+     *   2. 否则用平台选址器 (PC 多源 / APP 仅外网) 从匹配列表里的记录选址。
+     */
+    private BaseScreen joinRoom(MatchRecord room) {
+        MultiplayerGameMode gameMode = GameConfig.getMultiplayerGameMode();
+        ServerLocator.Result direct = ServerLocator.resolveDirect(
+                UserConfig.getMultiplayerHost(), UserConfig.getMultiplayerPort());
+        try {
+            if (direct != null) {
+                OsfLog.info("Multiplayer: joining configured address " + direct);
+                gameMode.joinGame(direct, System.getProperty("user.name"));
+            }
+            else {
+                gameMode.joinGame(room, this.getServerLocator(), System.getProperty("user.name"));
+            }
+        }
+        catch (Exception exception) {
+            OsfLog.info("Could not join room: " + exception);
+            return new MultiplayerLobbyScreen(exception);
+        }
+        return new LoadGameScreen(gameMode);
+    }
+
+    /**
+     * 「Host a Game」的统一入口: 按控制面是否可用在两条建房路径之间选择。
+     *
+     * <p>云端 (首选): 进遭遇战设置配置房间, 确认后把世界整体上传给后端, 由后端进程池
+     * 拉起 game-server.jar 并回填直连地址。客户端不监听端口、不跑权威模拟, 房主掉线
+     * 不会毁掉整局, 也不需要向中央匹配服务登记房间。
+     *
+     * <p>本地自建 (回退): 控制面未配置或未登录时, 退回到由本机拉起一个权威服务端进程,
+     * 适合离线/局域网场景。
+     *
+     * <p>两条路径都不再使用原版的「向中央登记房间」(opcode 0/1): 服务端会主动拒绝 P2P
+     * 托管并回空房间, 详见 docs/真实后端对接差距清单.md 第五节。
+     */
+    private BaseScreen hostGame() {
+        BackendClient backend = GameConfig.getBackendClient();
+        if (backend.isConfigured() && backend.hasLogin()) {
+            return new SkirmishSetupScreen(this, GameConfig.getMultiplayerGameMode());
+        }
+        return this.hostLocalGame();
+    }
+
+    /**
+     * 本地开一局: 由本机拉起一个权威服务端进程, 房主自己先连进去。
+     *
+     * 房主在这个模式下**不**跑权威模拟 (那在服务端进程里), 因此房主掉线不会毁掉
+     * 整局; 也不需要把房间发布到中央匹配服务, 同局玩家用 user.config 的
+     * multiplayer_host 直连即可。
+     */
+    private BaseScreen hostLocalGame() {
+        LocalGameServer server = this.getLocalGameServer();
+        if (server == null || !server.isSupported()) {
+            this.showDialog(3, Messages.get("MultiplayerTitle[i18n]: Multiplayer"),
+                    Messages.get("LocalServerMissingETC[i18n]: The dedicated game server was not found. Set -Dosf.server.dir=<path> to point at it. You can still join a room by address."),
+                    new String[]{Messages.get("OK[i18n]: OK")});
+            return null;
+        }
+        MultiplayerGameMode gameMode = GameConfig.getMultiplayerGameMode();
+        try {
+            // 默认两个真人席位: 服务端要等全部真人就绪才开战, 席位多于实际玩家会永远等不到
+            gameMode.hostLocalGame(server, LOCAL_HOST_MAP_SIZE, LOCAL_HOST_SLOTS,
+                    UserConfig.getMultiplayerPort());
+        }
+        catch (Exception exception) {
+            OsfLog.info("Could not start a local server: " + exception);
+            return new MultiplayerLobbyScreen(exception);
+        }
+        return new LoadGameScreen(gameMode);
     }
 
     @Override
@@ -294,19 +376,20 @@ implements Runnable {
             return null;
         }
         if (i1 == 2) {
+            // 「继续/重连」与「Host」: 前者回到上次房间 (直连优先), 后者本地开一局
             switch (i2) {
                 case 0: {
-                    MultiplayerGameMode multiplayerGameMode = GameConfig.getMultiplayerGameMode();
-                    multiplayerGameMode.joinGame(this.getAddressProvider(), multiplayerGameMode.getMatchRecord());
-                    return new LoadGameScreen(multiplayerGameMode);
+                    return this.joinRoom(GameConfig.getMultiplayerGameMode().getMatchRecord());
                 }
                 case 1: {
-                    MultiplayerGameMode multiplayerGameMode = GameConfig.getMultiplayerGameMode();
-                    multiplayerGameMode.startFromSave();
-                    return new LoadGameScreen(multiplayerGameMode);
+                    return this.hostGame();
                 }
             }
             OsfLog.error("Action not implemented: " + i2);
+            return null;
+        }
+        if (i1 == 3) {
+            // 「服务端未找到」提示框的确认, 无后续动作
             return null;
         }
         OsfLog.error("Reference not implemented: " + i1);
@@ -316,6 +399,8 @@ implements Runnable {
     @Override
     public void dispose() {
         this.scanThread = null;
+        // 自建房: 离开大厅时收掉自己拉起的服务端, 否则进程会一直占着端口
+        GameConfig.getMultiplayerGameMode().stopLocalServer();
         super.dispose();
     }
 }

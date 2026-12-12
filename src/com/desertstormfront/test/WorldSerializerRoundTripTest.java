@@ -36,7 +36,6 @@ import com.noblemaster.lib.data.DateTime;
 import com.noblemaster.lib.data.Version;
 import com.noblemaster.lib.io.stream.impl.StreamDataReader;
 import com.noblemaster.lib.io.stream.impl.StreamDataWriter;
-import com.noblemaster.lib.util.FastRandom;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 
@@ -70,8 +69,8 @@ public final class WorldSerializerRoundTripTest {
             System.exit(1);
         }
 
-        World world = World.create(ruleset, "roundtrip", ScenarioType.Supremacy, MAP_SIZE, MAP_SIZE, PLAYERS);
-        world.setRandom(new FastRandom(SEED));
+        // 种子必须传给 create(): 地形在 create 内部生成, 事后 setRandom 换不掉地形。
+        World world = World.create(ruleset, "roundtrip", ScenarioType.Supremacy, MAP_SIZE, MAP_SIZE, PLAYERS, SEED);
         world.buildTerrain(new ProgressCallback() {
             @Override
             public boolean onProgress(float progress) {

@@ -1,0 +1,382 @@
+// Audio / UserConfig / package-size gate for the WeChat mini game platform.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const {
+  GameAudio, MUSIC_FILES, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, SFX,
+} = require('../js/audio.js');
+const {
+  Assets, SUBPKG_IMAGES, loadSubpackage, parseUnitCfg, progressFrame, timedFrame,
+} = require('../js/sprites.js');
+const { Game } = require('../js/game.js');
+const { Renderer } = require('../js/render.js');
+
+const root = path.join(__dirname, '..');
+const ctxStub = new Proxy({}, {
+  get(t, k) {
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const canvas = { width: 1280, height: 720, getContext: () => ctxStub };
+const memoryStorage = () => {
+  const d = {};
+  return {
+    getItem: (k) => (k in d ? d[k] : null),
+    setItem: (k, v) => { d[k] = String(v); },
+    removeItem: (k) => { delete d[k]; },
+    data: d,
+  };
+};
+
+// --- GameAudio clip bank / playlist ---
+assert.strictEqual(MUSIC_FILES.length, 16);
+assert.strictEqual(PROJECTILE_CLIPS.length, 5);
+assert.ok(ALL_SFX.length >= 24, '24+ sound cues required');
+assert.ok(ALL_SFX.includes(SFX.click) && ALL_SFX.includes(SFX.income));
+assert.deepStrictEqual(OUTCOME.victory, ['music_success_song.mp3', 'music_success_text.mp3']);
+
+const fakeAudio = () => ({ volume: 0, ended: false, currentTime: 0, play() {}, stop() {}, pause() {} });
+const created = [];
+let now = 1000;
+const audio = new GameAudio({
+  settings: { musicVolume: 0.7, sfxVolume: 0.5 },
+  base: 'https://audio.example/dsf',
+  audioFactory: (url) => { created.push(url); return fakeAudio(); },
+  now: () => now,
+  random: (() => { let s = 42; return () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })(),
+});
+assert.strictEqual(audio.playlist.length, 16);
+assert.notDeepStrictEqual(audio.playlist, MUSIC_FILES, 'music playlist is shuffled');
+assert.strictEqual(new Set(audio.playlist).size, 16);
+audio.playClick();
+assert.strictEqual(created[0], 'https://audio.example/dsf/audio_click.wav');
+assert.strictEqual(created.length, audio.clips.size, 'one context per clip');
+audio.playClick();
+assert.strictEqual(created.length, audio.clips.size, 'clips are reused');
+
+const last = () => audio.played[audio.played.length - 1].file;
+audio.playOk(); assert.ok(/^audio_ok_[0-5]\.wav$/.test(last()));
+audio.playUnitReady(); assert.strictEqual(last(), SFX.unitReady);
+audio.playStructureReady(); assert.strictEqual(last(), SFX.structureReady);
+audio.playSquadReady(); assert.strictEqual(last(), SFX.squadReady);
+audio.playInvalid(); assert.strictEqual(last(), SFX.invalid);
+audio.playConstructing(); assert.strictEqual(last(), SFX.constructing);
+audio.playUnitConstructed(); assert.strictEqual(last(), SFX.unitConstructed);
+audio.playStructureCaptured(); assert.strictEqual(last(), SFX.structureCaptured);
+audio.playStructureLost(); assert.strictEqual(last(), SFX.structureLost);
+audio.playExplosion(); assert.strictEqual(last(), SFX.explosion);
+audio.playImpact(); assert.strictEqual(last(), SFX.impact);
+audio.playProjectile(4); assert.strictEqual(last(), PROJECTILE_CLIPS[4]);
+audio.playFlagTaken(); assert.strictEqual(last(), SFX.flagTaken);
+audio.playFlagLost(); assert.strictEqual(last(), SFX.flagLost);
+audio.playIncome(); assert.strictEqual(last(), SFX.income);
+audio.playPlayerEliminated(); assert.strictEqual(last(), SFX.playerEliminated);
+audio.playMissionTerminated(); assert.strictEqual(last(), SFX.missionTerminated);
+assert.strictEqual(audio.playTimeWarning(), true);
+assert.strictEqual(audio.playTimeWarning(), false, 'low-time warning plays once per match');
+assert.strictEqual(audio.playUnderAttack(1), true);
+assert.strictEqual(audio.playUnderAttack(5), false, 'under-attack cue has a 10s cooldown');
+assert.strictEqual(audio.playUnderAttack(12), true);
+audio.playVictoryMusic();
+assert.deepStrictEqual(audio.played.slice(-2).map(p => p.file), OUTCOME.victory);
+audio.playDefeatMusic();
+assert.deepStrictEqual(audio.played.slice(-2).map(p => p.file), OUTCOME.defeat);
+audio.setVolumes({ musicVolume: 0.2, sfxVolume: 0.9 });
+assert.strictEqual(audio.clip(SFX.click).audio.volume, 0.9);
+assert.strictEqual(audio.clip(MUSIC_FILES[0], true).audio.volume, 0.2);
+assert.strictEqual(audio.playMusic(), audio.playlist[0]);
+audio.pauseMusic(); assert.strictEqual(audio.musicPlaying, false);
+
+// GameEventSoundListener mapping.
+const ctx = { playerId: 0, gameTime: 20, renderDetails: true, alivePlayers: 3 };
+audio.onEvent('onConstruct', { owner: 0 }, null, ctx);
+assert.strictEqual(last(), SFX.unitConstructed);
+audio.onEvent('onConstruct', { owner: 1 }, null, ctx);
+assert.strictEqual(last(), SFX.unitConstructed, 'enemy construction is silent');
+audio.onEvent('onCapture', { owner: 0 }, null, ctx);
+assert.strictEqual(last(), SFX.structureCaptured);
+audio.onEvent('onDestroy', { owner: 0, typeId: 17 }, null, { ...ctx, immobile: true });
+assert.strictEqual(last(), SFX.structureLost);
+audio.onEvent('onDestroy', { owner: 0, typeId: 2 }, null, ctx);
+assert.strictEqual(audio.played.slice(-2).map(p => p.file).join(','), `${SFX.explosion},${SFX.unitLost}`);
+audio.onEvent('onHit', { owner: 0 }, { owner: 1 }, { ...ctx, gameTime: 100 });
+assert.ok(audio.played.slice(-2).some(p => p.file === SFX.impact));
+audio.onEvent('onFlagTaken', null, null, ctx);
+assert.strictEqual(last(), SFX.flagTaken);
+audio.onEvent('onGameTick', null, null, { renderDetails: true, incomePerBuilding: 100, hasBuilding: true });
+assert.strictEqual(last(), SFX.income);
+audio.onEvent('move', null, null, ctx);
+assert.ok(/^audio_ok/.test(last()));
+audio.onEvent('victory', null, null, ctx);
+assert.deepStrictEqual(audio.played.slice(-2).map(p => p.file), OUTCOME.victory);
+
+// --- UserConfig persistence and dependent subsystems ---
+const store = memoryStorage();
+const g = new Game(canvas, () => {}, null, store);
+assert.strictEqual(g.settings.worldSpeed, 1);
+assert.strictEqual(g.settings.typingEnabled, true);
+assert.strictEqual(g.settings.audioBase, '');
+g.setSetting('musicVolume', 0.25);
+g.setSetting('sfxVolume', 0.5);
+g.setSetting('showAI', true);
+g.setSetting('renderDetails', false);
+g.setSetting('typingEnabled', false);
+g.setSetting('audioBase', 'https://audio.example/dsf');
+assert.strictEqual(g.audio.settings.musicVolume, 0.25);
+assert.strictEqual(g.audio.base, 'https://audio.example/dsf');
+assert.strictEqual(g.renderer.showAiDebug, true);
+assert.strictEqual(g.hud.showAI, true);
+assert.strictEqual(g.hud.minimapVisible, false);
+assert.ok(store.data['user.config'], 'settings must be persisted');
+const g2 = new Game(canvas, () => {}, null, store);
+assert.strictEqual(g2.settings.musicVolume, 0.25);
+assert.strictEqual(g2.settings.audioBase, 'https://audio.example/dsf');
+assert.strictEqual(g2.hud.showAI, true);
+assert.strictEqual(g2.audio.settings.musicVolume, 0.25);
+g2.ensureMultiplayer();
+assert.strictEqual(g2.multiplayer.client.typingEnabled, false, 'typing setting reaches the client');
+
+// OptionsScreen: every UserConfig equivalent row, no demo behaviour.
+const opts = g2.screens.options;
+const keys = opts.rows.map(r => r.key);
+for (const k of ['worldSpeed', 'musicVolume', 'sfxVolume', 'language', 'showAI',
+  'renderDetails', 'showTutorial', 'statistics', 'touchScroll', 'typingEnabled', 'audioBase']) {
+  assert.ok(keys.includes(k), `missing option ${k}`);
+}
+assert.ok(opts.rows.every(r => r.y >= opts.inner.y && r.y + 44 <= opts.inner.y + opts.inner.h),
+  'all option rows must fit the panel');
+const beforeIdx = keys.indexOf('musicVolume');
+const musicRow = opts.rows[beforeIdx];
+const before = g2.settings.musicVolume;
+opts.onButton({ data: { kind: 'next', key: 'musicVolume' } });
+assert.notStrictEqual(g2.settings.musicVolume, before);
+assert.strictEqual(g2.settings.musicVolume, musicRow.values[musicRow.values.indexOf(before) + 1]);
+assert.strictEqual(JSON.parse(store.data['user.config']).musicVolume, g2.settings.musicVolume);
+opts.drawRows();
+opts.draw(16);
+
+// --- Original unit frames and vertical flag/health overlays ---
+const parsed = parseUnitCfg(fs.readFileSync(path.join(root, 'assets/graphic_unit.cfg'), 'utf8'));
+assert.strictEqual(Object.keys(parsed).length, 22);
+assert.strictEqual(parsed.HUMVEE.items.length, 8);
+assert.deepStrictEqual([parsed.HUMVEE.items[0].hx, parsed.HUMVEE.items[0].hy], [-18, -34],
+  'HUD anchor comes from the first two cfg columns');
+assert.strictEqual(parsed.HUMVEE.items[0].frames[0].x, -32, 'sprite is anchored at cx - w/2');
+assert.strictEqual(parsed.HUMVEE.items[0].frames[0].u, 0);
+assert.strictEqual(parsed.HUMVEE.items[0].frames[0].v, 1744);
+assert.strictEqual(parsed.GENERAL.items[0].frames[0].u, 512, 'fx offsets UV, not the screen position');
+assert.strictEqual(parsed.BASE_STATION.items[0], null);
+assert.ok(parsed.BASE_STATION.items[1], 'structures define the diagonal cfg columns only');
+assert.strictEqual(parsed.INFANTRY.sheet, 'infantry.png', 'infantry must use its own texture sheet');
+assert.strictEqual(parsed.INFANTRY.items[0].frames[0].w, 144);
+assert.strictEqual(parsed.FIGHTER_PLANE.items[0].frames.length, 0, 'T-only rows are timed loops');
+assert.ok(timedFrame(parsed.HELICOPTER.items[0], 0), 'helicopter rotor must animate on time');
+assert.strictEqual(progressFrame(parsed.BASE_STATION.items[1], false, 0).kind, 'S');
+
+const drawCalls = [];
+const fillCalls = [];
+const renderCtx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (...a) => drawCalls.push(a);
+    if (k === 'fillRect') return (...a) => fillCalls.push(a);
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const atlas = { width: 2048 };
+const flags = { width: 256 };
+const raster = {
+  ready: true, units: parsed, sites: {},
+  images: { 'texture_tiles.png': { width: 1024 }, 'texture_units.png': atlas, 'texture_flags_xxx.png': flags },
+};
+const renderer = new Renderer({ width: 1280, height: 720, getContext: () => renderCtx }, raster);
+renderer.useSprites = true;
+renderer.cameraX = 0; renderer.cameraY = 0; renderer.offsetX = 640; renderer.offsetY = 250;
+const hasFrame = (img, u, v, w, h) => drawCalls.some(c => c[0] === img && c[1] === u && c[2] === v && c[3] === w && c[4] === h);
+const testUnit = {
+  id: 5, typeId: 1, owner: 0, x: 0, y: 0, dir: 0, angle: 0,
+  health: 1000, progress: 0, moveProgress: 0, guarding: false, rank: 3,
+  groupId: 3, orderMode: 'guard', hostedAuto: false, subUnits: [],
+};
+const testWorld = {
+  time: 0, players: [{ id: 0, nation: 'USA' }], unitById: () => null,
+};
+renderer.drawUnit(testWorld, testUnit);
+assert.ok(hasFrame(atlas, 0, 1744, 64, 64), 'humvee must draw its real cfg frame');
+assert.ok(hasFrame(atlas, 144, 1216, 16, 32), 'full health uses the 16x32 vertical bar frame');
+assert.ok(drawCalls.some(c => c[0] === flags && c[1] % 32 === 0 && c[2] === 0 && c[3] === 32 && c[4] === 32),
+  'USA flag must come from texture_flags_xxx.png (faction row 0, animated wave column)');
+assert.ok(hasFrame(atlas, 416, 1168, 32, 16), 'rank 3 badge');
+assert.ok(hasFrame(atlas, 320, 1152, 16, 16), 'group 3 digit badge');
+assert.ok(!fillCalls.some(c => c[3] === 28 && c[4] === 4), 'no 28x4 horizontal health bar');
+drawCalls.length = 0;
+renderer.drawUnit(testWorld, { ...testUnit, health: 500 });
+assert.ok(hasFrame(atlas, 64, 1216, 16, 32), 'half health uses the 5th vertical bar frame');
+// Missing atlas (e.g. wx cfg/subpackage read failure) still shows the
+// original vertical 10-segment bar + flag instead of an invisible unit.
+drawCalls.length = 0; fillCalls.length = 0;
+raster.images['texture_units.png'] = null;
+raster.images['texture_flags_xxx.png'] = null;
+renderer.drawUnit(testWorld, testUnit);
+assert.ok(fillCalls.length > 10, 'fallback must draw the segmented vertical bar and flag');
+assert.ok(fillCalls.every(c => c[3] !== 28 || c[4] !== 4), 'fallback must not restore the horizontal bar');
+raster.images['texture_units.png'] = atlas;
+raster.images['texture_flags_xxx.png'] = flags;
+
+// --- Package governance ---
+const assets = new Assets('./');
+assert.deepStrictEqual(SUBPKG_IMAGES, ['texture_units.png', 'texture_gui.png']);
+assert.strictEqual(assets.path('texture_units.png'), './subpkg/texture_units.png');
+assert.strictEqual(assets.path('texture_gui.png'), './subpkg/texture_gui.png');
+assert.strictEqual(assets.path('texture_tiles.png'), './assets/texture_tiles.png');
+assert.strictEqual(assets.path('graphic_unit.cfg'), './assets/graphic_unit.cfg');
+assert.strictEqual(typeof loadSubpackage('ui').then, 'function');
+
+const gameJson = JSON.parse(fs.readFileSync(path.join(root, 'game.json'), 'utf8'));
+assert.ok(gameJson.subpackages.some(s => s.name === 'ui' && s.root === 'subpkg/'));
+const project = JSON.parse(fs.readFileSync(path.join(root, 'project.config.json'), 'utf8'));
+assert.ok(project.packOptions.ignore.some(i => i.value === 'tools'), 'tools must not be packed');
+assert.ok(project.packOptions.ignore.some(i => i.value === 'bundle.js'), 'H5 bundle must not be packed');
+
+// Text assets are embedded so a device where FileSystemManager cannot read
+// code-package files still gets real unit frames and the original BMFont.
+const { TEXTS, textFor } = require('../js/embedded-text.js');
+assert.ok(TEXTS['graphic_unit.cfg'].includes('unit: HUMVEE'));
+assert.ok(TEXTS['graphic_site.cfg'].includes('site:'));
+assert.ok(TEXTS['font_default_zh.fnt'].includes('char id='));
+assert.strictEqual(textFor('./assets/graphic_unit.cfg'), TEXTS['graphic_unit.cfg']);
+assert.strictEqual(textFor('./subpkg/font_default_zh.fnt'), TEXTS['font_default_zh.fnt']);
+assert.strictEqual(textFor('unknown.bin'), null);
+assert.strictEqual(TEXTS['graphic_unit.cfg'], fs.readFileSync(path.join(root, 'assets/graphic_unit.cfg'), 'utf8'),
+  'embedded unit cfg must match the source file');
+
+const ignored = new Set(['tools', '.git']);
+function walk(dir, rel, out) {
+  for (const name of fs.readdirSync(dir)) {
+    const r = rel ? `${rel}/${name}` : name;
+    const full = path.join(dir, name);
+    const st = fs.statSync(full);
+    if (st.isDirectory()) { if (ignored.has(r)) continue; walk(full, r, out); }
+    else if (r !== 'index.html' && r !== 'bundle.js' && !/\.qa|^\./.test(name)) out.push({ rel: r, size: st.size });
+  }
+}
+const files = [];
+walk(root, '', files);
+const mainSize = files.filter(f => !f.rel.startsWith('subpkg/')).reduce((n, f) => n + f.size, 0);
+const subSize = files.filter(f => f.rel.startsWith('subpkg/')).reduce((n, f) => n + f.size, 0);
+assert.ok(mainSize < 4 * 1024 * 1024, `main package ${mainSize} must be < 4MB`);
+assert.ok(mainSize + subSize < 20 * 1024 * 1024, `total ${mainSize + subSize} must be < 20MB`);
+for (const f of ['subpkg/texture_units.png', 'subpkg/texture_gui.png', 'subpkg/font_default_zh.fnt',
+  'subpkg/texture_font_zh.png', 'assets/texture_tiles.png', 'assets/infantry.png',
+  'assets/texture_flags_xxx.png', 'assets/graphic_unit.cfg', 'assets/graphic_site.cfg',
+  'js/embedded-text.js', 'bundle.js', 'game.js']) {
+  assert.ok(fs.existsSync(path.join(root, f)), `runtime file missing: ${f}`);
+}
+
+// --- WeChat mini-game entry boot with a wx API stub ---
+// Runs the real game.js entry, so the subpackage loader, wx image / filesystem /
+// storage / audio paths and the touch handlers are exercised without DevTools.
+async function wxBoot() {
+  const wxCtx = new Proxy({}, {
+    get(t, k) {
+      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (k === 'measureText') return () => ({ width: 10 });
+      if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+      if (typeof t[k] === 'undefined') return () => {};
+      return t[k];
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const storeData = {};
+  const touches = {};
+  let subpkgLoads = 0;
+  let rafCalls = 0;
+  const fsReads = [];
+  const wxStub = {
+    createCanvas: () => ({ width: 1280, height: 720, getContext: () => wxCtx }),
+    getSystemInfoSync: () => ({
+      windowWidth: 1280, windowHeight: 720, screenWidth: 1280, screenHeight: 720,
+      safeArea: { left: 0, top: 0, right: 1280, bottom: 720 },
+    }),
+    // On some WeChat runtimes code-package files are not readable via
+    // FileSystemManager. Text must still load from the embedded module.
+    getFileSystemManager: () => ({
+      readFileSync: (p) => { fsReads.push(p); throw new Error('code package text unavailable: ' + p); },
+    }),
+    createImage: () => {
+      const img = { width: 2048, height: 2048, onload: null, onerror: null };
+      let src = '';
+      Object.defineProperty(img, 'src', {
+        get: () => src,
+        set: (v) => { src = v; setTimeout(() => img.onload && img.onload(), 0); },
+      });
+      return img;
+    },
+    loadSubpackage: ({ name, success, fail }) => {
+      assert.strictEqual(name, 'ui');
+      subpkgLoads++;
+      if (success) success();
+      if (fail) { /* unused */ }
+      return { onProgressUpdate() {} };
+    },
+    getStorageSync: (k) => (k in storeData ? storeData[k] : ''),
+    setStorageSync: (k, v) => { storeData[k] = v; },
+    removeStorageSync: (k) => { delete storeData[k]; },
+    onTouchStart: (h) => { touches.start = h; },
+    onTouchMove: (h) => { touches.move = h; },
+    onTouchEnd: (h) => { touches.end = h; },
+    onTouchCancel: (h) => { touches.cancel = h; },
+    requestAnimationFrame: () => { rafCalls++; return 0; },
+    getMenuButtonBoundingClientRect: () => ({ left: 1180, right: 1270, top: 8, bottom: 40 }),
+    createInnerAudioContext: () => ({ src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} }),
+    showKeyboard() {}, hideKeyboard() {}, onKeyboardInput() {}, onKeyboardConfirm() {},
+  };
+  const win = { innerWidth: 1280, innerHeight: 720, addEventListener() {} };
+  global.wx = wxStub;
+  global.window = win;
+  global.requestAnimationFrame = wxStub.requestAnimationFrame;
+  try {
+    delete require.cache[require.resolve('../game.js')];
+    require('../game.js');
+    await new Promise(r => setTimeout(r, 60));
+    const g = win.__dsf;
+    assert.ok(g, 'wx entry must expose the game');
+    assert.strictEqual(subpkgLoads, 2, 'Assets and UI both load the ui subpackage');
+    assert.ok(rafCalls >= 1, 'game loop must start on wx');
+    assert.ok(g.ui.ready && g.ui.font.glyphs.size > 3000, 'original BMFont must load without FileSystemManager');
+    assert.ok(g.ui.gui && g.ui.gui.width, 'texture_gui.png must load from the subpackage');
+    assert.ok(g.assets.ready && Object.keys(g.assets.units).length === 22,
+      'all 22 unit frames must load when packaged text is unreadable');
+    assert.strictEqual(g.assets.units.HUMVEE.items[0].frames[0].v, 1744,
+      'real sprite UVs, not fallback shapes');
+    assert.strictEqual(fsReads.length, 0, 'text assets must not depend on wx FileSystemManager');
+    assert.ok(g.assets.images['texture_units.png'], 'texture_units.png must load from the subpackage');
+    assert.ok(g.assets.images['texture_flags_xxx.png'], 'faction flags must load for unit overlays');
+    assert.ok(g.settings.worldSpeed === 1 && g.settings.typingEnabled === true);
+    assert.ok(g.safeInsets.top >= 44, 'wx capsule safe area must be applied');
+    for (const k of ['start', 'move', 'end', 'cancel']) assert.strictEqual(typeof touches[k], 'function');
+    g.setState('menu');
+    g.setState('options');
+    assert.strictEqual(g.screens.options.rows.length, 11);
+    g.setSetting('musicVolume', 0.25);
+    assert.ok(storeData['user.config'] && JSON.parse(storeData['user.config']).musicVolume === 0.25,
+      'settings must persist through wx storage');
+    g.touchStart([{ identifier: 0, clientX: 20, clientY: 20 }]);
+    g.touchEnd([], [{ identifier: 0, clientX: 20, clientY: 20 }]);
+  } finally {
+    delete global.wx;
+    delete global.window;
+    delete global.requestAnimationFrame;
+  }
+  console.log('WXBOOT_OK entry subpkg font cfg storage touch audio');
+  console.log(`PLATFORM_OK audio ${ALL_SFX.length} music ${MUSIC_FILES.length} config ${keys.length} main ${(mainSize / 1048576).toFixed(2)}MB total ${((mainSize + subSize) / 1048576).toFixed(2)}MB`);
+}
+
+wxBoot().catch((e) => { console.error(e); process.exitCode = 1; });

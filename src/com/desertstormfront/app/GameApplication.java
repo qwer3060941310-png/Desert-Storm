@@ -11,6 +11,8 @@ import com.desertstormfront.audio.AudioClip;
 import com.desertstormfront.audio.MusicPlaylist;
 import com.desertstormfront.config.GameConfig;
 import com.desertstormfront.config.UserConfig;
+import com.desertstormfront.net.transport.LocalGameServer;
+import com.desertstormfront.net.transport.ServerLocator;
 import com.desertstormfront.screen.BaseScreen;
 import com.desertstormfront.screen.BootScreen;
 import com.desertstormfront.ui.FrameBuffer;
@@ -275,6 +277,18 @@ implements ApplicationListener {
     public abstract AddressProvider getAddressProvider();
 
     public abstract PortMappingCallback getPortMappingCallback();
+
+    /**
+     * 目标对局服务器选址器。PC 与 APP 各自提供实现, 这是两端唯一的网络平台差异点。
+     * 共享层 (session/client, net/wire) 只通过本接口取地址, 不含任何平台分支。
+     */
+    public abstract ServerLocator getServerLocator();
+
+    /**
+     * 本地权威服务端启动器 (自建房)。PC 返回真实实现; 手机端不能后台常驻进程,
+     * 返回 null, 大厅的「Host a Game」会据此禁用并说明原因。
+     */
+    public abstract LocalGameServer getLocalGameServer();
 
     public abstract void openUrl(String var1);
 

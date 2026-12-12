@@ -1,0 +1,13 @@
+{
+  "deviceOrientation": "landscape",
+  "showStatusBar": false,
+  "networkTimeout": {
+    "request": 5000
+  },
+  "subpackages": [
+    {
+      "name": "ui",
+      "root": "subpkg/"
+    }
+  ]
+}

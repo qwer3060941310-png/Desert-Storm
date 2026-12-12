@@ -1,0 +1,831 @@
+// In-game HUD: port of com.desertstormfront.ui.hud.* + GameScreen HUD layout.
+// All frames come from the original texture_gui.png atlas; coordinates are the
+// original top-left logical pixels (BatchRenderer's -2/h MVP maps y=0 to top).
+const { UNIT_TYPES, Domain } = require('./data.js');
+const { COLORS, HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L, FACTION_IDS } = require('./ui-config.js');
+const messages = require('./i18n.js');
+
+const ACTION = {
+  CLOSE_PANEL: -10000,
+  MOVE: 10000,
+  AUTO: 10001,
+  RALLY: 10002,
+  SPLIT: 11000,
+};
+const GROUP_TOGGLE = -1;
+// GroupBar.buttonStyles[3]: index = domain == Amphibian ? 1 : domain.ordinal().
+const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
+const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
+const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
+
+function argb(n) {
+  return '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+}
+// MinimapRenderer fog colours (ARGB ints).
+const FOG = {
+  land: argb(-15318447), coast: argb(-15173994), water: argb(-15300174),
+  unknown: argb(-14671840), neutral: argb(-8398083), own: argb(-3584),
+  ally: argb(-16711936), enemy: argb(-65536),
+};
+function formatAmount(n) {
+  return Math.round(n || 0).toLocaleString('en-US');
+}
+function formatTime(t) {
+  const v = Math.max(0, Math.floor(t || 0));
+  return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`;
+}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+class Hud {
+  constructor(ui, game) {
+    this.ui = ui;
+    this.game = game;
+    this.W = 1280;
+    this.H = 720;
+    this.scale = 1;
+    this.insets = { top: 0, right: 0, bottom: 0, left: 0 };
+    this.widgets = [];
+    this.zones = [];
+    this.pressed = null;
+    this.minimapExpanded = true;
+    this.minimapVisible = true;
+    this.zoom = 1;                 // Java cameraZoom: only 0.5 / 1.0
+    this.groupExpanded = false;
+    this.selectedGroup = -1;
+    this.groups = Array.from({ length: 8 }, () => []);
+    this.panel = null;             // building | carrier | single | squad
+    this.menuOpen = false;
+    this.confirm = null;           // restart | quit
+    this.scoreOpen = false;
+    this.briefingOpen = false;
+    this.showAI = false;
+    this.chat = {
+      visible: false, minimized: true, lines: [], input: '', unread: 0,
+      channel: 'Offline', players: 0, typing: '', feedback: '', feedbackUntil: 0,
+      x: L.chatX, y: 61,
+    };
+  }
+
+  // GameScreen.layout(): keep the desktop HUD density, scale down on phones.
+  layout(w, h, insets) {
+    this.scale = Math.min(1, h / 720, w / 1280) || 1;
+    this.W = Math.round(w / this.scale);
+    this.H = Math.round(h / this.scale);
+    const i = insets || {};
+    this.insets = {
+      top: (i.top || 0) / this.scale, right: (i.right || 0) / this.scale,
+      bottom: (i.bottom || 0) / this.scale, left: (i.left || 0) / this.scale,
+    };
+    this.chat.x = L.chatX + this.insets.left;
+    this.chat.y = 51 + L.chatYBelowStatus + this.insets.top;
+  }
+
+  // ---- drawing primitives (top-left logical coordinates) ----
+  region(src, x, y, w, h, ox, oy) {
+    const ctx = this.ui.ctx;
+    const dw = w === undefined ? src.w : w;
+    const dh = h === undefined ? src.h : h;
+    if (!dw || !dh) return;
+    const img = this.ui.gui;
+    if (img && src) {
+      ctx.drawImage(img, src.x + (ox || 0), src.y + (oy || 0), src.w, src.h,
+        Math.round(x), Math.round(y), Math.round(dw), Math.round(dh));
+    } else {
+      ctx.fillStyle = '#16202c';
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(dw), Math.round(dh));
+    }
+  }
+
+  // NinePatch(left,leftSplit,rightSplit,right,top,topSplit,bottomSplit,bottom).
+  ninePatch(p, x, y, w, h) {
+    const xs = [p[0], p[1], p[2], p[3]], ys = [p[4], p[5], p[6], p[7]];
+    const left = Math.min(xs[1] - xs[0], w / 2), right = Math.min(xs[3] - xs[2], w / 2);
+    const top = Math.min(ys[1] - ys[0], h / 2), bottom = Math.min(ys[3] - ys[2], h / 2);
+    const dxs = [x, x + left, x + w - right, x + w];
+    const dys = [y, y + top, y + h - bottom, y + h];
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 3; col++) {
+        this.region({ x: xs[col], y: ys[row], w: Math.max(0, xs[col + 1] - xs[col]), h: Math.max(0, ys[row + 1] - ys[row]) },
+          dxs[col], dys[row], Math.max(0, dxs[col + 1] - dxs[col]), Math.max(0, dys[row + 1] - dys[row]));
+      }
+    }
+  }
+
+  rect(x, y, w, h, color) {
+    const ctx = this.ui.ctx;
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  }
+
+  label(value, x, y, opts) {
+    const o = opts || {};
+    const ctx = this.ui.ctx;
+    const lh = o.lineHeight || 22;
+    if (this.ui.font && this.ui.font.glyphs.size && this.ui.images['texture_font_zh.png']) {
+      // HUD coordinates are already y-down (BatchRenderer's -2/h MVP):
+      // y is the line top, exactly what BMFont.draw expects.
+      this.ui.font.draw(ctx, value, x, y, o);
+      return;
+    }
+    ctx.save();
+    ctx.fillStyle = o.color || COLORS.white;
+    ctx.font = `${o.size || 16}px sans-serif`;
+    ctx.textBaseline = 'top';
+    const lines = o.maxWidth > 0 ? [String(value == null ? '' : value)] : String(value == null ? '' : value).split('\n');
+    lines.forEach((line, i) => {
+      let px = x;
+      if (o.align === 'center') px += ((o.maxWidth || 0) - ctx.measureText(line).width) / 2;
+      else if (o.align === 'right') px += (o.maxWidth || 0) - ctx.measureText(line).width;
+      ctx.fillText(line, px, y + i * lh);
+    });
+    ctx.restore();
+  }
+
+  button(comp, data, styleName, x, y, label, opts) {
+    const o = opts || {};
+    const st = typeof styleName === 'object' ? styleName : S[styleName];
+    if (!st) return null;
+    const enabled = o.enabled !== false;
+    const state = !enabled ? 3 : (this.pressed && this.pressed.comp === comp && this.pressed.data === data ? 2 : 0);
+    const fx = st.fx[state] === undefined ? st.fx[st.fx.length - 1] : st.fx[state];
+    const fy = st.fy[state] === undefined ? st.fy[st.fy.length - 1] : st.fy[state];
+    if (fx >= 0 && fy >= 0) this.region({ x: fx, y: fy, w: st.w, h: st.h }, x, y, st.w, st.h);
+    if (o.icon) this.region(o.icon, x + (o.iconX === undefined ? 11 : o.iconX), y + (o.iconY === undefined ? 4 : o.iconY));
+    if (label) {
+      const opts = { maxWidth: st.w, align: o.align || 'center', color: o.color || COLORS.white, size: 13 };
+      const ly = o.labelY === undefined ? 29 : o.labelY;
+      // InGameMenu.createButton(): black label at (0,16) under white at (1,17).
+      if (o.shadow) this.label(label, x, y + ly - 1, { ...opts, color: '#000000' });
+      this.label(label, x + (o.shadow ? 1 : 0), y + ly, opts);
+    }
+    const widget = { comp, data, x, y, w: st.w, h: st.h, enabled };
+    this.widgets.push(widget);
+    return widget;
+  }
+
+  zone(comp, x, y, w, h) { this.zones.push({ comp, x, y, w, h }); }
+
+  // GameScene switching: the selection panel follows the selected units.
+  sync(world) {
+    const renderer = this.game.renderer;
+    const sel = [...renderer.selected].map(id => world.unitById(id))
+      .filter(u => u && !world.isDestroyed(u) && u.owner === 0);
+    this.selectedUnits = sel;
+    if (sel.length >= 2) this.panel = 'squad';
+    else if (sel.length === 1) {
+      const t = UNIT_TYPES[sel[0].typeId];
+      this.panel = t.speed === 0 ? 'building' : (t.capacity > 0 ? 'carrier' : 'single');
+    } else this.panel = null;
+    this._panelUnit = sel.length === 1 ? sel[0] : null;
+  }
+
+  draw(world) {
+    const ctx = this.ui.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.scale(this.scale, this.scale);
+    this.widgets = [];
+    this.zones = [];
+    this.sync(world);
+    // Root container child order (GameScreen.createGlResources): last = topmost.
+    this.drawTimeBar(world);
+    this.drawGroupBar(world);
+    this.drawMinimap(world);
+    this.drawSelectionPanel(world);
+    this.drawDialogs(world);
+    this.drawResultBanner(world);
+    this.drawTutorialHintBox();
+    this.drawChat(world);
+    if (this.showAI) this.label(`FPS AI ${this.game.ai.length}`, 220, 6, { color: COLORS.white, size: 14 });
+    ctx.restore();
+  }
+
+  // ---- TimeStatusBar ----
+  drawTimeBar(world) {
+    const mode = world.mode || {};
+    const tall = mode.type === 'captureFlag' || !!(mode.hasTimeLimit && mode.hasTimeLimit());
+    const src = tall ? F.timeBarTall : F.timeBar;
+    // GameScreen.layout(): timeStatusBar.setX(0); setY(0). The status bar and
+    // its in-game menu button own the top-left corner; safe-area/capsule insets
+    // only apply to the right-side/bottom widgets that can be occluded.
+    const x = 0, y = 0;
+    this.region(src, x, y);
+    this.zone('timeBar', x, y, src.w, src.h);
+    const p = world.player(0);
+    this.label(formatAmount(p ? p.resources : 0), x, y + 6, {
+      maxWidth: 185, align: 'right', color: '#a0a0a0', lineHeight: 30,
+    });
+    if (tall) this.label(formatTime(mode.timeLimit ? mode.timeLimit - world.time : world.time),
+      x + 46, y + 62, { maxWidth: 88, color: '#a0a0a0', lineHeight: 25 });
+    // InGameMenuButtonListener -> GameScene.PauseMenu.
+    this.button('timeBar', 'menu', 'inGameMenu', x - 2, y - 3);
+  }
+
+  // ---- MinimapPanel + MinimapRenderer ----
+  minimapOrigin() {
+    return { x: this.W - L.minimapW - this.insets.right, y: this.insets.top };
+  }
+
+  drawMinimap(world) {
+    const o = this.minimapOrigin();
+    if (this.minimapExpanded && this.minimapVisible) {
+      this.region(F.minimapExpanded, o.x, o.y);
+      this.drawMinimapContent(world, o);
+      this.button('minimap', 100, 'minimapCollapse', o.x + 187, o.y + 10);
+      this.button('minimap', 101, 'minimapZoomIn', o.x + 46, o.y + 26, '', { enabled: this.zoom < 1 });
+      this.button('minimap', 102, 'minimapZoomOut', o.x + 183, o.y + 86, '', { enabled: this.zoom > 0.5 });
+      // Java contains(): expanded crops x+20..x+w, y..y+h-20.
+      this.zone('minimap', o.x + 20, o.y, L.minimapW - 20, L.minimapH - 20);
+    } else {
+      this.region(F.minimapCollapsed, o.x + 146, o.y);
+      this.button('minimap', 200, 'minimapExpand', o.x + 187, o.y + 10);
+      this.zone('minimap', o.x + 184, o.y, L.minimapW - 184, Math.max(1, L.minimapH - 102));
+    }
+  }
+
+  // 128x128 FBO equivalent: isometric terrain + fog + unit dots + viewport box.
+  minimapGeometry(world, o) {
+    const mapX = o.x + 21 + 110, mapY = o.y + 9;
+    const sum = Math.max(2, world.width + world.height);
+    return { mapX, mapY, cw: 110 / sum, ch: 55 / sum };
+  }
+
+  drawMinimapContent(world, o) {
+    const ctx = this.ui.ctx;
+    const g = this.minimapGeometry(world, o);
+    const p = world.player(0);
+    const fow = p && p.fogOfWar;
+    for (let ty = 0; ty < world.height; ty++) {
+      for (let tx = 0; tx < world.width; tx++) {
+        const cx = g.mapX + (tx - ty) * g.cw;
+        const cy = g.mapY + (tx + ty) * g.ch;
+        const explored = !fow || fow.isCornerExplored(tx, ty);
+        const mask = world.grid.cornerMask(tx, ty);
+        let color = FOG.unknown;
+        if (explored) color = mask === 0 ? FOG.land : (mask === 15 ? FOG.water : FOG.coast);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + g.cw, cy + g.ch);
+        ctx.lineTo(cx, cy + g.ch * 2);
+        ctx.lineTo(cx - g.cw, cy + g.ch);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    for (const u of world.units) {
+      if (world.isDestroyed(u) || !world.isUnitVisible(p, u)) continue;
+      const cx = g.mapX + (u.x - u.y) * g.cw;
+      const cy = g.mapY + (u.x + u.y) * g.ch;
+      const own = u.owner === 0;
+      const ally = u.owner >= 0 && p && world.player(u.owner) && world.player(u.owner).team === p.team;
+      const size = UNIT_TYPES[u.typeId].speed === 0 ? 3 : 2;
+      this.rect(cx - size / 2, cy - size / 2, size, size,
+        u.owner == null ? FOG.neutral : (own ? FOG.own : (ally ? FOG.ally : FOG.enemy)));
+    }
+    // EscortMode target marker, blinking at 2Hz (MinimapRenderer render()).
+    if (world.mode && world.mode.type === 'escort' && Math.floor(world.time * 2) % 2 === 0 && world.mode.target) {
+      const t = world.mode.target;
+      this.rect(g.mapX + (t.x - t.y) * g.cw - 2, g.mapY + (t.x + t.y) * g.ch - 2, 4, 4, '#ffffff');
+    }
+    // Viewport rectangle (UserConfig.isRenderDetails()).
+    const r = this.game.renderer;
+    const halfX = (this.W / r.scale) / 4, halfY = (this.H / r.scale) / 8;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    const corners = [
+      [r.cameraX - halfX, r.cameraY - halfY], [r.cameraX + halfX, r.cameraY - halfY],
+      [r.cameraX + halfX, r.cameraY + halfY], [r.cameraX - halfX, r.cameraY + halfY],
+    ];
+    ctx.beginPath();
+    corners.forEach(([x, y], i) => {
+      const sx = g.mapX + (x - y) * g.cw, sy = g.mapY + (x + y) * g.ch;
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // GameScreen.update(): minimap click recentres the camera.
+  hitMinimap(sx, sy, world) {
+    if (!this.minimapExpanded || !this.minimapVisible) return null;
+    const o = this.minimapOrigin();
+    const lx = sx / this.scale - o.x - 22 - 110;
+    const ly = sy / this.scale - o.y - 10;
+    const g = this.minimapGeometry(world, o);
+    // inverse of the isometric projection used for the blit
+    const a = lx / (g.cw * 2), b = (ly + 55) / (g.ch * 2);
+    const tx = (b + a) / 2, ty = (b - a) / 2;
+    if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return null;
+    return { x: tx, y: ty };
+  }
+
+  // ---- GroupBar ----
+  groupBarOrigin() {
+    return {
+      x: L.groupBarLeftInset + ((this.W - L.groupBarLeftInset) - L.groupBarW) / 2,
+      y: this.H - L.groupBarH - this.insets.bottom,
+    };
+  }
+
+  drawGroupBar(world) {
+    const o = this.groupBarOrigin();
+    this.zone('groupBar', o.x, o.y, L.groupBarW, L.groupBarH);
+    // GroupBar.refresh(): the four corner-bracket frames are (711, 604 + 59*k).
+    const anim = 604 + 59 * (Math.floor(Date.now() / 100) % 4);
+    this.button('groupBar', GROUP_TOGGLE, 'groupToggle', o.x, o.y + (this.groupExpanded ? 0 : 8));
+    if (this.groupExpanded) this.region(F.groupToggleIcon, o.x + 3, o.y + 3, 58, 58, 0, anim);
+    // UnitGroupSet lives on the Player (Java), so read the authoritative groups.
+    const playerGroups = (world.player(0) && world.player(0).groups) || [];
+    for (let i = 0; i < 8; i++) {
+      const ids = (playerGroups[i] || []).slice();
+      const units = ids.map(id => world.unitById(id)).filter(u => u && !world.isDestroyed(u));
+      this.groups[i] = units.map(u => u.id);
+      const selected = this.selectedGroup === i;
+      const x = o.x + 63 + i * 60, y = o.y + (selected ? 3 : 11);
+      let st = 'groupSlot';
+      if (units.length) {
+        // GroupBar.refresh(): buttonStyles[domain == Amphibian ? 1 : domain.ordinal()].
+        const d = UNIT_TYPES[units[0].typeId].domain;
+        st = GROUP_SLOT_STYLES[d === Domain.Amphibian ? 1 : d];
+      }
+      this.button('groupBar', i, st, x, y);
+      // Every slot keeps its own TextureRegion(0,400,32,32): x=0 is the "+" of
+      // an empty group, x=33*(id+1) is the group's number glyph.
+      this.region(F.groupSlotIcon, x + 13, y + 12, 32, 32, units.length ? 33 * (i + 1) : 0, 0);
+      if (units.length) {
+        this.label(String(units.length), x, y + 31, {
+          maxWidth: 50, align: 'right', color: argb(-65792), size: 13,
+        });
+      }
+      // GroupBar.selectGroup(): brackets mark the selected slot even when empty.
+      if (selected) this.region(F.groupToggleIcon, x, y, 58, 58, 0, anim);
+    }
+  }
+
+  // GameScreen.selectUnitGroup / assignUnitsToGroup / addUnitsToGroup.
+  selectGroup(i) {
+    this.selectedGroup = i;
+    const ids = this.groups[i] || [];
+    const r = this.game.renderer;
+    r.selected.clear();
+    for (const id of ids) r.selected.add(id);
+    return ids.length > 0;
+  }
+
+  assignGroup(i) {
+    const ids = [...this.game.renderer.selected].filter(id => {
+      const u = this.game.world.unitById(id);
+      return u && UNIT_TYPES[u.typeId].speed > 0;
+    });
+    if (ids.length) {
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: ids });
+    }
+    this.groups[i] = ids;
+    this.selectedGroup = i;
+    return ids.length;
+  }
+
+  addToGroup(i) {
+    const dom = this.groups[i].length
+      ? UNIT_TYPES[this.game.world.unitById(this.groups[i][0]).typeId].domain : null;
+    const merged = this.groups[i].slice();
+    for (const id of this.game.renderer.selected) {
+      const u = this.game.world.unitById(id);
+      if (!u || UNIT_TYPES[u.typeId].speed === 0) continue;
+      if (dom !== null && UNIT_TYPES[u.typeId].domain !== dom) continue;
+      if (merged.indexOf(id) < 0) merged.push(id);
+    }
+    if (merged.length) {
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: merged });
+    }
+    this.groups[i] = merged;
+    return merged.length;
+  }
+
+  // ---- selection panels ----
+  panelOrigin(h) {
+    // GameScreen.layout(): every selection panel is anchored to x=0.
+    return {
+      x: 0,
+      y: L.panelBaseY + ((this.H - L.panelBaseY) - (h - L.panelBottomInset)) / 2,
+    };
+  }
+
+  drawSelectionPanel(world) {
+    if (!this.panel) return;
+    const kind = this.panel;
+    const bg = kind === 'building' ? F.buildingPanel
+      : (kind === 'single' ? F.singlePanel : F.carrierPanel);
+    const o = this.panelOrigin(bg.h);
+    this.region(bg, o.x, o.y);
+    if (kind === 'single') this.region(F.singlePanelFooter, o.x + 15, o.y + bg.h - 17, 194, 17);
+    this.zone('panel', o.x, o.y, bg.w, bg.h);
+    // SelectionPanelBase: title plate + close tab + info panel + action buttons.
+    this.region(F.panelTitle, o.x + 30, o.y + bg.h);
+    this.button('panel', ACTION.CLOSE_PANEL, 'panelClose', o.x + 176, o.y);
+    // SelectionPanelBase.updatePanel(): infoContainer visible only for grouped units.
+    const u = this._panelUnit;
+    const t = u ? UNIT_TYPES[u.typeId] : null;
+    const grouped = !!(u && u.groupId !== null && u.groupId !== undefined);
+    if (grouped) {
+      this.region(F.infoPanel, o.x + 181, o.y + 107);
+      this.button('panel', ACTION.SPLIT, 'panelSmall', o.x + 193, o.y + 120, 'Split',
+        { icon: F.splitIcon, iconX: 17, iconY: 4, labelY: 23, size: 12 });
+    }
+    // Extra side panels exist for Building/Carrier/Squad; exactly one is visible.
+    if (kind !== 'single') {
+      const ey = kind === 'building' ? 87 : 214;
+      const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
+      if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
+      if (side === 'auto') {
+        this.button('panel', ACTION.AUTO, 'panelSmall', o.x + 193, o.y + ey + 29, 'Auto',
+          { icon: { x: 313, y: 887, w: 30, h: 21 }, iconX: 14, iconY: 5, labelY: 26, size: 12 });
+      } else if (side === 'rally') {
+        this.button('panel', ACTION.RALLY, 'panelSmall', o.x + 193, o.y + ey + 29, 'Rally',
+          { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12 });
+      }
+      if (side === 'move') {
+        this.region(F.infoPanel, o.x + 181, o.y + ey + 71);
+        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84, 'Move',
+          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12 });
+      }
+    }
+    if (kind === 'building') this.drawBuildingPanel(world, o);
+    else if (kind === 'carrier') this.drawCarrierPanel(world, o);
+    else if (kind === 'single') this.drawSinglePanel(world, o);
+    else this.drawSquadPanel(world, o);
+    if (u) this.label(UNIT_TYPES[u.typeId].name, o.x + 43, o.y + bg.h + 7, {
+      maxWidth: 122, align: 'center', color: '#b0b0b0', size: 13,
+    });
+  }
+
+  commandIcon(i) { return { x: 579 + i * 57, y: 577, w: 56, h: 26 }; }
+
+  drawBuildingPanel(world, o) {
+    const u = this._panelUnit;
+    const t = u ? UNIT_TYPES[u.typeId] : null;
+    const pl = world.player(0);
+    const list = t ? t.producedBy : [];
+    for (let i = 0; i < 6; i++) {
+      const tid = list[i];
+      const x = o.x + 4 + (i % 3) * 87, y = o.y + 261 + Math.floor(i / 3) * 55;
+      const ut = tid === undefined ? null : UNIT_TYPES[tid];
+      this.button('panel', i + 1, 'production', x, y, ut ? String(ut.cost) : '',
+        { enabled: !!ut && !!pl && pl.resources >= ut.cost, labelY: 26, align: 'right', size: 12 });
+      if (ut) this.region(F.unitTypeIcon, x + 1, y + 1, 78, 48, tid * 79, 0);
+    }
+    for (let i = 0; i < 8; i++) {
+      const x = o.x + 4 + (i % 2) * 87, y = o.y + 32 + Math.floor(i / 2) * 56;
+      const sid = u ? u.subUnits[i] : null;
+      const sub = sid === null || sid === undefined ? null : world.unitById(sid);
+      this.button('panel', -i - 1, sub ? 'fullCount' : 'unitSlot', x, y);
+      this.region(sub ? F.lockedSlot : F.emptySlot, x, y);
+    }
+  }
+
+  drawCarrierPanel(world, o) {
+    for (let i = 0; i < 5; i++) {
+      const n = i < 3 ? i : i - 1;
+      const x = o.x + 4 + (n % 2) * 87, y = o.y + 88 + Math.floor(n / 2) * 56;
+      this.button('panel', i, 'unitSlot', x, y, COMMAND_LABELS[i],
+        { icon: this.commandIcon(i), labelY: 29, size: 12 });
+    }
+    const u = this._panelUnit;
+    for (let i = 0; i < 6; i++) {
+      const x = o.x + 4 + (i % 2) * 87, y = o.y + 204 + Math.floor(i / 2) * 56;
+      const sid = u ? u.subUnits[i] : null;
+      const sub = sid === null || sid === undefined ? null : world.unitById(sid);
+      this.button('panel', -i - 1, sub ? 'fullCount' : 'unitSlot', x, y);
+      this.region(sub ? F.lockedSlot : F.emptySlot, x, y);
+    }
+  }
+
+  drawSinglePanel(world, o) {
+    for (let i = 0; i < 5; i++) {
+      const n = i < 3 ? i : i - 1;
+      const x = o.x + 4 + (n % 2) * 87, y = o.y + 88 + Math.floor(n / 2) * 56;
+      this.button('panel', i, 'unitSlot', x, y, COMMAND_LABELS[i],
+        { icon: this.commandIcon(i), labelY: 29, size: 12 });
+    }
+    const u = this._panelUnit;
+    if (u) this.region(F.unitTypeIconDisabled, o.x + 6, o.y + 33, 78, 48, u.typeId * 79, 0);
+  }
+
+  drawSquadPanel(world, o) {
+    this.region(F.squadPanel, o.x + 5, o.y + 33);
+    const icons = [579, 864, 693, 807];
+    for (let i = 0; i < 4; i++) {
+      const x = o.x + 4 + (i % 2) * 87, y = o.y + 88 + Math.floor(i / 2) * 56;
+      this.button('panel', i, 'unitSlot', x, y, SQUAD_LABELS[i],
+        { icon: { x: icons[i], y: 577, w: 56, h: 26 }, labelY: 29, size: 12 });
+    }
+    const counts = new Map();
+    for (const u of this.selectedUnits || []) counts.set(u.typeId, (counts.get(u.typeId) || 0) + 1);
+    const types = [...counts.keys()].slice(0, 6);
+    for (let i = 0; i < 6; i++) {
+      const x = o.x + 4 + (i % 2) * 87, y = o.y + 204 + Math.floor(i / 2) * 55;
+      this.region(F.selectionStatsSlot, x, y);
+      const tid = types[i];
+      if (tid !== undefined) {
+        this.region(F.unitTypeIcon, x + 1, y + 1, 78, 48, tid * 79, 0);
+        this.label(String(counts.get(tid)), x, y + 26, { maxWidth: 76, align: 'right', size: 12 });
+      } else this.region(F.emptySlot, x, y);
+    }
+  }
+
+  // ---- dialogs / banners ----
+  center(size) {
+    return { x: (this.W - size.w) / 2, y: (this.H - size.h) / 2 };
+  }
+
+  // OkDialog.java: the button is at (174,329) inside the 540x388 panel;
+  // several buttons stack upward from that anchor (top-left coordinates).
+  dialog(comp, src, buttons) {
+    const o = this.center(src);
+    this.region(src, o.x, o.y);
+    this.zone(comp, o.x, o.y, src.w, src.h);
+    const st = S.dialogButton;
+    const rowY = src.h - 59;
+    buttons.forEach((b, i) => {
+      this.button(comp, b.data === undefined ? i : b.data, 'dialogButton',
+        o.x + (src.w - st.w) / 2, o.y + rowY - i * (st.h + 8), b.label, { labelY: 16 });
+    });
+    return o;
+  }
+
+  // OkDialog: titleShadowLabel(47,18) + titleLabel(45,16), fontXirod17.
+  dialogTitle(title, o) {
+    this.label(title, o.x + 47, o.y + 18, { color: '#000000' });
+    this.label(title, o.x + 45, o.y + 16, { color: COLORS.white });
+  }
+
+  volumeLabel(value, offKey, percentKey) {
+    const step = Math.max(0, Math.min(10, Math.round((value === undefined ? 0 : value) * 10)));
+    if (step === 0) return messages[offKey] || 'Off';
+    return String(messages[percentKey] || '').split('{0}').join(String(step * 10));
+  }
+
+  // ListBox(43,y,250): minus / label / plus inside the panel's bottom row.
+  // ListBoxListener steps the selected index; at 0%/100% the arrow is disabled.
+  drawVolumeListBox(o, y, volume, offKey, percentKey, key) {
+    const x = o.x + 43, yy = o.y + y;
+    const step = Math.max(0, Math.min(10, Math.round((volume === undefined ? 0 : volume) * 10)));
+    this.button('menu', key + 'Down', 'listBoxItem', x, yy, null, { enabled: step > 0 });
+    this.button('menu', key + 'Up', 'listBoxSelection', x + 298, yy, null, { enabled: step < 10 });
+    this.label(this.volumeLabel(volume, offKey, percentKey), x + 48, yy + (48 - 22) / 2,
+      { maxWidth: 250, align: 'center', color: '#a0a0a0' });
+  }
+
+  // InGameMenu.java: 513x348 panel with a "Menu" title, three left-column
+  // buttons, the objective scroll pane and two volume ListBox rows.
+  drawInGameMenu(world) {
+    const src = F.inGameMenu;
+    const o = this.center(src);
+    this.region(src, o.x, o.y);
+    this.zone('menu', o.x, o.y, src.w, src.h);
+    this.dialogTitle(messages['Menu'] || 'Menu', o);
+    const entries = [
+      { data: 'resume', key: 'Resume', fallback: 'Resume' },
+      { data: 'restartConfirm', key: 'Restart', fallback: 'Restart' },
+      { data: 'quitConfirm', key: 'QuitGame', fallback: 'Quit Game' },
+    ];
+    entries.forEach((b, i) => {
+      this.button('menu', b.data, 'dialogButton', o.x + 43, o.y + 46 + i * 54,
+        messages[b.key] || b.fallback, { labelY: 17, shadow: true });
+    });
+    // ScrollPane(251,48,219x152) shows GameMode.getObjective(player).
+    const objective = world.mode && world.mode.getObjective
+      ? world.mode.getObjective(world.player(0)) : '';
+    this.label(objective, o.x + 251, o.y + 48, { maxWidth: 199, color: '#a0a0a0' });
+    const settings = (this.game && this.game.settings) || {};
+    this.drawVolumeListBox(o, 215, settings.sfxVolume, 'SoundFXOff', 'SoundFXPercentX', 'sfx');
+    this.drawVolumeListBox(o, 270, settings.musicVolume, 'MusicOff', 'MusicPercentX', 'music');
+  }
+
+  // GameScreen.java:2017/2019 restartDialog + quitDialog.
+  confirmContent(which) {
+    const restart = which === 'restart';
+    return {
+      title: messages[restart ? 'RestartGame' : 'QuitGame'] || (restart ? 'Restart Game' : 'Quit Game'),
+      text: messages[restart ? 'DoYouReallyWantToRestartETC' : 'DoYouReallyWantToQuitETC'] || '',
+      buttons: [
+        { label: messages[restart ? 'Restart' : 'Quit'] || (restart ? 'Restart' : 'Quit'), data: which },
+        { label: messages['Cancel'] || 'Cancel', data: 'cancel' },
+      ],
+    };
+  }
+
+  // MessageDialog.java: the 503x332 panel has a transparent content region,
+  // so the NinePatchImage must be drawn over the atlas' placeholder squares
+  // before the scroll-pane text and the button underlays go in.
+  drawConfirmDialog(content) {
+    const src = F.messageDialog;
+    const o = this.center(src);
+    this.region(src, o.x, o.y);
+    this.zone('confirm', o.x, o.y, src.w, src.h);
+    this.ninePatch([1456, 1461, 1466, 1472, 52, 57, 62, 68], o.x + 46, o.y + 49, 412, 199);
+    this.dialogTitle(content.title, o);
+    // ScrollPane(46,51,413,196); textLabel maxWidth = 413 - scrollBarWidth(28).
+    this.label(content.text, o.x + 46, o.y + 51, { maxWidth: 385, color: '#a0a0a0' });
+    // setLines(): buttons centred on 496, each with a (241,314,197,51) underlay.
+    const n = content.buttons.length;
+    const startX = (496 - (n * S.dialogButton.w + (n - 1) * 4)) / 2;
+    content.buttons.forEach((b, i) => {
+      const bx = startX + i * (S.dialogButton.w + 6);
+      this.region({ x: 241, y: 314, w: 197, h: 51 }, o.x + bx - 3, o.y + 255);
+      this.button('confirm', b.data, 'dialogButton', o.x + bx, o.y + 257, b.label,
+        { labelY: 17, shadow: true });
+    });
+    return o;
+  }
+
+  drawDialogs(world) {
+    const okLabel = messages['OK'] || 'OK';
+    if (this.menuOpen) {
+      this.drawInGameMenu(world);
+    } else if (this.confirm) {
+      this.drawConfirmDialog(this.confirmContent(this.confirm));
+    } else if (this.scoreOpen) {
+      const o = this.dialog('score', F.scoreDialog, [{ label: okLabel, data: 'closeScore' }]);
+      const p = world.player(0);
+      const s = p ? p.stats : {};
+      this.dialogTitle('Score', o);
+      const rows = [
+        `Units Lost: ${s.unitsLost || 0}`, `Units Destroyed: ${s.unitsDestroyed || 0}`,
+        `Damage Dealt: ${Math.round(s.damageDealt || 0)}`, `Damage Taken: ${Math.round(s.damageTaken || 0)}`,
+      ];
+      rows.forEach((r, i) => this.label(r, o.x + 70, o.y + 90 + i * 30, { maxWidth: 400, size: 14 }));
+    }
+    if (this.briefingOpen) {
+      const o = this.dialog('briefing', F.missionBriefing, [{ label: okLabel, data: 'briefingAccept' }]);
+      // GameScreen: missionBriefingDialog.setTitle("Mission Objective").
+      this.dialogTitle('MISSION OBJECTIVE', o);
+      // MissionBriefingDialog.setPlayers(): 2x2 allied / 2x2 enemy portraits.
+      const players = world.players || [];
+      const me = world.player(0) || players[0];
+      let allies = 0, enemies = 0;
+      for (const p of players) {
+        if (!p) continue;
+        const ally = me && (p.id === me.id || (me.team != null && p.team === me.team));
+        const slot = ally ? allies++ : enemies++;
+        if (slot >= 4) continue;
+        const x = o.x + (ally ? 50 : 345) + (slot % 2) * 79;
+        const y = o.y + 48 + Math.floor(slot / 2) * 78;
+        const faction = FACTION_IDS[String(p.nation || '').toUpperCase()] || 0;
+        this.region(F.flag, x, y, 68, 69, faction * 69, 0);
+      }
+      // OkDialog.setMessage(GameMode.getObjective(player)) -> scrollPane(56,210,431,103).
+      const objective = world.mode && world.mode.getObjective
+        ? world.mode.getObjective(me) : (this.game.briefingText || '');
+      this.label(objective, o.x + 56, o.y + 210, { maxWidth: 403, color: '#a0a0a0' });
+    }
+  }
+
+  drawResultBanner(world) {
+    if (!world.gameOver) return;
+    const text = this.game.renderer.sessionMessage || 'Game Over';
+    const w = Math.min(this.W - 40, 720), h = 68;
+    const x = (this.W - w) / 2, y = this.H / 2 - 34;
+    this.rect(x, y, w, h, 'rgba(0,0,0,0.72)');
+    this.region(F.resultSeparator, x, y, 1, h);
+    this.region(F.resultSeparator, x + w - 1, y, 1, h);
+    this.label(text, x, y + 20, { maxWidth: w, align: 'center', color: '#ffe000', size: 18 });
+    this.zone('result', x, y, w, h);
+    this.button('result', 'score', 'dialogButton', x + (w - 192) / 2, y + h + 6, 'Score');
+  }
+
+  // TutorialHintBox: hintBoxNinePatch + hintBoxButtonStyle + layoutByAnchor.
+  drawTutorialHintBox() {
+    const box = this.game.renderer.tutorial;
+    if (!box || !box.isVisible()) return;
+    const w = Math.min(L.hintBoxW, this.W - 20);
+    const text = String(box.getText() || '');
+    const lines = this.ui.font ? this.ui.font.wrap(text, 480) : [text];
+    const textH = lines.length * 22;
+    const waiting = box.isWaitingForConfirmation();
+    // TutorialHintBox.applyCurrentStep(): patch height = 10 + textH + 28 + 10.
+    const h = waiting ? textH + 48 : textH + 17;
+    const a = box.layout(w, h, this.W, this.H);
+    const x = Math.max(0, a.x), y = Math.max(0, a.y);
+    const ink = argb(-14671840);
+    this.ninePatch([208, 218, 223, 234, 1, 11, 16, 27], x, y, w, h);
+    lines.forEach((line, i) => this.label(line, x + 10, y + 10 + i * 22, { maxWidth: 480, color: ink, size: 13 }));
+    if (waiting) {
+      this.button('tutorial', 'next', 'hintBoxButton', x + 365, y + (10 + textH - 30), 'Next',
+        { labelY: 39, color: ink, size: 14 });
+    }
+    this.zone('tutorial', x, y, w, h);
+  }
+
+  // ---- ChatHud (multiplayer only) ----
+  setChatState(state) {
+    Object.assign(this.chat, state || {});
+  }
+
+  pushChat(line) {
+    const c = this.chat;
+    c.lines.push(line);
+    if (c.lines.length > 50) c.lines.shift();
+    if (c.minimized) c.unread++;
+  }
+
+  drawChat(world) {
+    const c = this.chat;
+    if (!c.visible) return;
+    const w = 320, h = c.minimized ? 28 : 150;
+    const x = clamp(c.x, 0, this.W - w), y = clamp(c.y, 0, this.H - h);
+    this.rect(x, y, w, h, 'rgba(10,18,30,0.88)');
+    this.zone('chat', x, y, w, h);
+    this.button('chat', 'chatToggle', 'panelSmall', x + w - 61, y + 2, c.minimized ? '+' : '-',
+      { labelY: 8, size: 12 });
+    const status = `${c.channel} (${c.players})${c.unread ? ' *' + c.unread : ''}${c.typing ? ' typing...' : ''}`;
+    this.label(status, x + 6, y + 4, { maxWidth: w - 70, size: 13 });
+    if (!c.minimized) {
+      const recent = c.lines.slice(-3);
+      recent.forEach((line, i) => this.label(String(line), x + 6, y + 30 + i * 20, { maxWidth: w - 12, size: 13 }));
+      this.rect(x + 6, y + h - 34, w - 90, 26, '#0b1220');
+      this.label(c.input || 'Tap to chat...', x + 10, y + h - 30, { maxWidth: w - 96, size: 13 });
+      this.button('chat', 'chatSend', 'panelSmall', x + w - 80, y + h - 36, 'Send', { labelY: 8, size: 12 });
+      if (c.feedback) this.label(c.feedback, x + 6, y + h - 56, { maxWidth: w - 12, size: 12, color: '#ff8080' });
+    }
+  }
+
+  // ---- hit testing / action dispatch ----
+  hit(sx, sy) {
+    const x = sx / this.scale, y = sy / this.scale;
+    for (let i = this.widgets.length - 1; i >= 0; i--) {
+      const w = this.widgets[i];
+      if (!w.enabled) continue;
+      if (x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) return w;
+    }
+    return null;
+  }
+
+  // ChatHud input field (openChatInput uses wx.showKeyboard).
+  hitChatInput(sx, sy) {
+    const c = this.chat;
+    if (!c.visible || c.minimized) return false;
+    const w = 320, h = 150;
+    const x = clamp(c.x, 0, this.W - w), y = clamp(c.y, 0, this.H - h);
+    const lx = sx / this.scale, ly = sy / this.scale;
+    return lx >= x + 6 && lx < x + w - 90 && ly >= y + h - 34 && ly < y + h - 8;
+  }
+
+  isPointOnHud(sx, sy) {
+    const x = sx / this.scale, y = sy / this.scale;
+    for (const z of this.zones) {
+      if (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h) return true;
+    }
+    return false;
+  }
+
+  // Translate a widget click to a semantic action for Game.handleHudAction().
+  action(widget, world) {
+    if (!widget) return null;
+    const { comp, data } = widget;
+    if (comp === 'timeBar') return { type: 'menu' };
+    if (comp === 'minimap') {
+      if (data === 100) return { type: 'minimapCollapse' };
+      if (data === 200) return { type: 'minimapExpand' };
+      if (data === 101) return { type: 'zoom', level: 1 };
+      if (data === 102) return { type: 'zoom', level: 0.5 };
+    }
+    if (comp === 'groupBar') {
+      if (data === GROUP_TOGGLE) return { type: 'groupToggle' };
+      return { type: 'groupSelect', index: data };
+    }
+    if (comp === 'result') return { type: 'score' };
+    if (comp === 'tutorial') return { type: 'tutorialNext' };
+    if (comp === 'chat') return { type: data };
+    if (comp === 'menu' || comp === 'confirm' || comp === 'score' || comp === 'briefing') {
+      return { type: String(data) };
+    }
+    if (comp === 'panel') {
+      if (data === ACTION.CLOSE_PANEL) return { type: 'closePanel' };
+      if (data === ACTION.SPLIT) return { type: 'ungroup' };
+      if (data === ACTION.MOVE) return { type: 'deploy' };
+      if (data === ACTION.AUTO) return { type: 'auto' };
+      if (data === ACTION.RALLY) return { type: 'rally' };
+      if (this.panel === 'building') {
+        const u = this._panelUnit;
+        if (data > 0) {
+          const tid = u ? UNIT_TYPES[u.typeId].producedBy[data - 1] : undefined;
+          return tid === undefined ? null : { type: 'build', typeId: tid, baseId: u.id };
+        }
+        const sub = u ? u.subUnits[-data - 1] : null;
+        return { type: 'slot', baseId: u ? u.id : null, unitId: sub === undefined ? null : sub };
+      }
+      if (this.panel === 'squad') return { type: 'squadOrder', code: data };
+      if (data < 0) {
+        const u = this._panelUnit;
+        const sub = u ? u.subUnits[-data - 1] : null;
+        return { type: 'slot', baseId: u ? u.id : null, unitId: sub === undefined ? null : sub };
+      }
+      return { type: 'unitOrder', code: data };
+    }
+    return null;
+  }
+}
+
+module.exports = { Hud, ACTION, GROUP_TOGGLE, COMMAND_LABELS, SQUAD_LABELS };

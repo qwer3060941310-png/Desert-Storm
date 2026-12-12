@@ -7,6 +7,8 @@ import com.desertstormfront.config.AbstractGameInfo;
 import com.desertstormfront.config.SubConfigDSF;
 import com.desertstormfront.config.SubConfigTSF;
 import com.desertstormfront.map.MapDefinition;
+import com.desertstormfront.net.auth.AuthSession;
+import com.desertstormfront.net.match.BackendClient;
 import com.desertstormfront.session.impl.CampaignGameMode;
 import com.desertstormfront.session.impl.FileSaveStore;
 import com.desertstormfront.session.impl.MemorySaveStore;
@@ -19,6 +21,7 @@ import com.noblemaster.lib.data.Language;
 import com.noblemaster.lib.data.Version;
 import com.noblemaster.lib.i18n.Messages;
 import com.noblemaster.lib.io.DataFileResolver;
+import com.noblemaster.lib.log.OsfLog;
 import com.noblemaster.lib.market.Market;
 import com.noblemaster.lib.net.match.MatchMakingClient;
 
@@ -38,6 +41,7 @@ public final class GameConfig {
     private static SkirmishGameMode skirmishGameMode;
     private static MultiplayerGameMode multiplayerGameMode;
     private static MatchMakingClient matchMakingClient;
+    private static BackendClient backendClient;
     private static boolean macBuild;
     public static boolean legacyDataDir;
     public static Market market;
@@ -308,11 +312,78 @@ public final class GameConfig {
         return multiplayerGameMode;
     }
 
-    public static MatchMakingClient getMatchMakingClient() {
+    /**
+     * 原版硬编码的大厅目录域名。
+     *
+     * 该域名已停运 (线上后端改由自己的 2399 端口提供同一套协议), 因此保留它只作为
+     * 未配置 {@code multiplayer_match_host} 时的回退默认, 以保证未配置环境的行为不变。
+     */
+private static final String DEFAULT_MATCH_HOST = "match.operationstormfront.com";
+    private static final int DEFAULT_MATCH_PORT = 2399;
+
+    /**
+     * 大厅目录客户端 (原版 2399 协议: opcode 2 查询 / 3 列表)。
+     *
+     * 地址取自 user.config 的 {@code multiplayer_match_host} / {@code multiplayer_match_port},
+     * 未配置时回退到原版硬编码域名。集中在此处构造, 是为了让「连哪个大厅」只有一个决策点。
+     */
+public static MatchMakingClient getMatchMakingClient() {
         if (matchMakingClient == null) {
-            matchMakingClient = new MatchMakingClient("match.operationstormfront.com", 2399);
+            String host = UserConfig.getMultiplayerMatchHost();
+            if (host.isEmpty()) {
+                host = DEFAULT_MATCH_HOST;
+            }
+            matchMakingClient = new MatchMakingClient(host, UserConfig.getMultiplayerMatchPort());
         }
         return matchMakingClient;
+    }
+
+    /**
+         * 控制面客户端 (云端房间目录 / 进场令牌 / 建房 / 结算)。
+         *
+         * 地址来自 user.config 的 multiplayer_backend_url, 登录态来自 multiplayer_jwt,
+         * 本地签发密钥来自 multiplayer_backend_secret (自建房用)。
+         * 未配置地址时返回一个「空」实例: 它仍然可以本地签发令牌 (自建房用), 而所有网络
+         * 记账都是 no-op, 不会影响对局。返回 null 会让调用方到处判空, 因此这里给非 null。
+         */
+    public static BackendClient getBackendClient() {
+        if (backendClient == null) {
+            backendClient = new BackendClient(UserConfig.getMultiplayerBackendUrl(),
+                    UserConfig.getMultiplayerBackendSecret(), currentJwt());
+        }
+        return backendClient;
+    }
+
+    /**
+     * 当前可用的控制面登录态: 优先取登录会话文件, 其次取 user.config 的 multiplayer_jwt。
+     *
+     * <p>会话文件是登录门写下的、会随令牌刷新而变化的那一份, 因此它优先; 配置项是给
+     * 「不方便登录、手工贴一张令牌」的部署留的后门。
+     *
+     * <p>注意 BackendClient 一旦创建就缓存了 jwt, 登录成功后需调用
+     * {@link #resetBackendClient()} 让它重建, 否则仍带着旧令牌 (或空令牌) 发请求。
+     */
+    private static String currentJwt() {
+        try {
+            AuthSession session = AuthSession.load();
+            if (session.isLoggedIn()) {
+                return session.getToken();
+            }
+        }
+        catch (Throwable e) {
+            // 会话不可读不该影响控制面构造: 退回配置项
+            OsfLog.info("GameConfig: auth session unavailable, falling back to configured jwt: " + e);
+        }
+        return UserConfig.getMultiplayerJwt();
+    }
+
+    /**
+     * 丢弃缓存的控制面客户端, 使下次 {@link #getBackendClient()} 重新读取当前登录态。
+     *
+     * <p>登录 / 登出 / 令牌刷新后必须调用, 否则会继续用旧 jwt。
+     */
+    public static void resetBackendClient() {
+        backendClient = null;
     }
 
     public static String getProductId() {

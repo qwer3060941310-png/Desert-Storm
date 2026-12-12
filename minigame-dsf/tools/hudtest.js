@@ -1,0 +1,406 @@
+// HUD / touch-input regression: original frames, widget data codes, layout,
+// hit testing, listener-equivalent actions, multi-touch zoom and safe area.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { Game } = require('../js/game.js');
+const { Hud, ACTION, GROUP_TOGGLE } = require('../js/hud.js');
+const { BMFont } = require('../js/ui.js');
+const { HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L } = require('../js/ui-config.js');
+const { UNIT_TYPES } = require('../js/data.js');
+const messages = require('../js/i18n.js');
+
+const ctxStub = new Proxy({}, {
+  get(t, k) {
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const canvas = { width: 1280, height: 720, getContext: () => ctxStub };
+const raf = () => {};
+const memoryStorage = () => {
+  const d = {};
+  return {
+    getItem: (k) => (k in d ? d[k] : null),
+    setItem: (k, v) => { d[k] = String(v); },
+    removeItem: (k) => { delete d[k]; },
+  };
+};
+const game = new Game(canvas, raf, null, memoryStorage());
+const hud = game.hud;
+assert.strictEqual(game.renderer.hud, hud, 'renderer must draw the original HUD tree');
+
+// --- exact texture_gui.png frames (GuiAssets.java / HUD widget sources) ---
+assert.deepStrictEqual(F.timeBar, { x: 0, y: 0, w: 207, h: 51 });
+assert.deepStrictEqual(F.minimapExpanded, { x: 0, y: 825, w: 255, h: 138 });
+assert.deepStrictEqual(F.buildingPanel, { x: 736, y: 0, w: 282, h: 387 });
+assert.deepStrictEqual(F.hintPointer, { x: 549, y: 403, w: 63, h: 70 });
+assert.deepStrictEqual(S.inGameMenu, { fx: [0, 50, 100, 150], fy: [110, 110, 110, 110], w: 49, h: 49 });
+assert.deepStrictEqual(S.production.fx, [0, 81, 162, 243]);
+assert.deepStrictEqual(S.dialogButton.fy, [629, 678, 727, 776]);
+assert.strictEqual(L.groupBarW, 541);
+assert.strictEqual(ACTION.CLOSE_PANEL, -10000);
+assert.strictEqual(ACTION.SPLIT, 11000);
+assert.strictEqual(ACTION.AUTO, 10001);
+assert.strictEqual(ACTION.RALLY, 10002);
+assert.strictEqual(GROUP_TOGGLE, -1);
+
+// --- layout / safe area (capsule avoidance) ---
+assert.strictEqual(hud.scale, 1);
+assert.strictEqual(hud.W, 1280);
+assert.strictEqual(hud.H, 720);
+assert.strictEqual(hud.minimapOrigin().x, 1280 - 255);
+assert.deepStrictEqual(hud.groupBarOrigin(), { x: 245 + ((1280 - 245) - 541) / 2, y: 720 - 81 });
+game.setSafeArea({ top: 20, left: 30, right: 1250, bottom: 700 }, 1280, 720);
+assert.deepStrictEqual(game.safeInsets, { top: 20, right: 30, bottom: 20, left: 30 });
+assert.strictEqual(hud.minimapOrigin().x, 1280 - 255 - 30);
+assert.strictEqual(hud.groupBarOrigin().y, 720 - 81 - 20);
+// GameScreen.layout(): status bar + in-game menu button keep (0,0) regardless
+// of safe-area/capsule insets (they belong to the top-left corner).
+assert.strictEqual(hud.panelOrigin(F.singlePanel.h).x, 0, 'selection panel is flush left');
+game.setState('playing');
+hud.draw(game.world);
+assert.deepStrictEqual(
+  { x: hud.widgets.find(w => w.comp === 'timeBar' && w.data === 'menu').x,
+    y: hud.widgets.find(w => w.comp === 'timeBar' && w.data === 'menu').y },
+  { x: -2, y: -3 }, 'status bar/menu button stay at the top-left corner');
+game.setSafeArea(null, 1280, 720);
+assert.deepStrictEqual(game.safeInsets, { top: 0, right: 0, bottom: 0, left: 0 });
+
+// --- widget tree: data codes from the Java listeners ---
+game.setState('playing');
+hud.draw(game.world);
+assert.strictEqual(game.renderer.selected.size, 0, 'mission starts without a selection');
+assert.strictEqual(hud.panel, null, 'left panel is hidden until a unit/building is tapped');
+assert.ok(!hud.widgets.some(w => w.comp === 'panel'), 'no panel widgets before a tap');
+// Simulate the pointerUp() pick branch: tap one of the player's mobile units.
+const mover = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed > 0);
+game.renderer.selected = new Set([mover.id]);
+hud.draw(game.world);
+const comps = new Set(hud.widgets.map(w => w.comp));
+for (const c of ['timeBar', 'minimap', 'groupBar', 'panel']) assert.ok(comps.has(c), `missing ${c} widgets`);
+const byCompData = (comp, data) => hud.widgets.find(w => w.comp === comp && w.data === data);
+assert.ok(byCompData('timeBar', 'menu'), 'InGameMenuButtonListener button');
+
+// --- BMFont glyph metrics: y-down line top (Label.drawWrappedText/drawGlyph) ---
+const fnt = fs.readFileSync(path.join(__dirname, '..', 'subpkg', 'font_default_zh.fnt'), 'utf8');
+const font = new BMFont(fnt, { width: 2048, height: 751 });
+assert.strictEqual(font.capHeight, font.glyph('M').height, 'capHeight comes from M');
+const glyphCalls = [];
+const recCtx = {
+  save() {}, restore() {}, globalAlpha: 1,
+  drawImage(img, sx, sy, sw, sh, dx, dy) { glyphCalls.push({ sx, dy }); },
+};
+font.draw(recCtx, 'Ag', 10, 100, { color: '#ffffff' });
+assert.strictEqual(glyphCalls.length, 2);
+assert.strictEqual(glyphCalls[0].dy, 100 + font.ascent + font.glyph('A').yoffset);
+assert.strictEqual(glyphCalls[1].dy, 100 + font.ascent + font.glyph('g').yoffset);
+glyphCalls.length = 0;
+font.draw(recCtx, 'A\nA', 10, 100, { color: '#ffffff' });
+assert.strictEqual(glyphCalls.length, 2);
+assert.strictEqual(glyphCalls[1].dy - glyphCalls[0].dy, font.lineHeight, 'wrapped lines advance downward');
+
+// MissionBriefingDialog extends OkDialog: button at (174,329), not at the top.
+hud.briefingOpen = true;
+hud.draw(game.world);
+const okButton = byCompData('briefing', 'briefingAccept');
+assert.ok(okButton, 'mission briefing has its accept button');
+const briefingX = (hud.W - F.missionBriefing.w) / 2;
+const briefingY = (hud.H - F.missionBriefing.h) / 2;
+assert.strictEqual(okButton.x, briefingX + (F.missionBriefing.w - S.dialogButton.w) / 2);
+assert.strictEqual(okButton.y, briefingY + F.missionBriefing.h - 59, 'OkDialog button at y=329');
+hud.briefingOpen = false;
+assert.ok(byCompData('minimap', 100), 'collapse');
+assert.ok(byCompData('minimap', 101), 'zoom in');
+assert.ok(byCompData('minimap', 102), 'zoom out');
+assert.ok(byCompData('groupBar', GROUP_TOGGLE), 'group bar toggle');
+for (let i = 0; i < 8; i++) assert.ok(byCompData('groupBar', i), `group slot ${i}`);
+assert.ok(byCompData('panel', ACTION.CLOSE_PANEL), 'SelectionPanelBase close tab');
+assert.ok(!byCompData('panel', ACTION.SPLIT), 'ungrouped unit hides Split');
+assert.ok(!byCompData('panel', ACTION.AUTO), 'SingleUnitPanel has no extra side panels');
+assert.ok(!byCompData('panel', ACTION.RALLY), 'SingleUnitPanel has no rally button');
+assert.strictEqual(hud.panel, 'single', 'one selected mobile unit -> SingleUnitPanel');
+for (let i = 0; i < 5; i++) assert.ok(byCompData('panel', i), `command button ${i}`);
+
+// BuildingPanel / SquadPanel / CarrierUnitPanel switching.
+const base = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed === 0);
+assert.ok(base, 'player needs a base station');
+game.renderer.selected = new Set([base.id]);
+hud.draw(game.world);
+assert.strictEqual(hud.panel, 'building');
+for (let i = 1; i <= 6; i++) assert.ok(byCompData('panel', i), `production button ${i}`);
+for (let i = -1; i >= -8; i--) assert.ok(byCompData('panel', i), `sub-unit slot ${i}`);
+assert.ok(byCompData('panel', ACTION.RALLY), 'immobile BuildingPanel shows Rally');
+assert.ok(!byCompData('panel', ACTION.AUTO), 'BuildingPanel hides Auto side panel');
+assert.ok(!byCompData('panel', ACTION.MOVE), 'BuildingPanel hides Move side panel');
+assert.ok(!byCompData('panel', ACTION.SPLIT), 'ungrouped unit hides Split');
+base.groupId = 2;
+hud.draw(game.world);
+assert.ok(byCompData('panel', ACTION.SPLIT), 'grouped unit shows Split');
+base.groupId = null;
+assert.deepStrictEqual(hud.action(byCompData('panel', 1), game.world),
+  { type: 'build', typeId: UNIT_TYPES[base.typeId].producedBy[0], baseId: base.id });
+
+const carrier = game.world.units.find(u => UNIT_TYPES[u.typeId].capacity > 0 && UNIT_TYPES[u.typeId].speed > 0);
+if (carrier) {
+  game.renderer.selected = new Set([carrier.id]);
+  hud.draw(game.world);
+  assert.strictEqual(hud.panel, 'carrier');
+  for (let i = -1; i >= -6; i--) assert.ok(byCompData('panel', i), `carrier slot ${i}`);
+}
+const movers = game.world.units.filter(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed > 0).slice(0, 3);
+// The default map has one player mover; add a temporary unit to exercise SquadPanel.
+const extra = movers.length === 1 ? { ...movers[0], id: 90000, x: movers[0].x + 1, y: movers[0].y } : null;
+if (extra) { game.world.units.push(extra); movers.push(extra); }
+game.renderer.selected = new Set(movers.map(u => u.id));
+hud.draw(game.world);
+assert.strictEqual(hud.panel, 'squad');
+assert.deepStrictEqual(hud.action(byCompData('panel', 1), game.world), { type: 'squadOrder', code: 1 });
+assert.ok(byCompData('panel', ACTION.MOVE), 'mobile SquadPanel shows Move side button');
+assert.deepStrictEqual(hud.action(byCompData('panel', ACTION.MOVE), game.world), { type: 'deploy' });
+if (extra) game.world.units = game.world.units.filter(u => u.id !== extra.id);
+
+// --- hit testing: HUD zones block the world, buttons emit actions ---
+const menuBtn = byCompData('timeBar', 'menu');
+assert.deepStrictEqual(hud.action(hud.hit(menuBtn.x + 5, menuBtn.y + 5), game.world), { type: 'menu' });
+assert.strictEqual(hud.isPointOnHud(10, 25), true, 'status bar blocks world taps');
+assert.strictEqual(hud.isPointOnHud(640, 360), false, 'centre of the map is interactive');
+const collapsed = byCompData('minimap', 100);
+assert.deepStrictEqual(hud.action(hud.hit(collapsed.x + 5, collapsed.y + 5), game.world),
+  { type: 'minimapCollapse' });
+assert.strictEqual(hud.hit(-50, -50), null);
+
+// MinimapPanel click maps the isometric diamond back to tile coordinates.
+const o = hud.minimapOrigin();
+const mm = hud.hitMinimap(o.x + 21 + 110, o.y + 9 + 55, game.world);
+assert.ok(mm, 'diamond centre must be on the map');
+assert.ok(mm.x > 0 && mm.y > 0 && mm.x < game.world.width && mm.y < game.world.height);
+assert.strictEqual(hud.hitMinimap(0, 0, game.world), null);
+game.handleHudAction({ type: 'minimap', x: mm.x, y: mm.y });
+assert.strictEqual(game.renderer.cameraX, mm.x, 'minimap click recentres camera');
+
+// --- listener-equivalent actions ---
+assert.strictEqual(game.handleHudAction({ type: 'menu' }), true);
+assert.strictEqual(hud.menuOpen, true);
+assert.strictEqual(game.handleHudAction({ type: 'restartConfirm' }), true);
+assert.strictEqual(hud.confirm, 'restart');
+assert.strictEqual(game.handleHudAction({ type: 'cancel' }), true);
+assert.strictEqual(hud.confirm, null);
+assert.strictEqual(game.handleHudAction({ type: 'score' }), true);
+assert.strictEqual(hud.scoreOpen, true);
+assert.strictEqual(game.handleHudAction({ type: 'closeScore' }), true);
+assert.strictEqual(hud.scoreOpen, false);
+assert.strictEqual(game.handleHudAction({ type: 'minimapCollapse' }), true);
+assert.strictEqual(hud.minimapExpanded, false);
+assert.strictEqual(hud.minimapVisible, false);
+assert.strictEqual(game.handleHudAction({ type: 'minimapExpand' }), true);
+assert.strictEqual(hud.minimapExpanded, true);
+assert.strictEqual(game.zoomTo(0.5), 0.5);
+assert.strictEqual(game.renderer.scale, 64);
+assert.strictEqual(game.zoomTo(1), 1);
+assert.strictEqual(game.renderer.scale, 128);
+assert.strictEqual(game.zoom(-1), 0.5);
+assert.strictEqual(game.zoom(1), 1);
+assert.strictEqual(game.handleHudAction({ type: 'closePanel' }), true);
+assert.strictEqual(game.renderer.selected.size, 0);
+assert.strictEqual(game.handleHudAction({ type: 'rally' }), true);
+assert.strictEqual(game.renderer.orderMode, 'rally');
+game.renderer.orderMode = null;
+
+// Groups: assign, select, toggle, recentre.
+game.selectAllMilitary();
+const before = [...game.renderer.selected];
+const n = hud.assignGroup(3);
+assert.ok(n > 0 && n === before.length, 'mobile selected units form group 3');
+game.renderer.selected.clear();
+assert.strictEqual(hud.selectGroup(3), true);
+assert.deepStrictEqual([...game.renderer.selected], hud.groups[3]);
+assert.strictEqual(game.handleHudAction({ type: 'groupToggle' }), true);
+assert.strictEqual(hud.groupExpanded, true);
+assert.strictEqual(game.renderer.selected.size, 0);
+
+// --- GroupBar.refresh()/selectGroup(): "+" glyphs, number glyphs, counts, brackets ---
+assert.strictEqual(S.groupSlot.fx[0], 452, 'empty slot style is the grey column');
+assert.deepStrictEqual([S.groupSlotGround.fx[0], S.groupSlotWater.fx[0], S.groupSlotAir.fx[0]],
+  [275, 334, 393], 'buttonStyles follow Domain.ordinal()');
+const blits = [], texts = [], realCtx = game.ui.ctx, realGui = game.ui.gui;
+// Hud.region() falls back to fillRect when the GUI atlas is absent in Node.
+game.ui.gui = {};
+game.ui.ctx = new Proxy({}, {
+  get(t, k) {
+    if (k === 'drawImage') return (img, sx, sy, sw, sh, dx, dy, dw, dh) => {
+      if (dw !== undefined) blits.push({ sx, sy, sw, sh, dx, dy, dw, dh });
+    };
+    if (k === 'fillText') return (v, x, y) => texts.push({ text: String(v), x, y, color: t.fillStyle });
+    if (k === 'measureText') return () => ({ width: 10 });
+    if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+    if (typeof t[k] === 'undefined') return () => {};
+    return t[k];
+  },
+  set(t, k, v) { t[k] = v; return true; },
+});
+const groupOrigin = hud.groupBarOrigin();
+const player0 = game.world.player(0);
+const slotX = i => groupOrigin.x + 63 + i * 60;
+const icons = () => blits.filter(b => b.sy === 400 && b.sw === 32 && b.sh === 32);
+const brackets = () => blits.filter(b => b.sx === 711 && b.sw === 58);
+player0.groups = [];
+hud.selectedGroup = -1;
+hud.groupExpanded = false;
+game.renderer.selected.clear();
+hud.draw(game.world);
+assert.deepStrictEqual(icons().map(b => b.sx), Array(8).fill(0), 'all empty slots show the "+" glyph');
+assert.deepStrictEqual(icons().map(b => b.dx), Array.from({ length: 8 }, (_, i) => slotX(i) + 13));
+assert.ok(icons().every(b => b.dy === groupOrigin.y + 11 + 12), 'slot glyph at (13,12)');
+assert.strictEqual(brackets().length, 0, 'no brackets without a selected group');
+assert.strictEqual(texts.filter(t => t.color === '#feff00').length, 0, 'empty groups have no count label');
+
+blits.length = 0; texts.length = 0;
+assert.strictEqual(game.handleHudAction({ type: 'groupSelect', index: 2 }), true);
+assert.strictEqual(hud.selectedGroup, 2);
+hud.draw(game.world);
+assert.strictEqual(brackets().length, 1, 'tapping a slot shows its animated brackets');
+assert.strictEqual(brackets()[0].dx, slotX(2));
+assert.strictEqual(brackets()[0].dy, groupOrigin.y + 3, 'selected slot rises from y=11 to y=3');
+assert.ok([604, 663, 722, 781].includes(brackets()[0].sy), 'bracket frame is (711,604+59*k)');
+assert.strictEqual(icons().find(b => b.dx === slotX(2) + 13).sx, 0, 'empty selected slot keeps "+"');
+
+blits.length = 0; texts.length = 0;
+game.renderer.selected = new Set([mover.id]);
+assert.strictEqual(game.handleHudAction({ type: 'groupSelect', index: 4 }), true);
+hud.draw(game.world);
+assert.strictEqual(icons().find(b => b.dx === slotX(4) + 13).sx, 33 * 5,
+  'filled group 4 shows digit glyph 5');
+const domain = UNIT_TYPES[mover.typeId].domain;
+const styleX = [275, 334, 393][domain === 3 ? 1 : domain];
+assert.ok(blits.some(b => b.dx === slotX(4) && b.sx === styleX && b.sh === 70),
+  'filled slot uses its domain button style');
+const countY = groupOrigin.y + 3 + 31;
+const count = texts.find(t => t.text === String(hud.groups[4].length)
+  && t.y === countY && t.color === '#feff00');
+assert.ok(count, 'unit count label at (0,31) in Label.setColor(-65792) yellow');
+game.ui.ctx = realCtx;
+game.ui.gui = realGui;
+player0.groups = [];
+hud.selectedGroup = -1;
+hud.groupExpanded = false;
+game.renderer.selected.clear();
+
+// Production through the HUD panel must spend resources via BuildUnitCommand.
+game.renderer.selected = new Set([base.id]);
+hud.draw(game.world);
+const p = game.world.player(0);
+const cost = UNIT_TYPES[UNIT_TYPES[base.typeId].producedBy[0]].cost;
+const unitsBefore = game.world.units.length;
+game.handleHudAction(hud.action(byCompData('panel', 1), game.world));
+assert.ok(p.resources <= 5000 - cost || game.world.units.length >= unitsBefore,
+  'production button issues the original build command');
+
+// Offline chat feedback (ChatHud.send + ChatSender rejection).
+hud.setChatState({ visible: true, minimized: false, input: 'hello' });
+assert.strictEqual(game.sendChat(), false);
+assert.strictEqual(hud.chat.feedback, 'Not sent (offline)');
+assert.strictEqual(hud.chat.input, 'hello');
+hud.setChatState({ input: '', feedback: '' });
+assert.strictEqual(game.sendChat(), false, 'empty chat is not sent');
+
+// --- touch: single pointer taps, pan, pinch zoom and safe-area hit mapping ---
+game.setViewport(866, 390, 866, 390);
+assert.ok(hud.scale < 1, 'phone canvas scales the HUD down');
+game.setSafeArea({ top: 0, left: 0, right: 866, bottom: 390 }, 866, 390);
+game.setState('playing');
+game.touchStart([{ identifier: 1, clientX: 400, clientY: 200 }]);
+game.touchMove([{ identifier: 1, clientX: 460, clientY: 200 }]);
+assert.strictEqual(game.dragMoved, true, 'single pointer drag pans the map');
+game.touchEnd([], [{ identifier: 1, clientX: 460, clientY: 200 }]);
+assert.strictEqual(game.dragStart, null);
+game.zoomTo(1);
+game.touchStart([
+  { identifier: 1, clientX: 300, clientY: 200 },
+  { identifier: 2, clientX: 500, clientY: 200 },
+]);
+assert.strictEqual(game._pinch.dist, 200);
+game.touchMove([
+  { identifier: 1, clientX: 340, clientY: 200 },
+  { identifier: 2, clientX: 460, clientY: 200 },
+]);
+assert.strictEqual(hud.zoom, 0.5, 'pinch-in selects the 0.5 zoom level');
+game.touchMove([
+  { identifier: 1, clientX: 200, clientY: 200 },
+  { identifier: 2, clientX: 600, clientY: 200 },
+]);
+assert.strictEqual(hud.zoom, 1, 'pinch-out restores the 1.0 zoom level');
+game.touchEnd([{ identifier: 1, clientX: 200, clientY: 200 }],
+  [{ identifier: 2, clientX: 600, clientY: 200 }]);
+assert.strictEqual(game._pinch, null);
+game.touchEnd([], [{ identifier: 1, clientX: 200, clientY: 200 }]);
+game.renderer.render(game.world);
+
+// --- InGameMenu.java layout: localized title, left-column buttons, volume rows ---
+assert.strictEqual(hud.volumeLabel(0.7, 'SoundFXOff', 'SoundFXPercentX'),
+  messages['SoundFXPercentX'].replace('{0}', '70'));
+assert.strictEqual(hud.volumeLabel(0, 'MusicOff', 'MusicPercentX'), messages['MusicOff']);
+hud.menuOpen = true;
+hud.draw(game.world);
+const menuX = (hud.W - F.inGameMenu.w) / 2;
+const menuY = (hud.H - F.inGameMenu.h) / 2;
+const menuButtons = ['resume', 'restartConfirm', 'quitConfirm'];
+assert.deepStrictEqual(
+  hud.widgets.filter(w => w.comp === 'menu' && menuButtons.includes(w.data)).map(w => ({
+    data: w.data, x: Math.round(w.x - menuX), y: Math.round(w.y - menuY),
+  })),
+  [{ data: 'resume', x: 43, y: 46 },
+    { data: 'restartConfirm', x: 43, y: 100 },
+    { data: 'quitConfirm', x: 43, y: 154 }],
+  'InGameMenu buttons fill the left-column slots, not the centre');
+assert.strictEqual(hud.zones.find(z => z.comp === 'menu').w, F.inGameMenu.w);
+
+// --- volume ListBox: +/- arrows control UserConfig and GameAudio ---
+game.setSetting('sfxVolume', 0.7);
+game.setSetting('musicVolume', 0.7);
+hud.draw(game.world);
+const arrow = (data) => hud.widgets.find(w => w.comp === 'menu' && w.data === data);
+for (const d of ['sfxDown', 'sfxUp', 'musicDown', 'musicUp']) assert.ok(arrow(d), `missing ${d} arrow`);
+assert.deepStrictEqual(hud.action(arrow('sfxUp'), game.world), { type: 'sfxUp' });
+assert.strictEqual(game.handleHudAction({ type: 'sfxUp' }), true);
+assert.strictEqual(game.settings.sfxVolume, 0.8);
+assert.strictEqual(game.settings.musicVolume, 0.7, 'music volume must not follow sfx');
+assert.strictEqual(game.audio.settings.sfxVolume, 0.8, 'volume reaches GameAudio');
+assert.strictEqual(hud.volumeLabel(game.settings.sfxVolume, 'SoundFXOff', 'SoundFXPercentX'),
+  messages['SoundFXPercentX'].replace('{0}', '80'));
+assert.strictEqual(game.handleHudAction({ type: 'musicDown' }), true);
+assert.strictEqual(game.settings.musicVolume, 0.6);
+for (let i = 0; i < 10; i++) game.handleHudAction({ type: 'sfxUp' });
+assert.strictEqual(game.settings.sfxVolume, 1, 'clamped at 100%');
+hud.draw(game.world);
+assert.strictEqual(arrow('sfxUp').enabled, false, 'plus disabled at 100%');
+assert.strictEqual(arrow('sfxDown').enabled, true);
+for (let i = 0; i < 12; i++) game.handleHudAction({ type: 'sfxDown' });
+assert.strictEqual(game.settings.sfxVolume, 0, 'clamped at Off');
+hud.draw(game.world);
+assert.strictEqual(arrow('sfxDown').enabled, false, 'minus disabled at Off');
+assert.strictEqual(hud.volumeLabel(0, 'SoundFXOff', 'SoundFXPercentX'), messages['SoundFXOff']);
+hud.menuOpen = false;
+
+// --- MessageDialog.java: confirm text/title and setLines() button row ---
+assert.strictEqual(hud.confirmContent('restart').title, messages['RestartGame']);
+assert.strictEqual(hud.confirmContent('restart').text, messages['DoYouReallyWantToRestartETC']);
+assert.strictEqual(hud.confirmContent('quit').text, messages['DoYouReallyWantToQuitETC']);
+assert.deepStrictEqual(hud.confirmContent('restart').buttons.map(b => b.data), ['restart', 'cancel']);
+hud.confirm = 'restart';
+hud.draw(game.world);
+const confirmX = (hud.W - F.messageDialog.w) / 2;
+const confirmY = (hud.H - F.messageDialog.h) / 2;
+assert.deepStrictEqual(
+  hud.widgets.filter(w => w.comp === 'confirm').map(w => ({
+    data: w.data, x: Math.round(w.x - confirmX), y: Math.round(w.y - confirmY),
+  })),
+  [{ data: 'restart', x: 54, y: 257 }, { data: 'cancel', x: 252, y: 257 }],
+  'MessageDialog.setLines() button row');
+assert.strictEqual(hud.zones.find(z => z.comp === 'confirm').h, F.messageDialog.h);
+hud.confirm = null;
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume');

@@ -1,0 +1,515 @@
+// Canvas 2D UI foundation for the original menu screens: BMFont text, buttons,
+// nine-patch panels, the shared scrolling menu background and resource loading.
+const { loadImage, loadSubpackage } = require('./sprites.js');
+const { textFor } = require('./embedded-text.js');
+const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
+
+const UI_IMAGE_NAMES = ['launcher_bg.png', 'logo_application.png', 'menu_background.png', 'texture_font_zh.png'];
+
+function makeCanvas() {
+  if (typeof wx !== 'undefined' && wx.createCanvas) return wx.createCanvas();
+  if (typeof document !== 'undefined') return document.createElement('canvas');
+  return { width: 0, height: 0, getContext: () => ({ drawImage() {}, fillRect() {} }) };
+}
+
+function cleanFontImage(img) {
+  if (!img || !img.width || !img.height) return img;
+  const c = makeCanvas();
+  c.width = img.width;
+  c.height = img.height;
+  const cctx = c.getContext('2d');
+  cctx.drawImage(img, 0, 0);
+  const pixels = cctx.getImageData(0, 0, c.width, c.height);
+  const data = pixels.data;
+  // The original glyph atlas uses alpha ~128 for the empty box background and
+  // ~223+ for strokes. Removing that box is required on colored button frames.
+  for (let i = 3; i < data.length; i += 4) {
+    const a = data[i];
+    data[i] = a <= 140 ? 0 : Math.min(255, Math.round((a - 140) * 255 / 85));
+  }
+  cctx.putImageData(pixels, 0, 0);
+  return c;
+}
+
+function readText(path) {
+  return new Promise((resolve) => {
+    const embedded = textFor(path);
+    if (embedded !== null) { resolve(embedded); return; }
+    if (typeof wx !== 'undefined' && wx.getFileSystemManager) {
+      const fs = wx.getFileSystemManager();
+      for (const candidate of [path.replace(/^\.\//, ''), path]) {
+        try { resolve(fs.readFileSync(candidate, 'utf8')); return; } catch (e) { /* try next */ }
+      }
+      console.warn('[DSF] ui text fail', path);
+      resolve('');
+      return;
+    }
+    if (typeof fetch !== 'undefined') {
+      fetch(path).then(r => r.ok ? r.text() : '').then(resolve).catch(() => resolve(''));
+      return;
+    }
+    resolve('');
+  });
+}
+
+class BMFont {
+  constructor(fntText, image) {
+    this.image = image;
+    this.glyphs = new Map();
+    this.lineHeight = LAYOUT.fontLineHeight;
+    this.ascent = LAYOUT.fontAscent;
+    this.capHeight = 17;
+    this._tinted = new Map();
+    this._fallbackLines = [];
+
+    if (!fntText) return;
+    for (const line of fntText.split(/\r?\n/)) {
+      if (!line.startsWith('char ')) continue;
+      const g = {};
+      const re = /([a-zA-Z]+)=(-?\d+)/g;
+      let m;
+      while ((m = re.exec(line)) !== null) g[m[1]] = parseInt(m[2], 10);
+      if (g.id === undefined || g.width === undefined) continue;
+      this.glyphs.set(g.id, {
+        id: g.id, x: g.x || 0, y: g.y || 0,
+        width: g.width, height: g.height,
+        xoffset: g.xoffset || 0, yoffset: g.yoffset || 0,
+        xadvance: g.xadvance === undefined ? g.width : g.xadvance,
+      });
+    }
+    // BitmapFont: capHeight = height of 'M'. Used to turn a bottom-left
+    // baseline into the y-down line top that draw() expects.
+    const cap = this.glyph('M');
+    if (cap) this.capHeight = cap.height;
+  }
+
+  glyph(ch) { return this.glyphs.get(ch.charCodeAt(0)) || null; }
+
+  measure(text) {
+    let width = 0;
+    for (let i = 0; i < text.length; i++) {
+      const g = this.glyph(text.charAt(i));
+      if (g) width += g.xadvance;
+    }
+    return width;
+  }
+
+  fitCount(text, start, maxWidth) {
+    let used = 0;
+    let count = 0;
+    while (start + count < text.length) {
+      const g = this.glyph(text.charAt(start + count));
+      if (g) {
+        if (count > 0 && used + g.width + g.xoffset > maxWidth) break;
+        used += g.xadvance;
+      }
+      count++;
+    }
+    return Math.max(1, count);
+  }
+
+  wrap(text, maxWidth) {
+    const lines = [];
+    for (const paragraph of String(text == null ? '' : text).split('\n')) {
+      let pos = 0;
+      if (paragraph.length === 0) { lines.push(''); continue; }
+      do {
+        const count = this.fitCount(paragraph, pos, maxWidth);
+        lines.push(paragraph.slice(pos, pos + count));
+        pos += count;
+      } while (pos < paragraph.length);
+    }
+    return lines;
+  }
+
+  tinted(g, color) {
+    if (!this.image || !color || color === COLORS.white) return this.image;
+    const key = g.id + ':' + color;
+    if (this._tinted.has(key)) return this._tinted.get(key);
+    const c = makeCanvas();
+    c.width = g.width;
+    c.height = g.height;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(this.image, g.x, g.y, g.width, g.height, 0, 0, g.width, g.height);
+    // Multiply preserves the original glyph shading/outline; source-in would
+    // flatten it to a solid color and turn small Chinese text into noise.
+    cctx.globalCompositeOperation = 'multiply';
+    cctx.fillStyle = color;
+    cctx.fillRect(0, 0, g.width, g.height);
+    cctx.globalCompositeOperation = 'destination-in';
+    cctx.drawImage(this.image, g.x, g.y, g.width, g.height, 0, 0, g.width, g.height);
+    this._tinted.set(key, c);
+    return c;
+  }
+
+  // y is the y-down top of the first line, matching Label.drawWrappedText
+  // (i3 += lineHeight) and drawGlyph (i4 + glyph.yOffset). Glyph rectangles
+  // must not be flipped: BMFont's yOffset is measured from the line top.
+  draw(ctx, text, x, y, options) {
+    const opts = options || {};
+    const color = opts.color || COLORS.white;
+    const plainAlpha = {
+      [COLORS.white]: 1,
+      [COLORS.panelTitle]: 0.92,
+      [COLORS.caption]: 0.74,
+      [COLORS.captionDark]: 0.68,
+      [COLORS.listText]: 0.82,
+    };
+    const alpha = plainAlpha[color];
+    ctx.save();
+    if (alpha !== undefined) ctx.globalAlpha = (ctx.globalAlpha) * alpha;
+    const lines = opts.maxWidth > 0 ? this.wrap(text, opts.maxWidth) : String(text == null ? '' : text).split('\n');
+    for (let row = 0; row < lines.length; row++) {
+      const line = lines[row];
+      const lineW = this.measure(line);
+      let startX = x;
+      if (opts.align === 'center') startX += ((opts.maxWidth || 0) - lineW) / 2;
+      else if (opts.align === 'right') startX += (opts.maxWidth || 0) - lineW;
+      const lineY = y + row * this.lineHeight;
+      let penX = startX;
+      for (let i = 0; i < line.length; i++) {
+        const g = this.glyph(line.charAt(i));
+        if (!g || !g.width || !g.height) { if (g) penX += g.xadvance; continue; }
+        const isTinted = alpha === undefined;
+        const img = isTinted ? this.tinted(g, color) : this.image;
+        const sx = isTinted ? 0 : g.x;
+        const sy = isTinted ? 0 : g.y;
+        const dx = Math.round(penX + g.xoffset);
+        const dy = Math.round(lineY + this.ascent + g.yoffset);
+        ctx.drawImage(img, sx, sy, g.width, g.height, dx, dy, g.width, g.height);
+        penX += g.xadvance;
+      }
+    }
+    ctx.restore();
+  }
+}
+
+class UIButton {
+  constructor(x, y, style, label, data) {
+    this.x = x;
+    this.y = y;
+    this.w = style.w;
+    this.h = style.h;
+    this.style = style;
+    this.label = label || '';
+    this.data = data === undefined ? null : data;
+    this.textColor = null;
+    this.state = 0; // NORMAL / HOVER / PRESSED / DISABLED
+    this.enabled = true;
+  }
+
+  contains(px, py, ui) {
+    const by = ui.h - py;
+    return px >= this.x && px < this.x + this.w && by >= this.y && by < this.y + this.h;
+  }
+
+  down(px, py, ui) {
+    if (!this.enabled || !this.contains(px, py, ui)) return false;
+    if (this.state === 0 || this.state === 1) this.state = 2;
+    return true;
+  }
+
+  move(px, py, ui) {
+    if (!this.enabled) return false;
+    this.state = this.contains(px, py, ui) ? (this.state === 2 ? 2 : 1) : 0;
+    return this.state !== 0;
+  }
+
+  up(px, py, ui) {
+    if (!this.enabled) return false;
+    const inside = this.contains(px, py, ui);
+    if (this.state === 2 && inside) this.state = 0;
+    else this.state = inside ? 1 : 0;
+    return this.state === 0 && inside && this.state !== 3;
+  }
+
+  click(px, py, ui) {
+    return this.enabled && this.contains(px, py, ui);
+  }
+
+  reset() {
+    if (this.enabled) this.state = 0;
+  }
+}
+
+function drawNinePatch(ctx, image, patch, dx, dy, dw, dh, ui) {
+  if (!image) return;
+  const xs = [patch[0], patch[1], patch[2], patch[3]];
+  const ys = [patch[4], patch[5], patch[6], patch[7]];
+  const left = Math.min(xs[1] - xs[0], Math.max(1, dw / 2));
+  const right = Math.min(xs[3] - xs[2], Math.max(1, dw / 2));
+  const top = Math.min(ys[1] - ys[0], Math.max(1, dh / 2));
+  const bottom = Math.min(ys[3] - ys[2], Math.max(1, dh / 2));
+  const dxs = [dx, dx + left, dx + dw - right, dx + dw];
+  const dys = [dy, dy + top, dy + dh - bottom, dy + dh];
+  const sx = [xs[0], xs[1], xs[2], xs[3]];
+  const sy = [ys[0], ys[1], ys[2], ys[3]];
+  const topY = (bottomEdge) => ui.h - bottomEdge;
+  // Source patches are in top-left texture order; destinations are bottom-left
+  // logical order, so the bottom destination row must use the bottom source row.
+  for (let row = 0; row < 3; row++) {
+    const srcRow = 2 - row;
+    for (let col = 0; col < 3; col++) {
+      const sw = sx[col + 1] - sx[col];
+      const sh = sy[srcRow + 1] - sy[srcRow];
+      const dW = dxs[col + 1] - dxs[col];
+      const dH = dys[row + 1] - dys[row];
+      if (sw > 0 && sh > 0 && dW > 0 && dH > 0) {
+        ctx.drawImage(image, sx[col], sy[srcRow], sw, sh, dxs[col], topY(dys[row + 1]), dW, dH);
+      }
+    }
+  }
+}
+
+class MenuBackground {
+  constructor() {
+    this.plates = [
+      { x: 0, y: 200, w: 752, h: 447 },
+      { x: 1250, y: 0, w: -752, h: 447 },
+      { x: 1024, y: 150, w: 752, h: 447 },
+      { x: 2300, y: 50, w: -752, h: 447 },
+      { x: 300, y: 700, w: 752, h: 447 },
+      { x: 1150, y: 0, w: -752, h: 447 },
+      { x: 1224, y: 650, w: 752, h: 447 },
+      { x: 2100, y: 950, w: -752, h: 447 },
+    ];
+    this.floaters = [
+      { x: -150, y: 150, w: 114, h: 104, v: 36, src: MENU_BG.floatA },
+      { x: -300, y: 265, w: 114, h: 104, v: 41, src: MENU_BG.floatA },
+      { x: -600, y: 385, w: 114, h: 104, v: 48, src: MENU_BG.floatA },
+      { x: -150, y: 200, w: 216, h: 207, v: 255, src: MENU_BG.floatC },
+      { x: -600, y: 582, w: 102, h: 104, v: 210, src: MENU_BG.floatB },
+    ];
+  }
+
+  draw(ui, deltaMs) {
+    const ctx = ui.ctx;
+    const img = ui.images[MENU_BG_IMAGE];
+    const d = Math.max(0, Math.min(100, deltaMs || 0));
+    ui.drawRegionCover(img, MENU_BG.scene);
+
+    for (const p of this.plates) {
+      p.x -= d / 50;
+      if (Math.max(p.x, p.x + p.w) < 0) p.x = 2048 + Math.abs(p.w);
+      ui.drawRegion(img, MENU_BG.plate, p.x, p.y, p.w, p.h);
+    }
+    for (const f of this.floaters) {
+      f.x += f.v * d / 1000;
+      if (f.x > ui.w + 300) f.x = -300;
+      ui.drawRegion(img, f.src, f.x, f.y, f.w, f.h);
+    }
+
+    const i4 = ui.w < 800 ? 0 : Math.floor((ui.w - 800) / 16);
+    const lx = 100 + i4;
+    // Mobile/portrait menu: the logo sits at the top-left over a wooden
+    // curtain that runs the full screen height, well clear of the exit row.
+    const ly = ui.h - (18 + i4) - MENU_BG.logo.h / 2;
+    for (let i = 0; i < 15; i++) {
+      ui.drawRegion(img, MENU_BG.curtain, lx - MENU_BG.curtain.w / 2, ui.h - (i + 1) * MENU_BG.curtain.h, MENU_BG.curtain.w, MENU_BG.curtain.h);
+    }
+    ui.drawRegion(img, MENU_BG.logo, lx - MENU_BG.logo.w / 2, ly - MENU_BG.logo.h / 2, MENU_BG.logo.w, MENU_BG.logo.h);
+  }
+}
+
+const MENU_BG_IMAGE = 'menu_background.png';
+
+class UI {
+  constructor(canvas, assets) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.assets = assets;
+    this.canvasW = canvas.width || 1280;
+    this.canvasH = canvas.height || 720;
+    this.w = 1280;
+    this.h = 720;
+    this.scale = 1;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.inputScaleX = 1;
+    this.inputScaleY = 1;
+    this.images = {};
+    this.gui = assets && assets.images ? assets.images['texture_gui.png'] : null;
+    this.font = null;
+    this.ready = false;
+    this.toastText = '';
+    this.toastUntil = 0;
+  }
+
+  async load(onProgress) {
+    await loadSubpackage('ui', onProgress);
+    const loaded = await Promise.all(UI_IMAGE_NAMES.map((name) => {
+      const path = (this.assets && this.assets.base || './') + 'subpkg/' + name;
+      return loadImage(path).catch((e) => {
+        console.warn('[DSF] ui image fail', name, e && e.message);
+        return null;
+      });
+    }));
+    UI_IMAGE_NAMES.forEach((name, i) => { this.images[name] = loaded[i]; });
+    if (onProgress) onProgress(80);
+    const base = (this.assets && this.assets.base || './');
+    const fnt = await readText(base + 'subpkg/font_default_zh.fnt');
+    const fontImage = cleanFontImage(this.images['texture_font_zh.png']);
+    this.images['texture_font_zh.png'] = fontImage;
+    this.font = new BMFont(fnt, fontImage);
+    this.gui = this.assets && this.assets.images ? this.assets.images['texture_gui.png'] : null;
+    this.ready = true;
+    if (onProgress) onProgress(100);
+    return this;
+  }
+
+  // Keep the original 1280x720 layout density, but extend the logical canvas
+  // along the wider axis so the menu background always fills the visible area.
+  setViewport(canvasW, canvasH, inputW, inputH) {
+    this.canvasW = canvasW;
+    this.canvasH = canvasH;
+    const aspect = canvasW / Math.max(1, canvasH);
+    const baseAspect = 1280 / 720;
+    const wideAspect = 1280 / 576;
+    if (aspect >= wideAspect) {
+      // Ultra-wide: keep the menu at a readable 1280-wide density and reduce
+      // the logical height instead of shrinking every glyph horizontally.
+      this.h = 576;
+      this.w = Math.max(1280, Math.round(576 * aspect));
+    } else if (aspect >= baseAspect) {
+      this.w = 1280;
+      this.h = Math.max(576, Math.round(1280 / aspect));
+    } else {
+      this.w = 1280;
+      this.h = Math.max(720, Math.round(1280 / aspect));
+    }
+    this.scale = canvasW / this.w;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.inputScaleX = canvasW / (inputW || canvasW);
+    this.inputScaleY = canvasH / (inputH || canvasH);
+  }
+
+  toLogical(px, py) {
+    return [
+      (px * this.inputScaleX - this.offsetX) / this.scale,
+      (py * this.inputScaleY - this.offsetY) / this.scale,
+    ];
+  }
+
+  begin() {
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#0d141d';
+    ctx.fillRect(0, 0, this.canvasW, this.canvasH);
+    ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX, this.offsetY);
+  }
+
+  // Draw an atlas region using the original bottom-left destination coordinates.
+  drawRegion(img, src, dx, dy, dw, dh) {
+    if (!img || !src || !dw || !dh) return;
+    const ctx = this.ctx;
+    let left = dx;
+    let width = dw;
+    let flip = false;
+    if (width < 0) { left = dx + dw; width = -dw; flip = true; }
+    const top = this.h - (dy + Math.abs(dh));
+    if (flip) {
+      ctx.save();
+      ctx.translate(left + width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, src.x, src.y, src.w, src.h, 0, top, width, Math.abs(dh));
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, src.x, src.y, src.w, src.h, left, top, width, Math.abs(dh));
+    }
+  }
+
+  drawRegionCover(img, src) {
+    if (!img || !src) return;
+    const scale = Math.max(this.w / src.w, this.h / src.h);
+    const dw = src.w * scale;
+    const dh = src.h * scale;
+    this.drawRegion(img, src, (this.w - dw) / 2, (this.h - dh) / 2, dw, dh);
+  }
+
+  // Run drawFn with the canvas clipped to a scroll viewport. Coordinates use
+  // the original bottom-left logical system; the current transform is kept.
+  clipped(x, y, w, h, drawFn) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, this.h - (y + h), w, h);
+    ctx.clip();
+    try { drawFn(); } finally { ctx.restore(); }
+  }
+
+  ninePatch(patch, x, y, w, h, image) {
+    drawNinePatch(this.ctx, image || this.gui, patch, x, y, w, h, this);
+  }
+
+  text(value, x, y, options) {
+    const opts = options || {};
+    if (this.font && this.font.glyphs.size && this.images['texture_font_zh.png']) {
+      // Menu coordinates are bottom-left: y is the text baseline. Convert it
+      // into the y-down line top, then let draw() advance lines downward.
+      this.font.draw(this.ctx, value, x, this.h - y - this.font.capHeight, opts);
+      return;
+    }
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = opts.color || COLORS.white;
+    ctx.font = '20px sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    const lines = opts.maxWidth > 0 ? [String(value || '')] : String(value || '').split('\n');
+    lines.forEach((line, i) => {
+      let px = x;
+      if (opts.align === 'center') px += ((opts.maxWidth || 0) - ctx.measureText(line).width) / 2;
+      else if (opts.align === 'right') px += (opts.maxWidth || 0) - ctx.measureText(line).width;
+      ctx.fillText(line, px, this.h - y + i * LAYOUT.fontLineHeight);
+    });
+    ctx.restore();
+  }
+
+  measure(value) { return this.font ? this.font.measure(String(value == null ? '' : value)) : String(value || '').length * 14; }
+  wrap(value, maxWidth) { return this.font ? this.font.wrap(value, maxWidth) : [String(value || '')]; }
+  lineHeight() { return this.font ? this.font.lineHeight : LAYOUT.fontLineHeight; }
+
+  drawButton(button) {
+    const img = this.gui;
+    if (!img) return;
+    const s = button.style;
+    const state = button.enabled ? Math.min(button.state, 2) : 3;
+    const fx = s.fx[state] === undefined ? s.fx[s.fx.length - 1] : s.fx[state];
+    const fy = s.fy[state] === undefined ? s.fy[s.fy.length - 1] : s.fy[state];
+    this.drawRegion(img, { x: fx, y: fy, w: button.w, h: button.h }, button.x, button.y, button.w, button.h);
+    if (!button.label) return;
+    const color = button.textColor || COLORS.white;
+    if (color !== COLORS.black) {
+      this.ctx.save();
+      this.ctx.globalAlpha *= 0.45;
+      this.text(button.label, button.x, button.y + 16, { maxWidth: button.w, align: 'center', color: COLORS.black });
+      this.ctx.restore();
+    }
+    this.text(button.label, button.x + 1, button.y + 17, { maxWidth: button.w, align: 'center', color });
+  }
+
+  showToast(text, now) {
+    this.toastText = text;
+    this.toastUntil = now + 1800;
+  }
+
+  drawToast(now) {
+    if (!this.toastText || now > this.toastUntil) return;
+    const ctx = this.ctx;
+    const w = Math.min(this.w - 40, Math.max(260, this.measure(this.toastText) + 48));
+    const x = (this.w - w) / 2;
+    const y = 34;
+    ctx.save();
+    ctx.fillStyle = COLORS.toastBg;
+    ctx.fillRect(x, this.h - y - 46, w, 46);
+    this.text(this.toastText, x + 20, y + 13, { maxWidth: w - 40, color: COLORS.white });
+    ctx.restore();
+  }
+}
+
+module.exports = {
+  UI, UIButton, BMFont, MenuBackground,
+  drawNinePatch, readText, loadSubpackage,
+};

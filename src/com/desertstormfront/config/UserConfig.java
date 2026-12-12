@@ -32,6 +32,16 @@ public final class UserConfig {
     private static float worldSpeedFactor;
     private static boolean renderDetails;
     private static int multiplayerPort;
+    private static String multiplayerHost;
+    private static boolean multiplayerRequireToken;
+    private static String multiplayerBackendUrl;
+    private static String multiplayerBackendSecret;
+    private static String multiplayerMatchHost;
+    private static int multiplayerMatchPort;
+    private static String multiplayerJwt;
+    private static String multiplayerSessionToken;
+    private static boolean multiplayerSkipLogin;
+    private static boolean multiplayerTyping;
     private static boolean touchScroll;
     private static boolean mouseControl;
     private static int scrollSpeed;
@@ -88,6 +98,35 @@ public final class UserConfig {
         worldSpeedFactor = Float.valueOf(orderedProperties.get("world_speed_factor", "1.00")).floatValue();
         renderDetails = Boolean.valueOf(orderedProperties.get("render_details", String.valueOf(Gdx.app.getType() == Application.ApplicationType.Desktop)));
         multiplayerPort = Integer.valueOf(orderedProperties.get("multiplayer_port", "2300"));
+        // 空串 = 不用直连地址, 仍走中央匹配列表; 非空 = 直连该地址 (自建房/局域网对局)
+        multiplayerHost = orderedProperties.get("multiplayer_host", "");
+        // 自建房是否要求入场令牌。默认 false: 目前还没有登录门, 令牌的签发方只能
+        // 是房主自己, 强制要求令牌会让同局第二个人无法进场。开启后房主需自行分发令牌。
+        multiplayerRequireToken = Boolean.valueOf(
+                orderedProperties.get("multiplayer_require_token", "false"));
+        multiplayerBackendUrl = orderedProperties.get("multiplayer_backend_url", "");
+        multiplayerBackendSecret = orderedProperties.get("multiplayer_backend_secret", "");
+        // 大厅目录 (原版 2399 协议) 的地址。原版把 "match.operationstormfront.com" 硬编码在
+        // GameConfig 里, 该域名已停运, 因此改为可配置: 服务端用 lobby-server.js 在 2399 上
+        // 提供同一套协议 (opcode 2/3), 把这里指向它即可恢复房间浏览。
+        // 默认值刻意仍是原域名: 未配置时行为与重构前完全一致, 不把任何环境地址写死进仓库。
+        multiplayerMatchHost = orderedProperties.get("multiplayer_match_host", "");
+        multiplayerMatchPort = Integer.valueOf(orderedProperties.get("multiplayer_match_port", "2399"));
+        // 控制面登录态 (JWT)。为空时控制面调用会被服务端 401 拒掉, 客户端据此提示「未登录」。
+        multiplayerJwt = orderedProperties.get("multiplayer_jwt", "");
+        // 进场令牌 (gameToken)。优先由 GET /api/cloud-room/session-token 取得并缓存到此处;
+        // 启动器也可以直接写好。缺省为空 = 无令牌 (服务端需处于开放模式, 即自建房默认态)。
+        multiplayerSessionToken = orderedProperties.get("multiplayer_session_token", "");
+        // 玩家是否选择「不再提示登录」。默认 false: 配了控制面地址就该提示一次, 让玩家知道
+        // 可以登录; 选择了离线进入后置 true, 冷启动不再被拦 (设置界面仍可重新进入登录门)。
+        multiplayerSkipLogin = Boolean.valueOf(
+                orderedProperties.get("multiplayer_skip_login", "false"));
+        // 聊天「输入中」指示 (opcode 10, 见 net/wire/Wire.TYPING)。
+        // 默认 true: 线上战局服务端已支持, 且该扩展做了按连接的能力协商 —— 旧客户端
+        // 不会因为新服务端而收到未知帧。
+        // 唯一的例外是**未打补丁的服务端**: 它收到未知 opcode 会直接断开连接, 所以
+        // 「新客户端 + 旧服务端」这个组合必须在这里关掉, 否则玩家一进对局就会被踢。
+        multiplayerTyping = Boolean.valueOf(orderedProperties.get("multiplayer_typing", "true"));
         touchScroll = Boolean.valueOf(orderedProperties.get("touch_scroll", String.valueOf(!TouchDeviceFlags.isTouchDevice())));
         mouseControl = Boolean.valueOf(orderedProperties.get("mouse_control", String.valueOf(TouchDeviceFlags.isTouchDevice())));
         scrollSpeed = Integer.valueOf(orderedProperties.get("scroll_speed", "600"));
@@ -137,6 +176,19 @@ public final class UserConfig {
         orderedProperties.put("world_speed_factor", String.valueOf(worldSpeedFactor));
         orderedProperties.put("render_details", String.valueOf(renderDetails));
         orderedProperties.put("multiplayer_port", String.valueOf(multiplayerPort));
+        orderedProperties.put("multiplayer_host", multiplayerHost == null ? "" : multiplayerHost);
+        orderedProperties.put("multiplayer_require_token", String.valueOf(multiplayerRequireToken));
+        orderedProperties.put("multiplayer_backend_url", multiplayerBackendUrl == null ? "" : multiplayerBackendUrl);
+        orderedProperties.put("multiplayer_backend_secret", multiplayerBackendSecret == null ? "" : multiplayerBackendSecret);
+        orderedProperties.put("multiplayer_match_host", multiplayerMatchHost == null ? "" : multiplayerMatchHost);
+        orderedProperties.put("multiplayer_match_port", String.valueOf(multiplayerMatchPort));
+        // 登录态与进场令牌同样回写。理由: saveToProperties 会把**全部**键写回文件, 若这两项
+        // 不参与回写, 玩家在设置界面改任何一项都会把启动器写好的凭证从文件里抹掉。
+        // 二者只落在这个仓库之外的 user.config 里, 不进版本库。
+        orderedProperties.put("multiplayer_jwt", multiplayerJwt == null ? "" : multiplayerJwt);
+        orderedProperties.put("multiplayer_session_token", multiplayerSessionToken == null ? "" : multiplayerSessionToken);
+        orderedProperties.put("multiplayer_skip_login", String.valueOf(multiplayerSkipLogin));
+        orderedProperties.put("multiplayer_typing", String.valueOf(multiplayerTyping));
         orderedProperties.put("touch_scroll", String.valueOf(touchScroll));
         orderedProperties.put("mouse_control", String.valueOf(mouseControl));
         orderedProperties.put("scroll_speed", String.valueOf(scrollSpeed));
@@ -234,6 +286,145 @@ public final class UserConfig {
 
     public static void setMultiplayerPort(int i0) {
         multiplayerPort = i0;
+    }
+
+    /**
+     * 直连的对局服务器地址 (形如 "192.168.1.10" 或 "10.0.0.5:30000")。
+     *
+     * 空串表示不使用直连, 加入流程仍走中央匹配列表。设置后大厅会优先连这个地址,
+     * 端口缺省时用 {@link #getMultiplayerPort()}。这是自建房/局域网对局在没有中央
+     * 匹配服务时也能开局的唯一入口。
+     */
+    public static String getMultiplayerHost() {
+        return multiplayerHost == null ? "" : multiplayerHost;
+    }
+
+    public static void setMultiplayerHost(String host) {
+        multiplayerHost = host == null ? "" : host.trim();
+        UserConfig.saveToProperties();
+    }
+
+    /**
+     * 自建房是否要求入场令牌。
+     *
+     * 默认 **false**, 也就是开放模式: 局域网/直连地址来的玩家不需要令牌就能进。
+     * 原因是目前没有登录门 —— 令牌的签发方只能是房主本人, 若强制要求令牌, 同局
+     * 第二个人就拿不到令牌而无法进场, 自建房等于只能单人玩。
+     *
+     * 置 true 后服务端进入签名模式: 既校验入场令牌, 也校验指令归属, 房主需用
+     * {@code MultiplayerGameMode.issueGuestToken} 把令牌分发给每位玩家。
+     */
+    public static boolean isMultiplayerRequireToken() {
+        return multiplayerRequireToken;
+    }
+
+    public static void setMultiplayerRequireToken(boolean require) {
+        multiplayerRequireToken = require;
+        UserConfig.saveToProperties();
+    }
+
+    /** 控制面中心服务地址; 空串表示未配置 (此时所有记账调用都是 no-op)。 */
+    public static String getMultiplayerBackendUrl() {
+        return multiplayerBackendUrl == null ? "" : multiplayerBackendUrl;
+    }
+
+    public static void setMultiplayerBackendUrl(String url) {
+        multiplayerBackendUrl = url == null ? "" : url.trim();
+        UserConfig.saveToProperties();
+    }
+
+    /** 控制面内部签名密钥; 与中心服务约定一致, 空串表示不签名。 */
+    public static String getMultiplayerBackendSecret() {
+        return multiplayerBackendSecret == null ? "" : multiplayerBackendSecret;
+    }
+
+    public static void setMultiplayerBackendSecret(String secret) {
+        multiplayerBackendSecret = secret == null ? "" : secret.trim();
+        UserConfig.saveToProperties();
+    }
+
+    /**
+     * 大厅目录 (原版 2399 协议) 的主机名。
+     *
+     * 空串 = 使用原版硬编码域名 {@code match.operationstormfront.com}。该域名已停运,
+     * 所以想连自建/私有后端时在此填其主机名 (或 IP)。设成 {@code "149.88.81.209"} 这类
+     * 字面量即可, 端口见 {@link #getMultiplayerMatchPort()}。
+     */
+    public static String getMultiplayerMatchHost() {
+        return multiplayerMatchHost == null ? "" : multiplayerMatchHost;
+    }
+
+    public static void setMultiplayerMatchHost(String host) {
+        multiplayerMatchHost = host == null ? "" : host.trim();
+        UserConfig.saveToProperties();
+    }
+
+    /** 大厅目录端口; 默认 2399 (原版协议端口, 服务端 lobby-server.js 在此监听)。 */
+    public static int getMultiplayerMatchPort() {
+        return multiplayerMatchPort;
+    }
+
+    public static void setMultiplayerMatchPort(int port) {
+        multiplayerMatchPort = port;
+        UserConfig.saveToProperties();
+    }
+
+    /** 控制面 JWT 登录态; 空串表示未登录, 控制面调用会被 401 拒绝。 */
+    public static String getMultiplayerJwt() {
+        return multiplayerJwt == null ? "" : multiplayerJwt;
+    }
+
+    public static void setMultiplayerJwt(String jwt) {
+        multiplayerJwt = jwt == null ? "" : jwt.trim();
+    }
+
+    /**
+     * 进场令牌 (gameToken)。
+     *
+     * 服务端用它确认进场者身份, 通过玩家名字段的 {@code "显示名\\u0001令牌"} 后缀传递。
+     * 正常流程是启动器登录后调 {@code GET /api/cloud-room/session-token} 取得并写进此处;
+     * 自建房/离线对局可以留空。
+     */
+    public static String getMultiplayerSessionToken() {
+        return multiplayerSessionToken == null ? "" : multiplayerSessionToken;
+    }
+
+    public static void setMultiplayerSessionToken(String token) {
+        multiplayerSessionToken = token == null ? "" : token.trim();
+    }
+
+    /**
+     * 是否跳过启动时的登录门提示。
+     *
+     * 配了控制面地址时, 冷启动会先显示登录门 (可登录, 也可「离线进入」)。玩家勾选「不再提示」
+     * 后本项为 true, 之后冷启动直接进主菜单 —— 单人/自建房玩家不该被账号挡住。
+     * 需要登录时仍可从设置界面进入登录门。
+     */
+    public static boolean isMultiplayerSkipLogin() {
+        return multiplayerSkipLogin;
+    }
+
+    public static void setMultiplayerSkipLogin(boolean skip) {
+        multiplayerSkipLogin = skip;
+        UserConfig.saveToProperties();
+    }
+
+    /**
+     * 是否启用聊天「输入中」指示 (opcode 10)。
+     *
+     * 默认 true。只有连接**未打补丁**的战局服务端时才需要关掉: 那种服务端的读循环
+     * 遇到未知 opcode 会立即断开连接, 而本扩展会在 LOADED 之后立刻发一条能力声明,
+     * 于是表现为「一进对局就被踢」。关掉后一条相关帧都不会发出, 行为与补丁前完全一致。
+     *
+     * 反向的兼容 (旧客户端连新服务端) 由服务端的按连接能力协商自动处理, 无需配置。
+     */
+    public static boolean isMultiplayerTypingEnabled() {
+        return multiplayerTyping;
+    }
+
+    public static void setMultiplayerTypingEnabled(boolean enabled) {
+        multiplayerTyping = enabled;
+        UserConfig.saveToProperties();
     }
 
     public static boolean isTouchScroll() {

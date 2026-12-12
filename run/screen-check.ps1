@@ -77,7 +77,20 @@ Write-Host ("screen={0}x{1} paintedRatio={2:N3} avgLuminance={3:N1}" -f $bounds.
 # Machine readable: Write-Host goes to the information stream and cannot be
 # captured by a caller, so the value test.ps1 asserts on is emitted here.
 $center = $grid[4] / (45 * 80)
-Write-Output ("RESULT_CENTER=" + $center.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture))
+# Distinguish "the game window is black" from "we cannot see any window at all".
+#
+# This check screenshots the whole physical desktop, so when the display is off, the session is
+# locked, or the monitor is disconnected, EVERY cell is zero and the center is 0 too. That says
+# nothing about the game - a black-frame game would still leave the taskbar and other windows
+# lit. Reporting it as a failure would be a false alarm that wastes whoever runs the gate next
+# (hit for real on a machine whose screen had gone to sleep). Report it as unobservable instead;
+# test.ps1 counts it as a skip, not a pass, so it can never masquerade as verified.
+if ($painted -eq 0) {
+    Write-Output 'RESULT_CENTER=SKIP'
+    Write-Host 'SCREEN_CHECK_UNOBSERVABLE entire screen is black - display off / session locked; game window cannot be observed'
+} else {
+    Write-Output ("RESULT_CENTER=" + $center.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture))
+}
 Write-Host 'grid average luminance (3x3, left-to-right, top-to-bottom):'
 for ($i = 0; $i -lt 9; $i++) {
     Write-Host ("  cell{0}={1:N1}" -f $i, ($grid[$i] / (45 * 80)))

@@ -42,7 +42,6 @@ import com.desertstormfront.game.player.Player;
 import com.desertstormfront.map.MapDefinition;
 import com.noblemaster.lib.data.DateTime;
 import com.noblemaster.lib.data.Version;
-import com.noblemaster.lib.util.FastRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -91,9 +90,10 @@ public final class ModGameplayProbeTest {
             fail("ruleset 'tsf' is missing");
         }
 
-        World world = World.create(ruleset, "probe", ScenarioType.Supremacy, MAP_SIZE, MAP_SIZE, PLAYERS);
-        // Seeded AFTER create(): create() builds the terrain with its own unseeded random.
-        world.setRandom(new FastRandom(SEED));
+        // 种子必须传给 create(): create() 内部就用地形自己的随机生成了地形, 之后再 setRandom
+        // 只影响后续 tick, 换不掉地形。早先这里正是 create(...) + setRandom(SEED) 的顺序,
+        // 因此本探针每次跑的地形都不同。
+        World world = World.create(ruleset, "probe", ScenarioType.Supremacy, MAP_SIZE, MAP_SIZE, PLAYERS, SEED);
         // World.create() does NOT build the navigation data: TerrainGrid's direction fields stay
         // null until this runs, and the first fog update then dies with an NPE.
         world.buildTerrain(new ProgressCallback() {

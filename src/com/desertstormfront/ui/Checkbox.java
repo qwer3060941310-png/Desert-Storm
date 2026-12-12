@@ -31,6 +31,17 @@ extends Widget {
         this.checked = bl;
     }
 
+    /**
+     * 当前是否勾选。
+     *
+     * 必须有读取器: handleInput 是先翻转 checked 再回调监听器, 因此监听器里唯一能拿到
+     * 「用户刚选了什么」的途径就是它 —— 没有它调用方只能自己维护一份影子状态, 容易与
+     * 控件真实状态脱节。
+     */
+    public boolean isChecked() {
+        return this.checked;
+    }
+
     @Override
     public void pack() {
         if (this.label != null) {

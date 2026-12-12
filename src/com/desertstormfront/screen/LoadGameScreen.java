@@ -8,9 +8,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.desertstormfront.config.GameConfig;
 import com.desertstormfront.screen.BaseScreen;
 import com.desertstormfront.screen.GameScreen;
-import com.desertstormfront.screen.MultiplayerLobbyScreen;
 import com.desertstormfront.session.SessionMode;
-import com.desertstormfront.session.impl.MultiplayerGameMode;
 import com.desertstormfront.ui.BatchRenderer;
 import com.desertstormfront.ui.GlTexture;
 import com.desertstormfront.ui.Image;
@@ -39,14 +37,8 @@ extends BaseScreen {
             if (this.restoreStartWorld) {
                 this.sessionMode.restoreStartWorld();
             }
-            if (this.sessionMode instanceof MultiplayerGameMode) {
-                try {
-                    ((MultiplayerGameMode)this.sessionMode).hostGame(this.getAddressProvider(), this.getPortMappingCallback());
-                }
-                catch (Exception exception) {
-                    return new MultiplayerLobbyScreen(exception);
-                }
-            }
+            // 纯客户端形态: 权威服务端与握手在 joinGame 时已完成, 这里只做加载演出。
+            // 旧实现在此建房 (hostGame), 客户端不再监听端口, 因此不再有失败分支。
             return new GameScreen(this.sessionMode);
         }
         ++this.frameCount;

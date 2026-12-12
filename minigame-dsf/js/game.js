@@ -1,0 +1,791 @@
+// Main game orchestrator: UI state machine, fixed-timestep loop, input, AI, rendering.
+// Platform-agnostic: requires a canvas-like object with addEventListener or
+// lets the entry point call the pointer handlers directly (WeChat mini game).
+const { World, DT } = require('./world.js');
+const { AIController } = require('./ai.js');
+const { Renderer } = require('./render.js');
+const { Assets } = require('./sprites.js');
+const { UNIT_TYPES } = require('./data.js');
+const { UI, MenuBackground } = require('./ui.js');
+const { createScreens } = require('./screens.js');
+const { MAPS } = require('./maps.js');
+const { CampaignProgress } = require('./progress.js');
+const { SaveStore, platformStorage } = require('./save.js');
+const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require('./content.js');
+const { TutorialHintBox } = require('./tutorial.js');
+const { Hud } = require('./hud.js');
+const { MultiplayerSession } = require('./session.js');
+const { GameAudio } = require('./audio.js');
+const msg = require('./i18n.js');
+
+const HUMAN_ID = 0;
+const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+
+class Game {
+  constructor(canvas, raf, assets, storage) {
+    this.mapName = SKIRMISH_MAPS[0];
+    this.world = new World(MAPS[this.mapName]);
+    // requestAnimationFrame injected by the platform entry (wx or browser/node)
+    this._raf = raf || ((fn) => setTimeout(() => fn(Date.now()), 33));
+    this.assets = assets || null;
+    this.renderer = new Renderer(canvas, this.assets);
+    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.acc = 0;
+    this.lastTime = null;
+    this.lastFrameMs = null;
+    this.running = false;
+    this.dragStart = null;
+    this.dragMoved = false;
+    this.state = 'splash';
+    // UserConfig equivalent, persisted across launches.
+    const defaults = {
+      worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false,
+      renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
+      typingEnabled: true, language: 'zh', audioBase: '',
+    };
+    const store = storage || platformStorage();
+    let saved = null;
+    try { saved = store.getItem ? JSON.parse(store.getItem('user.config') || 'null') : null; }
+    catch (e) { saved = null; }
+    this.storage = store;
+    this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    this.audio = new GameAudio({ settings: this.settings });
+    this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
+    this.campaign = new CampaignProgress(store);
+    this.saveStore = new SaveStore(store);
+    this.session = null;
+    this._sessionResolved = false;
+    this.sessionMessage = null;
+    this.tutorial = null;
+
+    this.ui = new UI(canvas, this.assets);
+    this.menuBackground = new MenuBackground();
+    this.hud = new Hud(this.ui, this);
+    this.hud.showAI = this.settings.showAI;
+    this.hud.minimapVisible = this.settings.renderDetails;
+    this.hud.minimapExpanded = this.settings.renderDetails;
+    this.renderer.hud = this.hud;
+    this.renderer.showAiDebug = this.settings.showAI;
+    this.renderer.renderDetails = this.settings.renderDetails;
+    this.safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+    this.briefingText = null;
+    this._touches = new Map();
+    this._pinch = null;
+    this.screens = createScreens(this.ui, this.menuBackground, this);
+    this.setViewport(canvas.width || 1280, canvas.height || 720);
+
+    // Selection panels open only after the player taps a unit or building.
+    this.renderer.selected.clear();
+    this.multiplayer = null;
+    this.sessionMode = null;
+    this.net = null;
+  }
+
+  ensureMultiplayer(options) {
+    if (!this.multiplayer) {
+      this.multiplayer = new MultiplayerSession(this, {
+        ...(options || {}), typingEnabled: this.settings.typingEnabled,
+      });
+    }
+    return this.multiplayer;
+  }
+
+  // UserConfig setter: persist and apply every dependent subsystem.
+  setSetting(key, value) {
+    this.settings[key] = value;
+    if (this.audio) {
+      this.audio.base = this.settings.audioBase;
+      this.audio.setVolumes(this.settings);
+    }
+    this.hud.showAI = this.settings.showAI;
+    this.renderer.showAiDebug = this.settings.showAI;
+    this.renderer.renderDetails = this.settings.renderDetails;
+    if (key === 'renderDetails') {
+      this.hud.minimapVisible = !!value;
+      this.hud.minimapExpanded = !!value;
+    }
+    if (key === 'typingEnabled' && this.multiplayer) this.multiplayer.client.typingEnabled = !!value;
+    try { if (this.storage && this.storage.setItem) this.storage.setItem('user.config', JSON.stringify(this.settings)); }
+    catch (e) { /* quota */ }
+    return value;
+  }
+
+  // ListBoxListener -> UserConfig.setAudioVolume/setMusicVolume: ten 10% steps.
+  adjustVolume(key, delta) {
+    const current = Number(this.settings[key]);
+    const value = Math.max(0, Math.min(1,
+      Math.round(((Number.isFinite(current) ? current : 0) + delta) * 10) / 10));
+    return this.setSetting(key, value);
+  }
+
+  // WeChat capsule / safeArea avoidance (platform-equivalent adaptation).
+  setSafeArea(area, w, h) {
+    let capsule = null;
+    if (typeof wx !== 'undefined' && wx.getMenuButtonBoundingClientRect) {
+      try { capsule = wx.getMenuButtonBoundingClientRect(); } catch (e) { /* ignore */ }
+    }
+    const i = { top: 0, right: 0, bottom: 0, left: 0 };
+    if (area) {
+      i.top = Math.max(0, area.top || 0);
+      i.left = Math.max(0, area.left || 0);
+      i.right = Math.max(0, (w || this.ui.canvasW) - (area.right || w));
+      i.bottom = Math.max(0, (h || this.ui.canvasH) - (area.bottom || h));
+    }
+    if (capsule) {
+      i.top = Math.max(i.top, (capsule.bottom || 0) + 4);
+      i.right = Math.max(i.right, (w || this.ui.canvasW) - (capsule.left || w) + 4);
+    }
+    this.safeInsets = i;
+    this.hud.layout(this.ui.canvasW, this.ui.canvasH, i);
+  }
+
+  setViewport(w, h, inputW, inputH) {
+    this.renderer.resize(w, h);
+    this.ui.setViewport(w, h, inputW || w, inputH || h);
+    this.hud.layout(w, h, this.safeInsets);
+    for (const key of Object.keys(this.screens)) {
+      if (key !== 'playing') this.screens[key].layout(this.ui.w, this.ui.h);
+    }
+  }
+
+  uiPoint(x, y) { return this.ui.toLogical(x, y); }
+
+  // SessionMode.loadWorld(): swap in the selected official map and rebind AI.
+  loadMap(name) {
+    const map = MAPS[name];
+    if (!map) return false;
+    this.mapName = name;
+    this.world = new World(map);
+    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.acc = 0;
+    this.renderer.selected.clear();
+    this.renderer.buildMode = null;
+    this.renderer.cameraX = this.world.width / 2;
+    this.renderer.cameraY = this.world.height / 2;
+    return true;
+  }
+
+  // SessionMode.startSession(): bind a session and write its start save.
+  startSession(kind, mapName) {
+    if (!this.loadMap(mapName)) return false;
+    this.session = kind;
+    this._sessionResolved = false;
+    this.sessionMessage = null;
+    this.tutorial = kind === 'tutorial' ? new TutorialHintBox() : null;
+    this.renderer.tutorial = this.tutorial;
+    this.renderer.sessionMessage = null;
+    this.bindWorldEvents();
+    this.saveStore.saveWorld(this.world, mapName, kind);
+    if (this.tutorial) {
+      // Step 0 (welcome) is confirmed by [Next], then the mission briefing's
+      // BriefingAcceptListener fires AcceptMission; InitComplete is emitted
+      // once the map is ready (see setState('playing')).
+      this.notifyTutorial();
+      this.notifyTutorial('AcceptMission');
+    } else {
+      // MissionBriefingDialog (tutorial sessions use TutorialHintBox instead).
+      const m = MISSIONS.find(x => x.map === mapName);
+      this.briefingText = m ? m.description : 'Mission Briefing';
+      this.hud.briefingOpen = true;
+    }
+    return true;
+  }
+
+  loadSavedWorld(kind) {
+    const r = this.saveStore.loadWorld(kind);
+    if (!r) return false;
+    this.mapName = r.mapName;
+    this.session = r.session;
+    this._sessionResolved = false;
+    this.sessionMessage = null;
+    this.world = r.world;
+    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.acc = 0;
+    this.renderer.selected.clear();
+    this.renderer.buildMode = null;
+    this.tutorial = r.session === 'tutorial' ? new TutorialHintBox() : null;
+    this.renderer.tutorial = this.tutorial;
+    this.bindWorldEvents();
+    if (this.tutorial) {
+      this.notifyTutorial();
+      this.notifyTutorial('AcceptMission');
+    }
+    return true;
+  }
+
+  startTutorial() { return this.startSession('tutorial', TUTORIAL_MAP); }
+
+  // StepSequencePlayer.advance(): only the current step's expected event counts.
+  notifyTutorial(event) {
+    if (!this.tutorial) return false;
+    const changed = event === undefined ? this.tutorial.advance() : this.tutorial.advance(event);
+    if (changed) this.renderer.tutorial = this.tutorial;
+    return changed;
+  }
+
+  // GameScreen/TutorialHintBox: world outcomes drive tutorial step events.
+  bindWorldEvents() {
+    const w = this.world;
+    const sound = (evt, a, b, extra) => {
+      if (!this.audio) return;
+      this.audio.onEvent(evt, a, b, {
+        playerId: HUMAN_ID, gameTime: w.time, renderDetails: this.settings.renderDetails,
+        alivePlayers: w.players.filter(p => p.alive).length,
+        incomePerBuilding: (w.player(HUMAN_ID) || {}).income || 0, ...(extra || {}),
+      });
+    };
+    w.on('onCapture', (a, b) => { sound('onCapture', a, b); this.notifyTutorial('CapturedNeutral'); this.notifyTutorial('DestroyEnemyFixed'); });
+    w.on('onEmbark', () => { this.notifyTutorial('LoadGroundIntoMobileHost'); this.notifyTutorial('LandMobileHost'); });
+    w.on('onConstruct', (a, b) => { sound('onConstruct', a, b); this.notifyTutorial('BuildGround'); });
+    w.on('onDestroy', (a, b) => { sound('onDestroy', a, b, { immobile: !!(a && UNIT_TYPES[a.typeId] && UNIT_TYPES[a.typeId].speed === 0) }); this.notifyTutorial('DestroyEnemyFixed'); });
+    w.on('onHit', (a, b) => sound('onHit', a, b));
+    w.on('onFlagTaken', (a) => sound('onFlagTaken', a));
+    w.on('onFlagLost', (a) => sound('onFlagLost', a));
+  }
+
+  // SessionMode.getVictoryMessage()/getDefeatMessage() + save-slot cleanup.
+  finishSession() {
+    if (this._sessionResolved) return;
+    this._sessionResolved = true;
+    const w = this.world, over = w.gameOver || {};
+    const ids = over.winnerIds || (over.winnerId != null ? [over.winnerId] : []);
+    const won = ids.indexOf(HUMAN_ID) >= 0 || over.winnerTeam === (w.player(HUMAN_ID) || {}).team;
+    const text = (key, fallback, arg) => {
+      const s = msg[key] || fallback;
+      return arg === undefined ? s : s.replace(/\{0\}/g, String(arg));
+    };
+    if (this.session === 'campaign') {
+      const stats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      const points = won ? this.campaign.victory(stats) : (this.campaign.defeat(), 0);
+      this.sessionMessage = won
+        ? (this.campaign.isComplete() ? text('CampaignStoreEndedTropicalStormfrontV01ETC', 'All missions completed! Points: {0}', points)
+          : text('CampaignSuccessETC', 'You have successfully completed the mission! Points awarded: {0}.', points))
+        : text('CampaignFailureETC', 'You have failed the mission! Try again...');
+    } else if (this.session === 'skirmish') {
+      this.sessionMessage = won ? text('SkirmishSuccessETC', 'You have successfully completed the objective.')
+        : text('SkirmishFailureETC', 'You have been defeated!');
+    } else if (this.session === 'tutorial') {
+      this.sessionMessage = won ? text('TutorialSuccessETC', 'That concludes the tutorial!')
+        : text('TutorialFailureETC', 'The tutorial was not completed!');
+    }
+    this.renderer.sessionMessage = this.sessionMessage;
+    if (this.audio) {
+      if (won) this.audio.playVictoryMusic();
+      else this.audio.playDefeatMusic();
+    }
+    if (this.session) this.saveStore.deleteSavedWorld(this.session);
+  }
+
+  loadUI(onProgress) { return this.ui.load(onProgress); }
+
+  setState(next) {
+    if (STATES.indexOf(next) < 0) throw new Error('unknown game state: ' + next);
+    if (this.state === 'playing' && next !== 'playing') {
+      this.renderer.selected.clear();
+      this.renderer.buildMode = null;
+      // SessionMode.saveWorld(): only updates an existing save slot.
+      if (this.saveStore.hasSavedWorld(this.session)) this.saveStore.saveWorld(this.world, this.mapName, this.session);
+    }
+    if (next === 'playing') {
+      this.renderer.buildMode = null;
+      this.dragStart = null;
+      this.dragMoved = false;
+      this.acc = 0;
+      this.renderer.selected.clear();
+      // GameScreen Loading -> Default: background map init is complete.
+      this.notifyTutorial('InitComplete');
+    }
+    if (next === 'load' && this.screens.load.refreshSlots) this.screens.load.refreshSlots();
+    if (next === 'lobby' && this.screens.lobby.refresh) this.screens.lobby.refresh();
+    this.hud.menuOpen = false;
+    this.hud.confirm = null;
+    this.hud.scoreOpen = false;
+    this.state = next;
+    for (const key of Object.keys(this.screens)) this.screens[key].resetButtons();
+  }
+
+  handleUIAction(action) {
+    if (!action) return;
+    if (STATES.indexOf(action) >= 0) this.setState(action);
+  }
+
+  zoomTo(level) {
+    const z = level >= 0.75 ? 1 : 0.5;
+    this.hud.zoom = z;
+    this.renderer.scale = 128 * z; // Java cameraZoom 0.5 / 1.0 on a 128px tile
+    this.notifyTutorial('MoveMap');
+    return z;
+  }
+
+  zoom(delta) { return this.zoomTo(delta > 0 ? 1 : 0.5); }
+
+  // HUD listener equivalents (GameScreen.handleInput + the *Listener classes).
+  handleHudAction(a) {
+    if (!a) return false;
+    if (this.audio) this.audio.playClick();
+    const w = this.world, r = this.renderer, hud = this.hud;
+    const ids = [...r.selected];
+    const cmd = (frame) => w.applyCommand({ playerId: HUMAN_ID, ...frame });
+    switch (a.type) {
+      case 'menu': hud.menuOpen = true; return true;
+      case 'resume': hud.menuOpen = false; return true;
+      case 'restartConfirm': hud.menuOpen = false; hud.confirm = 'restart'; return true;
+      case 'quitConfirm': hud.menuOpen = false; hud.confirm = 'quit'; return true;
+      case 'cancel': hud.confirm = null; return true;
+      case 'sfxDown': this.adjustVolume('sfxVolume', -0.1); return true;
+      case 'sfxUp': this.adjustVolume('sfxVolume', 0.1); return true;
+      case 'musicDown': this.adjustVolume('musicVolume', -0.1); return true;
+      case 'musicUp': this.adjustVolume('musicVolume', 0.1); return true;
+      case 'restart':
+        hud.confirm = null;
+        return this.startSession(this.session || 'skirmish', this.mapName);
+      case 'quit': hud.confirm = null; this.setState('menu'); return true;
+      case 'score': hud.scoreOpen = true; return true;
+      case 'closeScore': hud.scoreOpen = false; return true;
+      case 'briefingAccept':
+        hud.briefingOpen = false;
+        this.notifyTutorial('InitComplete');
+        return true;
+      case 'closePanel':
+        r.selected.clear(); r.orderMode = null;
+        hud.groupExpanded = false; hud.selectedGroup = -1;
+        return true;
+      case 'tutorialNext': return this.notifyTutorial();
+      case 'minimapCollapse': hud.minimapExpanded = false; hud.minimapVisible = false; return true;
+      case 'minimapExpand': hud.minimapExpanded = true; hud.minimapVisible = true; return true;
+      case 'zoom': this.zoomTo(a.level); return true;
+      case 'minimap':
+        r.cameraX = a.x; r.cameraY = a.y; this.notifyTutorial('MoveMap'); return true;
+      case 'groupToggle':
+        r.selected.clear();
+        hud.groupExpanded = !hud.groupExpanded;
+        hud.selectedGroup = -1;
+        return true;
+      case 'groupSelect': {
+        const i = a.index;
+        if (hud.selectedGroup === i && hud.groups[i].length > 0) {
+          let sx = 0, sy = 0, n = 0;
+          for (const id of hud.groups[i]) {
+            const u = w.unitById(id);
+            if (u) { sx += u.x; sy += u.y; n++; }
+          }
+          if (n) { r.cameraX = sx / n; r.cameraY = sy / n; }
+          return true;
+        }
+        if (ids.length > 0 && hud.groups[i].length === 0) {
+          const movers = ids.filter(id => {
+            const u = w.unitById(id);
+            return u && UNIT_TYPES[u.typeId].speed > 0;
+          });
+          if (movers.length) cmd({ type: 'FormSquadCommand', unitIds: movers });
+          hud.assignGroup(i);
+          return true;
+        }
+        hud.selectGroup(i);
+        return true;
+      }
+      case 'build':
+        cmd({ type: 'BuildUnitCommand', unitId: a.baseId, unitTypeId: a.typeId });
+        this.notifyTutorial('BuildGround');
+        this.notifyTutorial('ClosePanel');
+        return true;
+      case 'slot':
+        if (a.unitId != null) {
+          r.selected.clear(); r.selected.add(a.unitId);
+          this.notifyTutorial('SelectGround');
+          this.notifyTutorial('ClosePanel');
+        } else if (a.baseId != null) {
+          cmd({ type: 'CancelBuildCommand', unitId: a.baseId });
+        }
+        return true;
+      case 'unitOrder': {
+        const u = ids.length === 1 ? w.unitById(ids[0]) : null;
+        if (a.code === 0 || a.code === 1) { r.orderMode = a.code === 1 ? 'patrol' : 'attack'; return true; }
+        if (a.code === 2) { if (u) cmd({ type: 'RepairCommand', unitId: u.id }); return true; }
+        if (a.code === 3) {
+          if (u && u.hostedIn !== null) cmd({ type: 'ToggleHostedAutoCommand', unitId: u.id });
+          else if (u) cmd({ type: 'SetAutoCommand', unitId: u.id });
+          return true;
+        }
+        if (a.code === 4) { if (u) cmd({ type: 'StopCommand', unitId: u.id }); return true; }
+        return false;
+      }
+      case 'squadOrder':
+        if (a.code === 0) { r.orderMode = 'attack'; return true; }
+        if (a.code === 1) cmd({ type: 'FormSquadCommand', unitIds: ids });
+        else if (a.code === 2) cmd({ type: 'RepairUnitsCommand', unitIds: ids });
+        else if (a.code === 3) cmd({ type: 'StopUnitsCommand', unitIds: ids });
+        return true;
+      case 'auto':
+        // BuildPanelListener: toggleHostedAuto(unit); squad: toggleHostedAutoUnits.
+        if (hud.panel === 'squad') cmd({ type: 'ToggleHostedAutoGroupCommand', unitIds: ids });
+        else if (ids.length === 1) cmd({ type: 'ToggleHostedAutoCommand', unitId: ids[0] });
+        return true;
+      case 'deploy': {
+        // SelectionPanelBase 10000: select all non-general sub-units -> Attack.
+        const host = ids.length === 1 ? w.unitById(ids[0]) : null;
+        if (host) {
+          r.selected.clear();
+          for (const sid of host.subUnits || []) {
+            const sub = w.unitById(sid);
+            if (sub && !UNIT_TYPES[sub.typeId].isGeneral) r.selected.add(sid);
+          }
+          r.orderMode = 'attack';
+          hud.groupExpanded = false;
+        }
+        return true;
+      }
+      case 'rally': r.orderMode = 'rally'; return true;
+      case 'ungroup': cmd({ type: 'LeaveSquadUnitsCommand', unitIds: ids }); return true;
+      case 'chatToggle':
+        hud.chat.minimized = !hud.chat.minimized;
+        if (!hud.chat.minimized) hud.chat.unread = 0;
+        return true;
+      case 'chatSend': return this.sendChat();
+      default: return false;
+    }
+  }
+
+  sendChat() {
+    const c = this.hud.chat;
+    const text = String(c.input || '').trim();
+    if (!text) return false;
+    const net = this.net;
+    const ok = net && typeof net.sendChat === 'function' && net.sendChat(text);
+    if (ok) {
+      c.input = '';
+      c.feedback = '';
+    } else {
+      c.feedback = 'Not sent (offline)';
+      c.feedbackUntil = Date.now() + 1800;
+    }
+    return !!ok;
+  }
+
+  // WeChat keyboard for ChatHud's text field (platform-equivalent input).
+  openChatInput() {
+    const c = this.hud.chat;
+    if (typeof wx !== 'undefined' && wx.showKeyboard && wx.onKeyboardInput) {
+      wx.showKeyboard({ defaultValue: c.input || '', maxLength: 120, multiple: false, confirmHold: false });
+      wx.onKeyboardInput((res) => { c.input = res.value || ''; });
+      wx.onKeyboardConfirm(() => { this.sendChat(); wx.hideKeyboard({}); });
+      if (this.net && typeof this.net.notifyTyping === 'function') this.net.notifyTyping();
+      return true;
+    }
+    if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+      const v = window.prompt('Chat', c.input || '');
+      if (v !== null) { c.input = v; return this.sendChat(); }
+    }
+    return false;
+  }
+
+  selectAllMilitary() {
+    this.renderer.selected.clear();
+    for (const u of this.world.units) {
+      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && UNIT_TYPES[u.typeId].speed > 0) {
+        this.renderer.selected.add(u.id);
+      }
+    }
+  }
+
+  start(now) {
+    this.running = true;
+    this.lastTime = null; // set on first frame to avoid epoch-vs-RAF clock mismatch
+    this.lastFrameMs = null;
+    const loop = (t) => {
+      if (!this.running) return;
+      if (this.lastTime === null) this.lastTime = t;
+      if (this.lastFrameMs === null) this.lastFrameMs = t;
+      let dt = (t - this.lastTime) / 1000;
+      const frameMs = t - this.lastFrameMs;
+      this.lastTime = t;
+      this.lastFrameMs = t;
+      if (dt < 0) dt = 0;
+      if (dt > 0.25) dt = 0.25; // clamp big pauses
+      if (this.state === 'playing') {
+        if (this.sessionMode === 'multiplayer' && this.net) {
+          // GameClient.update(): SYNC batches drive the fixed 33ms steps.
+          this.net.update(Date.now());
+        } else {
+          this.acc += dt * this.settings.worldSpeed;
+          let steps = 0;
+          while (this.acc >= DT && steps < 8) {
+            this.world.step();
+            for (const a of this.ai) a.update();
+            this.acc -= DT;
+            steps++;
+          }
+          if (this.world.gameOver && !this._sessionResolved) this.finishSession();
+        }
+        this.renderer.render(this.world);
+      } else {
+        this.acc = 0;
+        this.drawScreen(frameMs, t);
+      }
+      if (this.audio) {
+        this.audio.updateMusic();
+        // Income is paid once every 80 game seconds (WorldSimulator).
+        const cycle = Math.floor(this.world.time / 80);
+        if (this.state === 'playing' && cycle !== this._lastIncomeCycle) {
+          if (this._lastIncomeCycle !== undefined) {
+            this.audio.onEvent('onGameTick', null, null, {
+              renderDetails: this.settings.renderDetails,
+              incomePerBuilding: (this.world.player(HUMAN_ID) || {}).income || 0,
+              hasBuilding: this.world.units.some(u => u.owner === HUMAN_ID && UNIT_TYPES[u.typeId].building),
+            });
+          }
+          this._lastIncomeCycle = cycle;
+        }
+      }
+      this._raf(loop);
+    };
+    this._raf(loop);
+  }
+
+  drawScreen(deltaMs, now) {
+    const ui = this.ui;
+    ui.begin();
+    const screen = this.screens[this.state];
+    if (screen) screen.draw(deltaMs);
+    else ui.text('Desert Stormfront', 40, ui.h / 2, { color: '#e2e8f0' });
+    ui.drawToast(now);
+  }
+
+  stop() { this.running = false; }
+
+  // ---- pointer input ----
+  pointerDown(sx, sy) {
+    if (this.state !== 'playing') {
+      const screen = this.screens[this.state];
+      if (screen) {
+        const p = this.uiPoint(sx, sy);
+        screen.pointerDown(p[0], p[1]);
+      }
+      return;
+    }
+    this.dragStart = [sx, sy];
+    this.dragMoved = false;
+    const hit = this.hud.hit(sx, sy);
+    this._hudPress = hit || null;
+    if (hit) this.hud.pressed = { comp: hit.comp, data: hit.data };
+  }
+
+  pointerMove(sx, sy) {
+    if (this.state !== 'playing') {
+      const screen = this.screens[this.state];
+      if (screen) {
+        const p = this.uiPoint(sx, sy);
+        screen.pointerMove(p[0], p[1]);
+      }
+      return;
+    }
+    if (this._hudPress) return; // HUD button press never pans the map
+    if (!this.dragStart) return;
+    const dx = sx - this.dragStart[0];
+    const dy = sy - this.dragStart[1];
+    if (Math.abs(dx) + Math.abs(dy) > 8) this.dragMoved = true;
+    if (this.dragMoved) {
+      // pan camera: convert screen delta to world delta
+      const [wx0, wy0] = this.renderer.screenToWorld(this.dragStart[0], this.dragStart[1]);
+      const [wx1, wy1] = this.renderer.screenToWorld(sx, sy);
+      this.renderer.cameraX -= (wx1 - wx0);
+      this.renderer.cameraY -= (wy1 - wy0);
+      this.dragStart = [sx, sy];
+      this.notifyTutorial('MoveMap');
+    }
+  }
+
+  pointerUp(sx, sy) {
+    if (this.state !== 'playing') {
+      const screen = this.screens[this.state];
+      if (screen) {
+        const p = this.uiPoint(sx, sy);
+        this.handleUIAction(screen.pointerUp(p[0], p[1]));
+      }
+      return;
+    }
+    const pressed = this._hudPress;
+    this._hudPress = null;
+    this.hud.pressed = null;
+    if (this.dragMoved) { this.dragStart = null; return; }
+    this.dragStart = null;
+    if (pressed) {
+      const hit = this.hud.hit(sx, sy);
+      if (hit && hit.comp === pressed.comp && hit.data === pressed.data) {
+        this.handleHudAction(this.hud.action(hit, this.world));
+      }
+      return;
+    }
+
+    // MinimapPanel click -> recenter camera (before the HUD occlusion check).
+    const mm = this.hud.hitMinimap(sx, sy, this.world);
+    if (mm) { this.handleHudAction({ type: 'minimap', ...mm }); return; }
+    // ChatHud input field (WeChat keyboard / H5 prompt).
+    if (this.hud.hitChatInput(sx, sy)) { this.openChatInput(); return; }
+    // GameScreen.isPointOnHud(): world must not react under HUD widgets.
+    if (this.hud.isPointOnHud(sx, sy)) return;
+
+    // Legacy Renderer-only widgets (when Game is driven without the HUD tree).
+    if (this.tutorial && this.tutorial.isWaitingForConfirmation()
+        && this.renderer.hitTutorialNext(sx, sy)) {
+      this.notifyTutorial();
+      return;
+    }
+    const btn = this.renderer.hitBuildButton(sx, sy);
+    if (btn) {
+      this.renderer.buildMode = { buildingId: btn.selBaseId, typeId: btn.typeId };
+      this.notifyTutorial('BuildGround');
+      return;
+    }
+
+    const [wx, wy] = this.renderer.screenToWorld(sx, sy);
+
+    // UnitPanelListener / MultiSelectPanelListener pending order modes.
+    if (this.renderer.orderMode) {
+      const mode = this.renderer.orderMode;
+      this.renderer.orderMode = null;
+      const ids = [...this.renderer.selected];
+      const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
+      let picked = null, bd = 1.2;
+      for (const u of this.world.units) {
+        if (this.world.isDestroyed(u)) continue;
+        const d = Math.hypot(u.x - wx, u.y - wy);
+        if (d < bd) { bd = d; picked = u; }
+      }
+      if (mode === 'rally') {
+        if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
+        else if (ids.length === 1) emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
+        this.notifyTutorial('MoveGroundToEnemyFixed');
+        return;
+      }
+      if (picked && picked.owner !== HUMAN_ID) {
+        if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
+        else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
+      } else if (ids.length === 1) {
+        emit(mode === 'patrol' ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
+          : { type: 'AttackGroundCommand', unitId: ids[0], targetX: wx, targetY: wy });
+      } else if (ids.length > 1) {
+        emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
+      }
+      this.notifyTutorial('MoveGroundToEnemyFixed');
+      return;
+    }
+
+    // if in build mode: queue unit at the selected base and clear build mode
+    if (this.renderer.buildMode) {
+      const bm = this.renderer.buildMode;
+      this.world.applyCommand({
+        type: 'BuildUnitCommand', playerId: HUMAN_ID,
+        unitId: bm.buildingId, unitTypeId: bm.typeId,
+      });
+      this.renderer.buildMode = null;
+      this.notifyTutorial('BuildGround');
+      this.notifyTutorial('ClosePanel');
+      return;
+    }
+
+    // pick any unit near click: own units select, enemy units are attack targets
+    let picked = null, bd = 1.2;
+    for (const u of this.world.units) {
+      if (this.world.isDestroyed(u)) continue;
+      const d = Math.hypot(u.x - wx, u.y - wy);
+      if (d < bd) { bd = d; picked = u; }
+    }
+    if (picked && picked.owner === HUMAN_ID) {
+      // shift not available on touch: single tap selects the unit
+      this.renderer.selected.clear();
+      this.renderer.selected.add(picked.id);
+      this.notifyTutorial('SelectGround');
+      this.notifyTutorial('SelectGroundInMobileHost');
+      this.notifyTutorial('ClosePanel');
+      return;
+    }
+
+    const ids = [...this.renderer.selected];
+    if (picked && picked.owner !== HUMAN_ID && ids.length > 0) {
+      const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
+      const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
+      if (ids.length === 1) frame.unitId = ids[0];
+      else frame.unitIds = ids;
+      this.world.applyCommand(frame);
+      this.notifyTutorial('MoveGroundToEnemyFixed');
+      this.notifyTutorial('MoveGroundToMobileHost');
+      this.notifyTutorial('MoveMobileHost');
+      return;
+    }
+
+    // command selected units to move to the clicked ground
+    this.notifyTutorial('MoveGroundToEnemyFixed');
+    this.notifyTutorial('MoveGroundToMobileHost');
+    this.notifyTutorial('MoveMobileHost');
+    if (ids.length === 1) {
+      this.world.applyCommand({
+        type: 'MoveToCommand', playerId: HUMAN_ID,
+        unitId: ids[0], targetX: wx, targetY: wy,
+      });
+    } else if (ids.length > 1) {
+      this.world.applyCommand({
+        type: 'MoveFormationCommand', playerId: HUMAN_ID,
+        unitIds: ids, targetX: wx, targetY: wy,
+      });
+    }
+    // Tapping empty ground must not pre-select the army: the left panel is
+    // shown only after the player taps a unit/building.
+  }
+
+  // ---- WeChat multi-touch (wx.onTouch*) ----
+  touchList(list) {
+    const m = new Map();
+    (list || []).forEach((t, i) => {
+      const id = t.identifier === undefined ? `p${i}` : t.identifier;
+      m.set(id, { x: t.clientX, y: t.clientY });
+    });
+    return m;
+  }
+
+  pinchDistance(map) {
+    const p = [...map.values()].slice(0, 2);
+    return p.length === 2 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0;
+  }
+
+  touchStart(list) {
+    this._touches = this.touchList(list);
+    if (this._touches.size >= 2) {
+      this._pinch = { dist: this.pinchDistance(this._touches), zoom: this.hud.zoom };
+      this._hudPress = null; this.hud.pressed = null; this.dragStart = null;
+      return;
+    }
+    const p = [...this._touches.values()][0];
+    if (p) this.pointerDown(p.x, p.y);
+  }
+
+  touchMove(list) {
+    this._touches = this.touchList(list);
+    if (this._touches.size >= 2 && this._pinch) {
+      const d = this.pinchDistance(this._touches);
+      const ratio = d / Math.max(1, this._pinch.dist);
+      // Java cameraZoom only has 0.5 / 1.0; pinch crosses the 0.75 threshold.
+      if (ratio >= 1.25) this.zoomTo(1);
+      else if (ratio <= 0.8) this.zoomTo(0.5);
+      return;
+    }
+    const p = [...this._touches.values()][0];
+    if (p) this.pointerMove(p.x, p.y);
+  }
+
+  touchEnd(list, changed) {
+    const before = this._touches.size;
+    this._touches = this.touchList(list);
+    if (before >= 2) {
+      this._pinch = null;
+      const p = [...this._touches.values()][0];
+      if (p) { this.dragStart = [p.x, p.y]; this.dragMoved = false; }
+      return;
+    }
+    const p = (changed && changed[0]) || [...this._touches.values()][0];
+    if (p) this.pointerUp(p.clientX !== undefined ? p.clientX : p.x, p.clientY !== undefined ? p.clientY : p.y);
+    this._touches = this.touchList(list);
+  }
+}
+
+module.exports = { Game, STATES };

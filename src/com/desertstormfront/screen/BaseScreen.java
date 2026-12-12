@@ -8,6 +8,8 @@ import com.badlogic.gdx.Gdx;
 import com.desertstormfront.app.GameApplication;
 import com.desertstormfront.config.GameConfig;
 import com.desertstormfront.config.TouchDeviceFlags;
+import com.desertstormfront.net.transport.LocalGameServer;
+import com.desertstormfront.net.transport.ServerLocator;
 import com.desertstormfront.screen.ScreenInputProcessor;
 import com.desertstormfront.ui.BatchRenderer;
 import com.desertstormfront.ui.GlTexture;
@@ -144,6 +146,41 @@ public abstract class BaseScreen {
 
     public PortMappingCallback getPortMappingCallback() {
         return this.application.getPortMappingCallback();
+    }
+
+    /**
+     * 当前聚焦的文本输入框。
+     *
+     * 菜单层的键盘通路此前完全缺失 (ScreenInputProcessor 的 key* 一律 return false),
+     * 文本输入框无法接收字符。ScreenInputProcessor 现在把 keyDown/keyTyped 转给这里,
+     * 由本字段决定是否消费: 有聚焦输入框就消费, 没有就放行 (维持原行为)。
+     */
+    private com.desertstormfront.ui.TextField focusedTextField;
+
+    public com.desertstormfront.ui.TextField getFocusedTextField() {
+        return this.focusedTextField;
+    }
+
+    public void setFocusedTextField(com.desertstormfront.ui.TextField field) {
+        this.focusedTextField = field;
+    }
+
+    /** 由 ScreenInputProcessor 调用; 返回 true 表示事件已被输入框消费。 */
+    public boolean keyTyped(char c) {
+        return this.focusedTextField != null && this.focusedTextField.typeChar(c);
+    }
+
+    /** 由 ScreenInputProcessor 调用; 回车/退格等交给输入框处理。 */
+    public boolean keyDown(int key) {
+        return this.focusedTextField != null && this.focusedTextField.onKey(key);
+    }
+    public ServerLocator getServerLocator() {
+        return this.application.getServerLocator();
+    }
+
+    /** 自建房启动器; 手机端为 null (不支持后台常驻进程)。 */
+    public LocalGameServer getLocalGameServer() {
+        return this.application.getLocalGameServer();
     }
 
     public final void openUrl(String string) {

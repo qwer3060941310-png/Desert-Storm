@@ -8,9 +8,11 @@ import com.desertstormfront.audio.MusicPlaylist;
 import com.desertstormfront.config.GameConfig;
 import com.desertstormfront.config.TouchDeviceFlags;
 import com.desertstormfront.config.UserConfig;
+import com.desertstormfront.ui.TextField;
 import com.desertstormfront.screen.BaseMenuScreen;
 import com.desertstormfront.screen.BaseScreen;
 import com.desertstormfront.screen.MainMenuScreen;
+import com.desertstormfront.ui.ActionListener;
 import com.desertstormfront.ui.Checkbox;
 import com.desertstormfront.ui.Container;
 import com.desertstormfront.ui.KeyCode;
@@ -42,6 +44,8 @@ extends BaseMenuScreen {
     private ListBox musicVolumeList;
     private ListBox unitSpeedList;
     private ListBox portList;
+    /** 多人直连地址输入框 (回车提交到 UserConfig)。 */
+    private TextField hostField;
     private ListBox scrollSpeedList;
     private ListBox stopKeyList;
     private ListBox repairKeyList;
@@ -132,6 +136,37 @@ extends BaseMenuScreen {
             n2 = 0;
         }
         this.portList.setSelectedIndex(n2);
+        i2 += 60;
+        // 多人直连地址: 留空则仍走中央匹配列表, 填了则优先直连该地址 (自建房/局域网对局)。
+        this.contentContainer.addChild(this.createLabel(5, i2 + 15,
+                Messages.get("DirectServerAddress[i18n]: Direct Server Address:")));
+        this.hostField = new TextField();
+        this.hostField.setPlaceholder(Messages.get("DirectServerAddressHint[i18n]: host or host:port (empty = use match list)"));
+        this.hostField.setText(UserConfig.getMultiplayerHost());
+        this.hostField.setX(5);
+        this.hostField.setY(i2 + 40);
+        this.contentContainer.addChild(this.hostField);
+        this.hostField.setFocusListener(new TextField.FocusListener() {
+            @Override
+            public void onFocusChanged(boolean focused) {
+                OptionsScreen.this.setFocusedTextField(focused ? OptionsScreen.this.hostField : null);
+            }
+        });
+        // 回车提交; 提交后失焦, 避免打字时误触其他控件
+        this.hostField.setCommitListener(new ActionListener() {
+            @Override
+            public void onAction(Widget widget) {
+                OptionsScreen.this.commitHostField();
+            }
+        });
+        i2 += 60;
+        // 自建房是否要求入场令牌。默认关闭: 目前没有登录门, 强制要求令牌会让同局
+        // 第二个玩家拿不到令牌而无法进场。
+        Checkbox tokenCheckbox = this.createCheckbox(9, 5, i2);
+        tokenCheckbox.setChecked(UserConfig.isMultiplayerRequireToken());
+        this.contentContainer.addChild(tokenCheckbox);
+        this.contentContainer.addChild(this.createLabel(65, i2 + 15,
+                Messages.get("RequireEntryToken[i18n]: Require Entry Token (self-hosted)")));
         i2 += 60;
         if (TouchDeviceFlags.isTouchDevice()) {
             String[] scrollLabels = new String[50];
@@ -311,13 +346,21 @@ extends BaseMenuScreen {
         container.pack();
     }
 
-    /**
-     * Dispatches a selection from any option list box. The list box id stored via
-     * {@code setData(id)} (see {@link #createListBox(int, int, int, String[])}) is the switch key;
-     * each case writes the new value back to {@link UserConfig} (or toggles a
-     * {@link TouchDeviceFlags} bit for the hot-key rows). Returning a {@link MainMenuScreen}
-     * rebuilds the caller when the language changed, otherwise the same screen is kept open.
-     */
+    /** 提交直连地址: 去掉首尾空白后写入 UserConfig (会落盘)。空串表示恢复默认。 */
+    private void commitHostField() {
+        if (this.hostField == null) {
+            return;
+        }
+        String raw = this.hostField.getText().trim();
+        if (UserConfig.getMultiplayerHost().equals(raw)) {
+            return;
+        }
+        UserConfig.setMultiplayerHost(raw);
+        this.hostField.setText(raw);
+        this.hostField.setFocused(false);
+        this.setFocusedTextField(null);
+    }
+
     @Override
     protected BaseScreen handleWidgetAction(Widget widget) {
         int i2 = (Integer)widget.getData();
@@ -424,7 +467,9 @@ extends BaseMenuScreen {
                 UserConfig.setDisplayAi(!UserConfig.isDisplayAi());
                 return null;
             }
+
         }
+
         OsfLog.error("Action not implemented: " + i2);
         return null;
     }

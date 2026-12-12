@@ -21,5 +21,32 @@ public final class UnitSpriteTable {
     public UnitSpriteAnimation getAnimation(Unit unit) {
         return (UnitSpriteAnimation)this.tables[unit.getUnitType().getId()].get(unit.getDirection().getIndex());
     }
+
+    /*
+     * Sheet names declared by the unit blocks that use their own texture instead of the shared
+     * unit atlas (see UnitSpriteAnimation.getSheet). GameScreen loads one GlTexture per name.
+     */
+    public java.util.Set getSheetNames() {
+        java.util.Set set = new java.util.HashSet();
+        if (this.tables == null) {
+            return set;
+        }
+        int i1 = 0;
+        while (i1 < this.tables.length) {
+            List list = this.tables[i1];
+            if (list != null) {
+                int i2 = 0;
+                while (i2 < list.size()) {
+                    UnitSpriteAnimation unitSpriteAnimation = (UnitSpriteAnimation)list.get(i2);
+                    if (unitSpriteAnimation != null && unitSpriteAnimation.getSheet() != null) {
+                        set.add(unitSpriteAnimation.getSheet());
+                    }
+                    ++i2;
+                }
+            }
+            ++i1;
+        }
+        return set;
+    }
 }
 
