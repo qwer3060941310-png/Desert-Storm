@@ -903,7 +903,7 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(远程)')
+            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(静音)')
               : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,

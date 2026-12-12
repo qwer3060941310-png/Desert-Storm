@@ -114,6 +114,54 @@ assert.ok(/^audio_ok/.test(last()));
 audio.onEvent('victory', null, null, ctx);
 assert.deepStrictEqual(audio.played.slice(-2).map(p => p.file), OUTCOME.victory);
 
+// --- No audioBase: silent cues, no InnerAudioContext / readFile attempts ---
+// WeChat logs "readFile:fail <file> not found" when src is a bare filename.
+const silentCreated = [];
+const silent = new GameAudio({
+  settings: { musicVolume: 0.7, sfxVolume: 0.5 },
+  audioFactory: (url) => { silentCreated.push(url); return fakeAudio(); },
+});
+assert.strictEqual(silent.base, '');
+silent.playClick();
+silent.onEvent('onDestroy', { owner: 0, typeId: 2 }, null, ctx);
+assert.deepStrictEqual(silentCreated, [], 'no audio context without an audioBase');
+assert.strictEqual(silent.clips.get(SFX.click).audio, null);
+assert.deepStrictEqual(silent.played.map(p => p.file), [SFX.click, SFX.explosion, SFX.unitLost],
+  'event->cue mapping is preserved while silent');
+const silentMusic = silent.playMusic();
+assert.strictEqual(silent.updateMusic(), silentMusic, 'silent music does not spin the playlist');
+
+// --- Changing the audio source rebuilds cached clips ---
+const beforeSwitch = created.length;
+audio.setBase('https://audio.example/other');
+assert.strictEqual(audio.clips.size, 0, 'cached contexts are dropped with the old base');
+audio.setBase('https://audio.example/other');
+assert.strictEqual(audio.clips.size, 0, 'setting the same base is a no-op');
+audio.playClick();
+assert.strictEqual(created[created.length - 1], 'https://audio.example/other/audio_click.wav');
+assert.ok(created.length > beforeSwitch);
+audio.setBase('');
+audio.playClick();
+assert.strictEqual(created.length, beforeSwitch + 1, 'clearing the base goes silent again');
+
+// --- A missing/unreachable clip fails once instead of on every cue ---
+const brokenCalls = [];
+const broken = new GameAudio({
+  settings: { sfxVolume: 0.5 }, base: 'https://bad.example/audio',
+  audioFactory: () => {
+    let onErr = null;
+    const a = fakeAudio();
+    a.onError = (h) => { onErr = h; };
+    a.destroy = () => { brokenCalls.push('destroy'); };
+    a.play = () => { brokenCalls.push('play'); if (onErr) onErr({ errMsg: 'readFile:fail' }); };
+    return a;
+  },
+});
+broken.playClick();
+broken.playClick();
+assert.strictEqual(brokenCalls.filter(c => c === 'play').length, 1, 'broken clip is played only once');
+assert.strictEqual(broken.clips.get(SFX.click).audio, null);
+
 // --- UserConfig persistence and dependent subsystems ---
 const store = memoryStorage();
 const g = new Game(canvas, () => {}, null, store);
@@ -298,6 +346,7 @@ async function wxBoot() {
   const touches = {};
   let subpkgLoads = 0;
   let rafCalls = 0;
+  let audioContexts = 0;
   const fsReads = [];
   const wxStub = {
     createCanvas: () => ({ width: 1280, height: 720, getContext: () => wxCtx }),
@@ -335,7 +384,10 @@ async function wxBoot() {
     onTouchCancel: (h) => { touches.cancel = h; },
     requestAnimationFrame: () => { rafCalls++; return 0; },
     getMenuButtonBoundingClientRect: () => ({ left: 1180, right: 1270, top: 8, bottom: 40 }),
-    createInnerAudioContext: () => ({ src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} }),
+    createInnerAudioContext: () => {
+      audioContexts++;
+      return { src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} };
+    },
     showKeyboard() {}, hideKeyboard() {}, onKeyboardInput() {}, onKeyboardConfirm() {},
   };
   const win = { innerWidth: 1280, innerHeight: 720, addEventListener() {} };
@@ -370,6 +422,9 @@ async function wxBoot() {
       'settings must persist through wx storage');
     g.touchStart([{ identifier: 0, clientX: 20, clientY: 20 }]);
     g.touchEnd([], [{ identifier: 0, clientX: 20, clientY: 20 }]);
+    g.audio.playClick();
+    assert.strictEqual(g.settings.audioBase, '');
+    assert.strictEqual(audioContexts, 0, 'wx boot must not read unpackaged audio files');
   } finally {
     delete global.wx;
     delete global.window;

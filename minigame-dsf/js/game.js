@@ -98,7 +98,7 @@ class Game {
   setSetting(key, value) {
     this.settings[key] = value;
     if (this.audio) {
-      this.audio.base = this.settings.audioBase;
+      this.audio.setBase(this.settings.audioBase);
       this.audio.setVolumes(this.settings);
     }
     this.hud.showAI = this.settings.showAI;

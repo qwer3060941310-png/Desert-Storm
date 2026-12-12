@@ -5158,7 +5158,7 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(远程)')
+            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(静音)')
               : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,
@@ -5430,7 +5430,7 @@ class Game {
   setSetting(key, value) {
     this.settings[key] = value;
     if (this.audio) {
-      this.audio.base = this.settings.audioBase;
+      this.audio.setBase(this.settings.audioBase);
       this.audio.setVolumes(this.settings);
     }
     this.hud.showAI = this.settings.showAI;
@@ -8592,15 +8592,42 @@ class GameAudio {
   }
 
   // AudioClip.play(): one reusable context per clip, volume from UserConfig.
+  // With no audioBase the clips are not in the code package; handing a bare
+  // filename to InnerAudioContext makes WeChat log "readFile:fail <file> not
+  // found" on every cue, so stay silent while keeping the event mapping.
   clip(file, music) {
     if (this.clips.has(file)) return this.clips.get(file);
-    const a = this.audioFactory(this.url(file));
+    const src = this.base ? this.url(file) : null;
+    let a = null;
+    if (src) {
+      try { a = this.audioFactory(src); } catch (e) { a = null; }
+    }
     const entry = { file, audio: a };
     if (a) {
       try { a.volume = music ? (this.settings.musicVolume || 0) : (this.settings.sfxVolume || 0); } catch (e) { /* ignore */ }
+      // A missing or unreachable clip must fail once, not on every cue.
+      if (typeof a.onError === 'function') {
+        try { a.onError(() => { entry.audio = null; if (a.destroy) a.destroy(); }); } catch (e) { /* ignore */ }
+      }
     }
     this.clips.set(file, entry);
     return entry;
+  }
+
+  // Changing the audio source invalidates every cached context (its src is
+  // fixed at creation time), so they must be destroyed and rebuilt.
+  setBase(base) {
+    const next = base || '';
+    if (next === this.base) return this.base;
+    this.base = next;
+    for (const e of this.clips.values()) {
+      if (e.audio && typeof e.audio.destroy === 'function') {
+        try { e.audio.destroy(); } catch (e) { /* ignore */ }
+      }
+    }
+    this.clips.clear();
+    this.music = null;
+    return this.base;
   }
 
   play(file, music) {
@@ -8695,7 +8722,8 @@ class GameAudio {
     if (!this.musicPlaying) return null;
     const m = this.music;
     if (!m) return this.playMusic();
-    if (m.audio && m.audio.ended === false && m.audio.currentTime > 0) return m.file;
+    if (!m.audio) return m.file; // silent or unavailable clip: nothing to advance
+    if (m.audio.ended === false && m.audio.currentTime > 0) return m.file;
     this.musicIndex = (this.musicIndex + 1) % this.playlist.length;
     this.music = null;
     return this.playMusic();
