@@ -3119,12 +3119,13 @@ class Renderer {
       this._layerCtx = canvas ? canvas.getContext('2d') : null;
     }
     if (!this._layerCtx) return null;
-    const w = Math.max(1, Math.round(this.viewW));
-    const h = Math.max(1, Math.round(this.viewH));
+    const s = this.renderScale;
+    const w = Math.max(1, Math.round(this.viewW * s));
+    const h = Math.max(1, Math.round(this.viewH * s));
     if (this._layerCanvas.width !== w) this._layerCanvas.width = w;
     if (this._layerCanvas.height !== h) this._layerCanvas.height = h;
-    this._layerCtx.setTransform(1, 0, 0, 1, 0, 0);
-    this._layerCtx.clearRect(0, 0, w, h);
+    this._layerCtx.setTransform(s, 0, 0, s, 0, 0);
+    this._layerCtx.clearRect(0, 0, this.viewW, this.viewH);
     this._layerCtx.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in this._layerCtx) this._layerCtx.imageSmoothingQuality = 'high';
     return this._layerCtx;
@@ -3163,10 +3164,16 @@ class Renderer {
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
 
+    const blitLayer = () => {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this._layerCanvas, 0, 0);
+      ctx.restore();
+    };
     const layerCtx = this.getLayerCanvas();
     if (layerCtx) {
-      this.drawTerrain(world, layerCtx, 1);
-      ctx.drawImage(this._layerCanvas, 0, 0, W, H);
+      this.drawTerrain(world, layerCtx, s);
+      blitLayer();
     } else {
       this.drawTerrain(world);
     }
@@ -3181,8 +3188,8 @@ class Renderer {
     // would paint the terrain over the sites that were just drawn.
     const fogCtx = this.getLayerCanvas();
     if (fogCtx) {
-      this.drawFog(world, fogCtx, 1);
-      ctx.drawImage(this._layerCanvas, 0, 0, W, H);
+      this.drawFog(world, fogCtx, s);
+      blitLayer();
     } else {
       this.drawFog(world);
     }
@@ -3250,6 +3257,10 @@ class Renderer {
     const s = this.scale;
     const tw = s;       // tile image width  (128 at scale 128)
     const th = s / 2;   // tile image height (64 at scale 128)
+    // One device pixel of extra width/height makes the anti-aliased diamond
+    // edges overlap instead of leaving a crack at 0.5x zoom. Growing only the
+    // far side keeps the tile origin on the device pixel grid.
+    const bleed = target ? 1 / grid : 0;
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
     const b = this.visibleTileBounds();
     for (let ty = b.minY; ty <= b.maxY; ty++) {
@@ -3263,7 +3274,8 @@ class Renderer {
         const mask = g.cornerMask(tx, ty);
         if (this.useSprites) {
           const uv = this.tileUv(mask, tx, ty, g, world);
-          ctx.drawImage(tiles, uv.u, uv.v, uv.w, uv.h, dx, dy, tw, th);
+          ctx.drawImage(tiles, uv.u, uv.v, uv.w, uv.h,
+            dx, dy, tw + bleed, th + bleed);
         } else {
           // mask 0 = all land (sand), mask 15 = all water (deep-water teal).
           const fill = mask === 0 ? '#b89b63' : mask === 15 ? '#159291' : '#6b8f6a';
@@ -3303,6 +3315,7 @@ class Renderer {
     const grid = gridScale === undefined ? this.renderScale : gridScale;
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
     const s = this.scale, tw = s, th = s / 2;
+    const bleed = target ? 1 / grid : 0;
     const drawLayer = (isSet, vBase, fill) => {
       const b = this.visibleTileBounds();
       for (let ty = b.minY; ty <= b.maxY; ty++) {
@@ -3318,7 +3331,7 @@ class Renderer {
           if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
           if (this.useSprites && tiles) {
             ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
-              128, 64, dx, dy, tw, th);
+              128, 64, dx, dy, tw + bleed, th + bleed);
           } else {
             ctx.fillStyle = fill;
             ctx.fillRect(dx, dy, tw, th);
