@@ -270,10 +270,11 @@ class World {
 
     // periodic: 0.2s = 6 ticks
     if (this.tick % 6 === 0) this.periodicPoint2();
-    // 5s = 150 ticks: buildings heal +25
+    // 5s = 150 ticks: immobile structures heal +25 (WorldSimulator i10 branch:
+    // unit.isImmobile() == speed 0 && owner != null, i.e. base/shipyard/airfield/oilfield)
     if (this.tick % (5 * TICK_RATE) === 0) {
       for (const u of this.units) {
-        if (!this.isDestroyed(u) && UNIT_TYPES[u.typeId].building && u.owner >= 0) {
+        if (!this.isDestroyed(u) && UNIT_TYPES[u.typeId].speed === 0 && u.owner >= 0) {
           u.health = Math.min(HEALTH_SCALE, u.health + 25);
         }
       }

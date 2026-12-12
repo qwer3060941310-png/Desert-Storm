@@ -787,6 +787,9 @@ async function dprBoot() {
     assert.strictEqual(main.width, 2532, 'the backing store carries the device pixels');
     assert.strictEqual(main.height, 1170);
     assert.strictEqual(g.renderScale, 3, 'the frame is drawn in 3x');
+    assert.strictEqual(g.autoQuality, false, 'the scale chosen at load time is locked');
+    g.updateRenderQuality(200);
+    assert.strictEqual(g.renderScale, 3, 'a slow frame cannot lower the locked scale mid-game');
     assert.strictEqual(g.renderer.viewW, 844, 'the layout keeps the logical width');
     assert.strictEqual(g.renderer.viewH, 390);
     assert.strictEqual(g.ui.canvasW, 844, 'the menu keeps the logical width');

@@ -234,6 +234,12 @@ airfield.owner = 0;
 game.renderer.selected = new Set([airfield.id]);
 redraw();
 assert.ok(byCompData('panel', ACTION.AUTO), 'airfield shows the Auto menu');
+// SelectionPanelBase.actionButton (10000) exists on every non-single panel, so
+// the airfield Auto side keeps the Move/deploy menu too (as does the base/shipyard).
+const airfieldMove = byCompData('panel', ACTION.MOVE);
+assert.ok(airfieldMove, 'airfield Auto side keeps the Move/deploy side menu');
+assert.deepStrictEqual(hud.action(airfieldMove, game.world), { type: 'deploy' },
+  'airfield Move menu deploys its finished air units');
 assert.ok(!greenBar(), 'auto indicator stays dark before Auto is clicked');
 assert.strictEqual(game.handleHudAction({ type: 'auto' }), true);
 redraw();
@@ -267,6 +273,28 @@ assert.strictEqual(hud.panel, 'squad');
 assert.deepStrictEqual(hud.action(byCompData('panel', 1), game.world), { type: 'squadOrder', code: 1 });
 assert.ok(byCompData('panel', ACTION.MOVE), 'mobile SquadPanel shows Move side button');
 assert.deepStrictEqual(hud.action(byCompData('panel', ACTION.MOVE), game.world), { type: 'deploy' });
+// SquadPanel.setUnits(): the four action buttons mirror the original enable
+// rules, with at least Move/Group live for selected commandable movers.
+assert.strictEqual(byCompData('panel', 0).enabled, true, 'Move enabled with commandable units');
+assert.strictEqual(byCompData('panel', 1).enabled, true, 'Group enabled with formable units');
+assert.strictEqual(byCompData('panel', 2).enabled, false, 'Repair disabled for full-health movers');
+assert.strictEqual(byCompData('panel', 3).enabled, false, 'Stop disabled for idle movers');
+// A grouped squad reveals the Split (ungroup) side menu.
+movers[0].groupId = 0;
+redraw();
+assert.ok(byCompData('panel', ACTION.SPLIT), 'grouped squad shows Split menu');
+delete movers[0].groupId;
+// A squad of carriers switches the side menu to Auto (SelectionPanelBase).
+const squadCarriers = game.world.units.filter(u => u.owner === 0
+  && UNIT_TYPES[u.typeId].canCarryAircraft).slice(0, 2);
+if (squadCarriers.length >= 2) {
+  game.renderer.selected = new Set(squadCarriers.map(u => u.id));
+  redraw();
+  assert.strictEqual(hud.panel, 'squad', 'multiple carriers form a squad');
+  assert.ok(byCompData('panel', ACTION.AUTO), 'carrier squad shows Auto side menu');
+}
+game.renderer.selected = new Set(movers.map(u => u.id));
+redraw();
 if (extra) game.world.units = game.world.units.filter(u => u.id !== extra.id);
 
 // --- hit testing: HUD zones block the world, buttons emit actions ---

@@ -4,11 +4,14 @@
   "compileType": "game",
   "libVersion": "3.18.2",
   "setting": {
-    "es6": false,
+    "es6": true,
     "postcss": true,
     "minified": true,
-    "enhance": false,
-    "minifyWXML": true
+    "enhance": true,
+    "minifyWXML": true,
+    "swc": true,
+    "disableSWC": false,
+    "uglifyFileName": true
   },
   "description": "Desert Stormfront RTS ported to WeChat Mini Game",
   "packOptions": {

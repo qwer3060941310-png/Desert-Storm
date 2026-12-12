@@ -2080,10 +2080,11 @@ class World {
 
     // periodic: 0.2s = 6 ticks
     if (this.tick % 6 === 0) this.periodicPoint2();
-    // 5s = 150 ticks: buildings heal +25
+    // 5s = 150 ticks: immobile structures heal +25 (WorldSimulator i10 branch:
+    // unit.isImmobile() == speed 0 && owner != null, i.e. base/shipyard/airfield/oilfield)
     if (this.tick % (5 * TICK_RATE) === 0) {
       for (const u of this.units) {
-        if (!this.isDestroyed(u) && UNIT_TYPES[u.typeId].building && u.owner >= 0) {
+        if (!this.isDestroyed(u) && UNIT_TYPES[u.typeId].speed === 0 && u.owner >= 0) {
           u.health = Math.min(HEALTH_SCALE, u.health + 25);
         }
       }
@@ -3234,15 +3235,6 @@ class Renderer {
     this.drawSelectionRings(world);
     this.drawSelectionMarkers(world);
     this.drawSites(world);
-    // Re-acquire the layer: getLayerCanvas() clears it, otherwise the fog blit
-    // would paint the terrain over the sites that were just drawn.
-    const fogCtx = this.getLayerCanvas();
-    if (fogCtx) {
-      this.drawFog(world, fogCtx, s);
-      blitLayer();
-    } else {
-      this.drawFog(world);
-    }
     this.drawRallyPointFlags(world);
 
     const player = world.player(0);
@@ -3267,6 +3259,17 @@ class Renderer {
     drawLayer(Layer.Base);
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
+    // GameScreen.render() draws the fog/exploration quads (:2405/:2438) AFTER
+    // the base/upper layer queues (:2347/:2380), so buildings in explored-but-
+    // unseen tiles are darkened together with their terrain. Drawing fog before
+    // units left an uncaptured building bright against the dimmed surroundings.
+    const fogCtx = this.getLayerCanvas();
+    if (fogCtx) {
+      this.drawFog(world, fogCtx, s);
+      blitLayer();
+    } else {
+      this.drawFog(world);
+    }
     // These are UI decals, not ground rings: paint them over the sprites so
     // the original 0.2s invalid-click marker stays legible on top of the
     // building it targeted. Selected own units/buildings get the ONE original
@@ -3731,11 +3734,20 @@ class Renderer {
         ctx.fillText(String(u.groupId), bx + 4 * z, by + 13 * z);
       }
     }
-    if (t.canCarry) {
+    // The "battery" grid beside the flag is the docked/queued unit count:
+    // grey cells at 1280, the yellow active-count overlay at 1264. Buildings
+    // queue units in subUnits exactly like carriers do, so show it for them too
+    // (the reference game shows it on a producing base).
+    if (t.canCarry || (t.speed === 0 && (u.subUnits || []).length > 0)) {
       const count = Math.min(9, (u.subUnits || []).length);
       put(16 * count, 1280, 16, 32, n - 23 * z, i13 - 19 * z);
       const active = (u.subUnits || []).filter(id => {
-        const su = world.unitById(id); return su && su.health > 0;
+        const su = world.unitById(id);
+        if (!su || su.health <= 0) return false;
+        // A building counts its queue down to zero; once a unit is finished
+        // (count == 0) its cell stops being yellow and shows the white cell of
+        // the 1280 row underneath. Carriers keep counting every loaded unit.
+        return t.canCarry || su.count > 0;
       }).length;
       if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
     }
@@ -6873,6 +6885,43 @@ class Game {
     return target;
   }
 
+  // Decide the render scale before the game starts, while the loading artwork
+  // is still on screen. A phone that cannot hold the device pixel ratio is
+  // detected here by rendering a few full-size frames off screen; the chosen
+  // scale is then locked so the picture never goes soft mid-battle (the old
+  // runtime guard lowered it after 90 frames and never raised it again).
+  warmupRenderQuality() {
+    const quality = this.settings.renderQuality || 'auto';
+    this.applyRenderQuality(quality);
+    if (quality !== 'auto') { this.autoQuality = false; return this.renderScale; }
+    const chosen = this.probeRenderScale(this.renderScale);
+    this.setRenderScale(chosen);
+    this.autoQuality = false; // locked: no in-game downgrade
+    return chosen;
+  }
+
+  probeRenderScale(start) {
+    const make = (typeof wx !== 'undefined' && wx.createCanvas) ? () => wx.createCanvas()
+      : (typeof document !== 'undefined' && document.createElement)
+        ? () => document.createElement('canvas') : null;
+    if (!make) return start;
+    const c = make();
+    const ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return start;
+    const sizes = [];
+    for (const s of [start, 2, 1.5, 1]) if (s <= start + 1e-6 && sizes.indexOf(s) < 0) sizes.push(s);
+    for (const s of sizes) {
+      c.width = Math.max(1, Math.round(this.viewW * s));
+      c.height = Math.max(1, Math.round(this.viewH * s));
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#159291';
+      const t0 = Date.now();
+      for (let i = 0; i < 10; i++) ctx.fillRect(0, 0, c.width, c.height);
+      if ((Date.now() - t0) / 10 <= QUALITY_SLOW_FRAME_MS) return s;
+    }
+    return 1;
+  }
+
   // The performance guard: the device pixel ratio costs fill rate, so a
   // phone that cannot hold the frame rate steps the render scale down until
   // the picture fits again.
@@ -8794,7 +8843,12 @@ class Hud {
     // SelectionPanelBase.updatePanel(): infoContainer visible only for grouped units.
     const u = this._panelUnit;
     const t = u ? UNIT_TYPES[u.typeId] : null;
-    const grouped = !!(u && u.groupId !== null && u.groupId !== undefined);
+    // SquadPanel.setUnits(): the group / auto flags are decided by every
+    // selected unit. A squad has no _panelUnit, so derive them from the list.
+    const squadUnits = this.panel === 'squad' ? (this.selectedUnits || []) : null;
+    const grouped = squadUnits
+      ? squadUnits.some(su => su.groupId !== null && su.groupId !== undefined)
+      : !!(u && u.groupId !== null && u.groupId !== undefined);
     // SelectionPanelBase: labels on the light panelSmall/infoPanel buttons use
     // a dark font (Label.a(-805306368) = 0xD0000000), not the white HUD text.
     const sideLabel = { color: COLORS.black };
@@ -8809,12 +8863,21 @@ class Hud {
     // finished sub-units (SelectionPanelBase data 10000 -> 'deploy').
     if (kind !== 'single') {
       const ey = kind === 'building' ? 87 : 214;
-      const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
+      let side, lit;
+      if (squadUnits) {
+        // SquadPanel.setUnits(): a squad with any carrier shows Auto (lit only
+        // when every carrier is hosted-auto), otherwise the mobile Move side.
+        const carriers = squadUnits.filter(su => UNIT_TYPES[su.typeId].canCarryAircraft);
+        side = carriers.length ? 'auto' : 'move';
+        lit = side === 'auto' && carriers.every(c => !!c.hostedAuto);
+      } else {
+        side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
+        // SelectionPanelBase.updatePanel(): the dark slot above the side menu is
+        // covered by the green (256,887,56,20) highlight once the rally point is
+        // confirmed (hasMoveTarget) or hosted-auto is enabled (carrier/airfield).
+        lit = side === 'rally' ? !!(u && u.hasMoveTarget) : !!(side === 'auto' && u && u.hostedAuto);
+      }
       if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
-      // SelectionPanelBase.updatePanel(): the dark slot above the side menu is
-      // covered by the green (256,887,56,20) highlight once the rally point is
-      // confirmed (hasMoveTarget) or hosted-auto is enabled (carrier/airfield).
-      const lit = side === 'rally' ? !!(u && u.hasMoveTarget) : !!(side === 'auto' && u && u.hostedAuto);
       if (lit) this.region(F.rowHighlight, o.x + 194, o.y + ey + 6);
       // Draw the mobilePanel frame before the upper button: its 3px overlap
       // would otherwise cut off the Rally label (SelectionPanelBase y+158).
@@ -8828,11 +8891,14 @@ class Hud {
           messages['Rally'] || 'Rally',
           { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12, ...sideLabel });
       }
-      if (side === 'rally' || side === 'move') {
-        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
-          messages['Move'] || 'Move',
-          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
-      }
+      // SelectionPanelBase creates actionButton (data 10000 = Move/deploy) once
+      // for every non-single panel and only gates its enabled state; it is NOT
+      // tied to mobilePanel visibility. So the base/shipyard Rally side, the
+      // airfield/carrier Auto side and the mobile Squad side all show Move.
+      // The original omits it on the airfield here -> synced from original data.
+      this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
+        messages['Move'] || 'Move',
+        { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
     }
     if (kind === 'building') this.drawBuildingPanel(world, o);
     else if (kind === 'carrier') this.drawCarrierPanel(world, o);
@@ -8987,10 +9053,23 @@ class Hud {
   drawSquadPanel(world, o) {
     this.region(F.squadPanel, o.x + 5, o.y + 33);
     const icons = [579, 864, 693, 807];
+    const units = this.selectedUnits || [];
+    const pl = world.player(0);
+    // SquadPanel.setUnits(): each action is enabled only when some selected
+    // unit can actually receive it (hasCommandableUnit/canAssignSquad/
+    // hasRepairableUnit/canStopAny).
+    const hasCommandable = !!pl && units.some(u => isCommandable(world, pl, u));
+    const canAssign = units.some(u => !world.isDestroyed(u) && u.count === 0);
+    const hasRepairable = !!pl && units.some(u => canRepair(world, pl, u));
+    const canStopAny = !!pl && units.some(u => canStop(world, pl, u));
+    const enabled = [hasCommandable, canAssign, hasRepairable, canStopAny];
+    // SquadPanel.setUnits(): the Move button's frameX[0] blinks every 400ms.
+    const blink = Math.floor((this.game.renderer.gameTimeMillis || 0) / 400) % 2 === 0;
     for (let i = 0; i < 4; i++) {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 88 + Math.floor(i / 2) * 56;
-      this.button('panel', i, 'unitSlot', x, y, SQUAD_LABELS[i],
-        { icon: { x: icons[i], y: 577, w: 56, h: 26 }, labelY: 29, size: 12 });
+      const style = i === 0 ? { ...S.unitSlot, fx: [blink ? 162 : 0, 81, 162, 243] } : 'unitSlot';
+      this.button('panel', i, style, x, y, SQUAD_LABELS[i],
+        { icon: { x: icons[i], y: 577, w: 56, h: 26 }, labelY: 29, size: 12, enabled: enabled[i] });
     }
     const counts = new Map();
     for (const u of this.selectedUnits || []) counts.set(u.typeId, (counts.get(u.typeId) || 0) + 1);
@@ -11052,6 +11131,10 @@ loading.load().then(() => {
   // parallel - so both phases run at the same time.
   return Promise.all([assets.load(), game.loadUI()]);
 }).then(() => {
+  // Choose the render scale while the loading artwork is still up: a short
+  // off-screen probe picks the highest scale this device can sustain, and the
+  // result is locked so the picture never drops in sharpness mid-game.
+  game.warmupRenderQuality();
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
@@ -11067,6 +11150,7 @@ loading.load().then(() => {
   }
 }).catch((e) => {
   console.error('[DSF] asset load failed, starting with fallback', e && e.message);
+  game.warmupRenderQuality();
   loadingRunning = false;
   game.start(Date.now());
 });

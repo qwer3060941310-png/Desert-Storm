@@ -469,7 +469,12 @@ class Hud {
     // SelectionPanelBase.updatePanel(): infoContainer visible only for grouped units.
     const u = this._panelUnit;
     const t = u ? UNIT_TYPES[u.typeId] : null;
-    const grouped = !!(u && u.groupId !== null && u.groupId !== undefined);
+    // SquadPanel.setUnits(): the group / auto flags are decided by every
+    // selected unit. A squad has no _panelUnit, so derive them from the list.
+    const squadUnits = this.panel === 'squad' ? (this.selectedUnits || []) : null;
+    const grouped = squadUnits
+      ? squadUnits.some(su => su.groupId !== null && su.groupId !== undefined)
+      : !!(u && u.groupId !== null && u.groupId !== undefined);
     // SelectionPanelBase: labels on the light panelSmall/infoPanel buttons use
     // a dark font (Label.a(-805306368) = 0xD0000000), not the white HUD text.
     const sideLabel = { color: COLORS.black };
@@ -484,12 +489,21 @@ class Hud {
     // finished sub-units (SelectionPanelBase data 10000 -> 'deploy').
     if (kind !== 'single') {
       const ey = kind === 'building' ? 87 : 214;
-      const side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
+      let side, lit;
+      if (squadUnits) {
+        // SquadPanel.setUnits(): a squad with any carrier shows Auto (lit only
+        // when every carrier is hosted-auto), otherwise the mobile Move side.
+        const carriers = squadUnits.filter(su => UNIT_TYPES[su.typeId].canCarryAircraft);
+        side = carriers.length ? 'auto' : 'move';
+        lit = side === 'auto' && carriers.every(c => !!c.hostedAuto);
+      } else {
+        side = t && t.canCarryAircraft ? 'auto' : (t && t.speed === 0 ? 'rally' : 'move');
+        // SelectionPanelBase.updatePanel(): the dark slot above the side menu is
+        // covered by the green (256,887,56,20) highlight once the rally point is
+        // confirmed (hasMoveTarget) or hosted-auto is enabled (carrier/airfield).
+        lit = side === 'rally' ? !!(u && u.hasMoveTarget) : !!(side === 'auto' && u && u.hostedAuto);
+      }
       if (side !== 'move') this.region({ x: 915, y: 402, w: 91, h: 142 }, o.x + 181, o.y + ey);
-      // SelectionPanelBase.updatePanel(): the dark slot above the side menu is
-      // covered by the green (256,887,56,20) highlight once the rally point is
-      // confirmed (hasMoveTarget) or hosted-auto is enabled (carrier/airfield).
-      const lit = side === 'rally' ? !!(u && u.hasMoveTarget) : !!(side === 'auto' && u && u.hostedAuto);
       if (lit) this.region(F.rowHighlight, o.x + 194, o.y + ey + 6);
       // Draw the mobilePanel frame before the upper button: its 3px overlap
       // would otherwise cut off the Rally label (SelectionPanelBase y+158).
@@ -503,11 +517,14 @@ class Hud {
           messages['Rally'] || 'Rally',
           { icon: { x: 367, y: 887, w: 22, h: 21 }, iconX: 18, iconY: 4, labelY: 26, size: 12, ...sideLabel });
       }
-      if (side === 'rally' || side === 'move') {
-        this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
-          messages['Move'] || 'Move',
-          { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
-      }
+      // SelectionPanelBase creates actionButton (data 10000 = Move/deploy) once
+      // for every non-single panel and only gates its enabled state; it is NOT
+      // tied to mobilePanel visibility. So the base/shipyard Rally side, the
+      // airfield/carrier Auto side and the mobile Squad side all show Move.
+      // The original omits it on the airfield here -> synced from original data.
+      this.button('panel', ACTION.MOVE, 'panelSmall', o.x + 193, o.y + ey + 84,
+        messages['Move'] || 'Move',
+        { icon: { x: 345, y: 887, w: 21, h: 21 }, iconX: 19, iconY: 5, labelY: 26, size: 12, ...sideLabel });
     }
     if (kind === 'building') this.drawBuildingPanel(world, o);
     else if (kind === 'carrier') this.drawCarrierPanel(world, o);
@@ -662,10 +679,23 @@ class Hud {
   drawSquadPanel(world, o) {
     this.region(F.squadPanel, o.x + 5, o.y + 33);
     const icons = [579, 864, 693, 807];
+    const units = this.selectedUnits || [];
+    const pl = world.player(0);
+    // SquadPanel.setUnits(): each action is enabled only when some selected
+    // unit can actually receive it (hasCommandableUnit/canAssignSquad/
+    // hasRepairableUnit/canStopAny).
+    const hasCommandable = !!pl && units.some(u => isCommandable(world, pl, u));
+    const canAssign = units.some(u => !world.isDestroyed(u) && u.count === 0);
+    const hasRepairable = !!pl && units.some(u => canRepair(world, pl, u));
+    const canStopAny = !!pl && units.some(u => canStop(world, pl, u));
+    const enabled = [hasCommandable, canAssign, hasRepairable, canStopAny];
+    // SquadPanel.setUnits(): the Move button's frameX[0] blinks every 400ms.
+    const blink = Math.floor((this.game.renderer.gameTimeMillis || 0) / 400) % 2 === 0;
     for (let i = 0; i < 4; i++) {
       const x = o.x + 4 + (i % 2) * 87, y = o.y + 88 + Math.floor(i / 2) * 56;
-      this.button('panel', i, 'unitSlot', x, y, SQUAD_LABELS[i],
-        { icon: { x: icons[i], y: 577, w: 56, h: 26 }, labelY: 29, size: 12 });
+      const style = i === 0 ? { ...S.unitSlot, fx: [blink ? 162 : 0, 81, 162, 243] } : 'unitSlot';
+      this.button('panel', i, style, x, y, SQUAD_LABELS[i],
+        { icon: { x: icons[i], y: 577, w: 56, h: 26 }, labelY: 29, size: 12, enabled: enabled[i] });
     }
     const counts = new Map();
     for (const u of this.selectedUnits || []) counts.set(u.typeId, (counts.get(u.typeId) || 0) + 1);

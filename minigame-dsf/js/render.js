@@ -244,15 +244,6 @@ class Renderer {
     this.drawSelectionRings(world);
     this.drawSelectionMarkers(world);
     this.drawSites(world);
-    // Re-acquire the layer: getLayerCanvas() clears it, otherwise the fog blit
-    // would paint the terrain over the sites that were just drawn.
-    const fogCtx = this.getLayerCanvas();
-    if (fogCtx) {
-      this.drawFog(world, fogCtx, s);
-      blitLayer();
-    } else {
-      this.drawFog(world);
-    }
     this.drawRallyPointFlags(world);
 
     const player = world.player(0);
@@ -277,6 +268,17 @@ class Renderer {
     drawLayer(Layer.Base);
     this.drawVolleys(world, player, false);
     drawLayer(Layer.Upper);
+    // GameScreen.render() draws the fog/exploration quads (:2405/:2438) AFTER
+    // the base/upper layer queues (:2347/:2380), so buildings in explored-but-
+    // unseen tiles are darkened together with their terrain. Drawing fog before
+    // units left an uncaptured building bright against the dimmed surroundings.
+    const fogCtx = this.getLayerCanvas();
+    if (fogCtx) {
+      this.drawFog(world, fogCtx, s);
+      blitLayer();
+    } else {
+      this.drawFog(world);
+    }
     // These are UI decals, not ground rings: paint them over the sprites so
     // the original 0.2s invalid-click marker stays legible on top of the
     // building it targeted. Selected own units/buildings get the ONE original
@@ -741,11 +743,20 @@ class Renderer {
         ctx.fillText(String(u.groupId), bx + 4 * z, by + 13 * z);
       }
     }
-    if (t.canCarry) {
+    // The "battery" grid beside the flag is the docked/queued unit count:
+    // grey cells at 1280, the yellow active-count overlay at 1264. Buildings
+    // queue units in subUnits exactly like carriers do, so show it for them too
+    // (the reference game shows it on a producing base).
+    if (t.canCarry || (t.speed === 0 && (u.subUnits || []).length > 0)) {
       const count = Math.min(9, (u.subUnits || []).length);
       put(16 * count, 1280, 16, 32, n - 23 * z, i13 - 19 * z);
       const active = (u.subUnits || []).filter(id => {
-        const su = world.unitById(id); return su && su.health > 0;
+        const su = world.unitById(id);
+        if (!su || su.health <= 0) return false;
+        // A building counts its queue down to zero; once a unit is finished
+        // (count == 0) its cell stops being yellow and shows the white cell of
+        // the 1280 row underneath. Carriers keep counting every loaded unit.
+        return t.canCarry || su.count > 0;
       }).length;
       if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
     }

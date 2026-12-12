@@ -135,6 +135,10 @@ loading.load().then(() => {
   // parallel - so both phases run at the same time.
   return Promise.all([assets.load(), game.loadUI()]);
 }).then(() => {
+  // Choose the render scale while the loading artwork is still up: a short
+  // off-screen probe picks the highest scale this device can sustain, and the
+  // result is locked so the picture never drops in sharpness mid-game.
+  game.warmupRenderQuality();
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
@@ -150,6 +154,7 @@ loading.load().then(() => {
   }
 }).catch((e) => {
   console.error('[DSF] asset load failed, starting with fallback', e && e.message);
+  game.warmupRenderQuality();
   loadingRunning = false;
   game.start(Date.now());
 });

@@ -228,6 +228,43 @@ class Game {
     return target;
   }
 
+  // Decide the render scale before the game starts, while the loading artwork
+  // is still on screen. A phone that cannot hold the device pixel ratio is
+  // detected here by rendering a few full-size frames off screen; the chosen
+  // scale is then locked so the picture never goes soft mid-battle (the old
+  // runtime guard lowered it after 90 frames and never raised it again).
+  warmupRenderQuality() {
+    const quality = this.settings.renderQuality || 'auto';
+    this.applyRenderQuality(quality);
+    if (quality !== 'auto') { this.autoQuality = false; return this.renderScale; }
+    const chosen = this.probeRenderScale(this.renderScale);
+    this.setRenderScale(chosen);
+    this.autoQuality = false; // locked: no in-game downgrade
+    return chosen;
+  }
+
+  probeRenderScale(start) {
+    const make = (typeof wx !== 'undefined' && wx.createCanvas) ? () => wx.createCanvas()
+      : (typeof document !== 'undefined' && document.createElement)
+        ? () => document.createElement('canvas') : null;
+    if (!make) return start;
+    const c = make();
+    const ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return start;
+    const sizes = [];
+    for (const s of [start, 2, 1.5, 1]) if (s <= start + 1e-6 && sizes.indexOf(s) < 0) sizes.push(s);
+    for (const s of sizes) {
+      c.width = Math.max(1, Math.round(this.viewW * s));
+      c.height = Math.max(1, Math.round(this.viewH * s));
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#159291';
+      const t0 = Date.now();
+      for (let i = 0; i < 10; i++) ctx.fillRect(0, 0, c.width, c.height);
+      if ((Date.now() - t0) / 10 <= QUALITY_SLOW_FRAME_MS) return s;
+    }
+    return 1;
+  }
+
   // The performance guard: the device pixel ratio costs fill rate, so a
   // phone that cannot hold the frame rate steps the render scale down until
   // the picture fits again.
