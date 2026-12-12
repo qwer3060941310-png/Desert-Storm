@@ -212,6 +212,62 @@ assert.ok(has(f => (f.v === 1232 || f.v === 1136) && f.w === 96 && f.h === 96),
 victim.effects = 0;
 redraw();
 assert.ok(!has(f => f.w === 96 && f.h === 96), 'explosion stops when the effect timer expires');
+
+// --- selection markers and the move-destination marker ---
+// GameScreen.drawUnitSelectionAndOrders(): immobile units use the white
+// 160x80 ring (1152 + i%4*160, 1024), mobile units the red 96x48 ring
+// (768 + n*96, 1024). The destination uses the red shutter marker.
+const baseUnit = world.spawn(ID.BASE_STATION, 8.5, 8.5, 0);
+const tank = world.spawn(ID.BATTLE_TANK, 14.5, 14.5, 0);
+const landNear = (cx, cy) => {
+  for (let r = Math.max(0, cy - 3); r < Math.min(world.height, cy + 4); r++) {
+    for (let c = Math.max(0, cx - 3); c < Math.min(world.width, cx + 4); c++) {
+      if (world.grid.canDomainEnter(0, c, r)) return [c + 0.5, r + 0.5];
+    }
+  }
+  return null;
+};
+const tankTile = landNear(14, 14) || landNear(11, 10);
+assert.ok(tankTile, 'the test map has land near the camera');
+tank.x = tankTile[0]; tank.y = tankTile[1];
+game.renderer.selected = new Set([baseUnit.id]);
+frames.length = 0;
+redraw();
+const whiteRing = frames.find(f => f.v === 1024 && f.w === 160 && f.h === 80
+  && f.u >= 1152 && f.u < 1152 + 4 * 160 && (f.u - 1152) % 160 === 0);
+assert.ok(whiteRing, 'selected base uses the white 160x80 selection ring');
+game.renderer.selected = new Set([tank.id]);
+frames.length = 0;
+redraw();
+const redRing = frames.find(f => f.v === 1024 && f.w === 96 && f.h === 48
+  && f.u >= 768 && f.u < 768 + 4 * 96 && (f.u - 768) % 96 === 0);
+assert.ok(redRing, 'selected mobile unit uses the red 96x48 selection ring');
+game.renderer.selected.clear();
+
+// The destination marker is drawn as canvas paths (the retail atlas copy does
+// not ship that sprite), so its colour is recorded from the 2D context.
+const redStrokes = [];
+ctxStub.strokeStyle = '';
+ctxStub.ellipse = function (x, y, rx, ry) {
+  if (this.strokeStyle === '#fc0024') redStrokes.push({ x, y, rx, ry });
+};
+const markerBefore = redStrokes.length;
+redraw();
+assert.strictEqual(redStrokes.length, markerBefore, 'no destination marker while nobody moves');
+let dest = null;
+for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0]]) {
+  const p = world.findReachablePoint(tank, tank.x + dx, tank.y + dy);
+  if (p && (Math.abs(p[0] - tank.x) > 0.01 || Math.abs(p[1] - tank.y) > 0.01)) { dest = p; break; }
+}
+assert.ok(dest, 'the tank has a reachable neighbour to move to');
+assert.strictEqual(world.applyCommand({ playerId: 0, type: 'MoveToCommand',
+  unitId: tank.id, targetX: dest[0], targetY: dest[1] }), true);
+assert.ok(tank.guarding, 'the move order sets the guard position');
+redraw();
+assert.ok(redStrokes.length >= markerBefore + 4, 'the move destination draws the red shutter marker');
+const shutter = redStrokes[redStrokes.length - 1];
+assert.ok(shutter.rx > shutter.ry, 'the shutter marker is a wide ellipse (one tile)');
+
 game.renderer.hud = game.hud;
 
-console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects');
+console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects markers');

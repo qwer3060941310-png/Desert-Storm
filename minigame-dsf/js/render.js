@@ -477,11 +477,21 @@ class Renderer {
     if (this.selected.has(u.id)) {
       const n = Math.floor(world.time * 1000 / 160) % 6;
       const col = n < 4 ? n : 6 - n;
-      if (!this.drawSprite(this.assets && this.assets.images['texture_units.png'],
-        768 + col * 96, 1024, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
+      const atlas = this.assets && this.assets.images['texture_units.png'];
+      // GameScreen.drawUnitSelectionAndOrders(): immobile units are marked with
+      // the white 160x80 ring (1152 + i%4*160, 1024), mobile units with the
+      // red 96x48 ring (768 + n*96, 1024).
+      if (t.speed === 0) {
+        const i = Math.floor(world.time * 1000 / 100) % 4;
+        if (!this.drawSprite(atlas, 1152 + i * 160, 1024, 160, 80, sx - 80 * z, sy - 40 * z, z)) {
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 40 * z, 20 * z, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        }
+      } else if (!this.drawSprite(atlas, 768 + col * 96, 1024, 96, 48, sx - 48 * z, sy - 24 * z, z)) {
         ctx.beginPath();
         ctx.ellipse(sx, sy, 30 * z, 15 * z, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = '#fc0024'; ctx.lineWidth = 2; ctx.stroke();
       }
     }
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
@@ -569,14 +579,47 @@ class Renderer {
     }
   }
 
-  drawSelectionMarkers(world) {
+  // Retail click/destination marker: a red shutter drawn over one tile
+  // (128x64 world pixels) - four ellipse arcs plus four inward arrowheads.
+  // The retail atlas copy does not ship that sprite here, so it is drawn.
+  drawMoveTargetMarker(sx, sy, z) {
     const ctx = this.ctx;
+    const rx = 64 * z, ry = 32 * z;
+    const gap = 0.22;
+    ctx.save();
+    ctx.strokeStyle = '#fc0024';
+    ctx.fillStyle = '#fc0024';
+    ctx.lineWidth = Math.max(2, 6 * z);
+    for (let i = 0; i < 4; i++) {
+      const a0 = Math.PI / 4 + i * Math.PI / 2 + gap;
+      const a1 = Math.PI / 4 + (i + 1) * Math.PI / 2 - gap;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, rx, ry, 0, a0, a1);
+      ctx.stroke();
+    }
+    const tipX = rx * 0.42, tipY = ry * 0.72;
+    const halfW = rx * 0.34, halfH = ry * 0.62;
+    const tri = (a, b, c) => {
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]);
+      ctx.closePath(); ctx.fill();
+    };
+    tri([sx - halfW, sy - ry], [sx + halfW, sy - ry], [sx, sy - ry + tipY]);
+    tri([sx - halfW, sy + ry], [sx + halfW, sy + ry], [sx, sy + ry - tipY]);
+    tri([sx - rx, sy - halfH], [sx - rx, sy + halfH], [sx - rx + tipX, sy]);
+    tri([sx + rx, sy - halfH], [sx + rx, sy + halfH], [sx + rx - tipX, sy]);
+    ctx.restore();
+  }
+
+  // The destination marker follows the unit that is walking to it.
+  drawSelectionMarkers(world) {
+    const z = this.scale / BASE_TILE;
     for (const u of world.units) {
-      if (!this.selected.has(u.id) || u.hostedIn !== null || !u.guarding) continue;
+      if (world.isDestroyed(u) || u.hostedIn !== null || u.owner !== 0) continue;
+      if (!u.guarding || u.guardUnitId !== null) continue;
+      if (Math.abs(u.guardX - u.x) < 0.05 && Math.abs(u.guardY - u.y) < 0.05) continue;
       const [sx, sy] = this.worldToScreen(u.guardX, u.guardY);
-      ctx.strokeStyle = 'rgba(34,211,238,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
-      ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
-      ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3); ctx.stroke();
+      this.drawMoveTargetMarker(sx, sy, z);
     }
   }
 
