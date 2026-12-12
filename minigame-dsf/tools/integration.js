@@ -147,7 +147,7 @@ game.renderer.hud = null;
 game.renderer.cameraX = 11; game.renderer.cameraY = 10.5;
 game.renderer.renderDetails = true;
 const frames = [];
-ctxStub.drawImage = (img, u, v, w, h) => frames.push({ img, u, v, w, h });
+ctxStub.drawImage = (img, u, v, w, h, dx, dy) => frames.push({ img, u, v, w, h, dx, dy });
 const has = (pred) => frames.some(pred);
 const at = (pred) => frames.findIndex(pred);
 
@@ -353,6 +353,46 @@ game.renderer.selected.clear();
 frames.length = 0;
 redraw();
 assert.ok(!frames.some(pathArrow), 'the order path is only drawn for the selected unit');
+
+// Unit.executeOrder(): the original swaps the rally and the guard position
+// when the unit reaches the target of an attack-move, so the dotted path
+// then shows the way back instead of the way to the target.
+const swapHome = { x: tank.rally.x, y: tank.rally.y };
+const swapTarget = { x: farDest[0], y: farDest[1] };
+// the earlier mission-terminated check stops the simulation, restart it here
+const savedGameOver = world.gameOver;
+const savedMode = world.mode;
+world.gameOver = null;
+world.mode = null;
+let swapTick = -1;
+let prevRally = tank.rally ? `${tank.rally.x},${tank.rally.y}` : '';
+for (let i = 0; i < 900 && swapTick < 0; i++) {
+  world.step();
+  const now = tank.rally ? `${tank.rally.x},${tank.rally.y}` : '';
+  if (now !== prevRally) swapTick = i;
+  prevRally = now;
+}
+world.gameOver = savedGameOver;
+world.mode = savedMode;
+assert.ok(swapTick >= 0, 'the attack-move unit reaches its target and executes the order');
+assert.ok(Math.abs(tank.rally.x - swapTarget.x) < 1e-3 && Math.abs(tank.rally.y - swapTarget.y) < 1e-3,
+  'the rally position becomes the target the unit has reached');
+assert.ok(Math.abs(tank.guardX - swapHome.x) < 1e-3 && Math.abs(tank.guardY - swapHome.y) < 1e-3,
+  'the guard position is swapped with the rally position, so the unit walks back');
+// the dotted path now runs from the reached target back to the rally position
+game.renderer.selected = new Set([tank.id]);
+frames.length = 0;
+redraw();
+const pathFrames = frames.filter(pathArrow);
+assert.ok(pathFrames.length > 1, 'the dotted path is still drawn after the swap');
+const zoom = game.renderer.scale / 128;
+const homeScreen = game.renderer.worldToScreen(swapHome.x, swapHome.y);
+const targetScreen = game.renderer.worldToScreen(swapTarget.x, swapTarget.y);
+assert.ok(pathFrames.some(f => Math.hypot(f.dx + 8 * zoom - targetScreen[0], f.dy + 8 * zoom - targetScreen[1]) < 40),
+  'the dotted path starts at the target the unit has reached');
+assert.ok(pathFrames.some(f => Math.hypot(f.dx + 8 * zoom - homeScreen[0], f.dy + 8 * zoom - homeScreen[1]) < 40),
+  'the dotted path ends at the rally position the unit walks back to');
+game.renderer.selected.clear();
 
 game.renderer.hud = game.hud;
 
