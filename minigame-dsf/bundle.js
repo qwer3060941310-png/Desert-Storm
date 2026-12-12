@@ -2873,8 +2873,9 @@ class Renderer {
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, W, H);
-    // ocean backdrop (texture tiles water tiles will cover land area; deep water stays this)
-    ctx.fillStyle = '#1a3348';
+    // Deep-water colour matches the mask-15 water tile, so any sub-pixel seam
+    // between diamonds cannot expose the container behind the canvas.
+    ctx.fillStyle = '#159291';
     ctx.fillRect(0, 0, W, H);
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
@@ -2903,6 +2904,21 @@ class Renderer {
     this.drawTutorial(world);
   }
 
+  // IsoMathHelper: inverse projection of the four viewport corners. Drawing
+  // only [0,world.width) x [0,world.height) leaves the area beyond the map as
+  // bare container when the camera reaches an edge; out-of-range corners are
+  // water, so the same tile loop can extend the ocean across the whole canvas.
+  visibleTileBounds() {
+    const W = this.canvas.width, H = this.canvas.height;
+    const p = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => this.screenToWorld(x, y));
+    return {
+      minX: Math.floor(Math.min(...p.map(c => c[0]))) - 2,
+      maxX: Math.ceil(Math.max(...p.map(c => c[0]))) + 2,
+      minY: Math.floor(Math.min(...p.map(c => c[1]))) - 2,
+      maxY: Math.ceil(Math.max(...p.map(c => c[1]))) + 2,
+    };
+  }
+
   // ---- terrain: original draws flush 128x64 RECTANGLES at (toScreenX-64, toScreenY).
   // The tile images themselves carry the diamond shape + transparency, so neighbors
   // tile seamlessly. X uses scale/2, Y uses scale/4 (2:1 isometric). ----
@@ -2913,8 +2929,9 @@ class Renderer {
     const tw = s;       // tile image width  (128 at scale 128)
     const th = s / 2;   // tile image height (64 at scale 128)
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
-    for (let ty = 0; ty < world.height; ty++) {
-      for (let tx = 0; tx < world.width; tx++) {
+    const b = this.visibleTileBounds();
+    for (let ty = b.minY; ty <= b.maxY; ty++) {
+      for (let tx = b.minX; tx <= b.maxX; tx++) {
         const [sx, sy] = this.worldToScreen(tx, ty); // tile projection point
         // Round to integer pixels: fractional coordinates make Canvas resample the
         // anti-aliased diamond edges, leaving a dark seam between tiles.
@@ -2925,7 +2942,8 @@ class Renderer {
           const uv = this.tileUv(mask, tx, ty, g, world);
           ctx.drawImage(tiles, uv.u, uv.v, uv.w, uv.h, dx, dy, tw, th);
         } else {
-          const fill = mask === 0 ? '#20405c' : mask === 15 ? '#b89b63' : '#6b8f6a';
+          // mask 0 = all land (sand), mask 15 = all water (deep-water teal).
+          const fill = mask === 0 ? '#b89b63' : mask === 15 ? '#159291' : '#6b8f6a';
           ctx.fillStyle = fill;
           ctx.fillRect(dx, dy, tw, th);
         }
@@ -2961,8 +2979,9 @@ class Renderer {
     const tiles = this.assets && this.assets.images['texture_tiles.png'];
     const s = this.scale, tw = s, th = s / 2;
     const drawLayer = (isSet, vBase, fill) => {
-      for (let ty = 0; ty < world.height; ty++) {
-        for (let tx = 0; tx < world.width; tx++) {
+      const b = this.visibleTileBounds();
+      for (let ty = b.minY; ty <= b.maxY; ty++) {
+        for (let tx = b.minX; tx <= b.maxX; tx++) {
           let mask = 0;
           if (!isSet(tx, ty)) mask |= 1;
           if (!isSet(tx + 1, ty)) mask |= 2;
@@ -7269,40 +7288,66 @@ class Hud {
     }
   }
 
-  // 128x128 FBO equivalent: isometric terrain + fog + unit dots + viewport box.
+  // MinimapRenderer.setViewport(): mapX = viewportW - 234 + 110, mapY = 9,
+  // and MinimapPanel.setX(viewportW - 255) => panel-local +21 + 110.
+  // The 128x128 fog FBO is blitted onto a 220x110 diamond whose interior is
+  // transparent in texture_gui.png; the FBO itself is fully opaque.
   minimapGeometry(world, o) {
-    const mapX = o.x + 21 + 110, mapY = o.y + 9;
-    const sum = Math.max(2, world.width + world.height);
-    return { mapX, mapY, cw: 110 / sum, ch: 55 / sum };
+    const hw = L.minimapDiamondW / 2, hh = L.minimapDiamondH / 2;
+    const w = Math.max(2, world.width), h = Math.max(2, world.height);
+    return {
+      mapX: o.x + 21 + 110, mapY: o.y + 9,
+      hw, hh, w, h, cw: hw / w, ch: hh / h,
+    };
+  }
+
+  // Affine map of FBO texcoords onto the diamond quad: left=(0,0),
+  // bottom=(1,0), right=(1,1), top=(0,1). A fog cell is du=1/w, dv=1/h.
+  minimapPoint(g, u, v) {
+    return [g.mapX + g.hw * (u + v - 1), g.mapY + g.hh * (u - v + 1)];
+  }
+
+  minimapTilePoint(g, tx, ty) {
+    return this.minimapPoint(g, tx / g.w, 1 - ty / g.h);
   }
 
   drawMinimapContent(world, o) {
     const ctx = this.ui.ctx;
     const g = this.minimapGeometry(world, o);
+    const quad = [
+      this.minimapPoint(g, 0, 1), this.minimapPoint(g, 1, 1),
+      this.minimapPoint(g, 1, 0), this.minimapPoint(g, 0, 0),
+    ];
+    ctx.save();
+    ctx.beginPath();
+    quad.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.closePath();
+    ctx.clip();
+    // Opaque underlay: the frame is a cut-out, so the FBO quad must cover it.
+    ctx.fillStyle = FOG.unknown;
+    ctx.fill();
     const p = world.player(0);
     const fow = p && p.fogOfWar;
     for (let ty = 0; ty < world.height; ty++) {
       for (let tx = 0; tx < world.width; tx++) {
-        const cx = g.mapX + (tx - ty) * g.cw;
-        const cy = g.mapY + (tx + ty) * g.ch;
+        const corners = [
+          this.minimapTilePoint(g, tx, ty), this.minimapTilePoint(g, tx + 1, ty),
+          this.minimapTilePoint(g, tx + 1, ty + 1), this.minimapTilePoint(g, tx, ty + 1),
+        ];
         const explored = !fow || fow.isCornerExplored(tx, ty);
         const mask = world.grid.cornerMask(tx, ty);
         let color = FOG.unknown;
         if (explored) color = mask === 0 ? FOG.land : (mask === 15 ? FOG.water : FOG.coast);
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + g.cw, cy + g.ch);
-        ctx.lineTo(cx, cy + g.ch * 2);
-        ctx.lineTo(cx - g.cw, cy + g.ch);
+        corners.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
         ctx.closePath();
         ctx.fill();
       }
     }
     for (const u of world.units) {
       if (world.isDestroyed(u) || !world.isUnitVisible(p, u)) continue;
-      const cx = g.mapX + (u.x - u.y) * g.cw;
-      const cy = g.mapY + (u.x + u.y) * g.ch;
+      const [cx, cy] = this.minimapPoint(g, (u.x + 0.5) / g.w, 1 - (u.y + 0.5) / g.h);
       const own = u.owner === 0;
       const ally = u.owner >= 0 && p && world.player(u.owner) && world.player(u.owner).team === p.team;
       const size = UNIT_TYPES[u.typeId].speed === 0 ? 3 : 2;
@@ -7312,7 +7357,8 @@ class Hud {
     // EscortMode target marker, blinking at 2Hz (MinimapRenderer render()).
     if (world.mode && world.mode.type === 'escort' && Math.floor(world.time * 2) % 2 === 0 && world.mode.target) {
       const t = world.mode.target;
-      this.rect(g.mapX + (t.x - t.y) * g.cw - 2, g.mapY + (t.x + t.y) * g.ch - 2, 4, 4, '#ffffff');
+      const [cx, cy] = this.minimapTilePoint(g, t.x, t.y);
+      this.rect(cx - 2, cy - 2, 4, 4, '#ffffff');
     }
     // Viewport rectangle (UserConfig.isRenderDetails()).
     const r = this.game.renderer;
@@ -7325,23 +7371,23 @@ class Hud {
     ];
     ctx.beginPath();
     corners.forEach(([x, y], i) => {
-      const sx = g.mapX + (x - y) * g.cw, sy = g.mapY + (x + y) * g.ch;
+      const [sx, sy] = this.minimapPoint(g, x / g.w, 1 - y / g.h);
       if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
     });
     ctx.closePath();
     ctx.stroke();
+    ctx.restore();
   }
 
-  // GameScreen.update(): minimap click recentres the camera.
+  // GameScreen.update(): toTileX/toTileY(f,f2,220,110) invert the blit quad.
   hitMinimap(sx, sy, world) {
     if (!this.minimapExpanded || !this.minimapVisible) return null;
-    const o = this.minimapOrigin();
-    const lx = sx / this.scale - o.x - 22 - 110;
-    const ly = sy / this.scale - o.y - 10;
-    const g = this.minimapGeometry(world, o);
-    // inverse of the isometric projection used for the blit
-    const a = lx / (g.cw * 2), b = (ly + 55) / (g.ch * 2);
-    const tx = (b + a) / 2, ty = (b - a) / 2;
+    const g = this.minimapGeometry(world, this.minimapOrigin());
+    const x = sx / this.scale - g.mapX, y = sy / this.scale - g.mapY;
+    if (Math.abs(x) / g.hw + Math.abs(y - g.hh) / g.hh > 1) return null;
+    const u = (x / g.hw + y / g.hh) / 2;
+    const v = 1 + x / (2 * g.hw) - y / (2 * g.hh);
+    const tx = u * world.width, ty = (1 - v) * world.height;
     if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return null;
     return { x: tx, y: ty };
   }

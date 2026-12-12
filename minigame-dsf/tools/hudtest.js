@@ -182,6 +182,67 @@ assert.strictEqual(hud.hitMinimap(0, 0, game.world), null);
 game.handleHudAction({ type: 'minimap', x: mm.x, y: mm.y });
 assert.strictEqual(game.renderer.cameraX, mm.x, 'minimap click recentres camera');
 
+// --- MinimapRenderer blit quad: texture_gui.png's expanded frame has a fully
+// transparent 220x110 diamond cut-out, so the opaque 128x128 fog FBO must
+// cover it completely (MinimapRenderer.setViewport / updateFogRegion). ---
+const mmG = hud.minimapGeometry(game.world, o);
+assert.strictEqual(mmG.cw, L.minimapDiamondW / 2 / game.world.width,
+  'fog cell half-width is derived from the diamond, not (width + height)');
+assert.strictEqual(mmG.ch, L.minimapDiamondH / 2 / game.world.height);
+assert.deepStrictEqual(hud.minimapPoint(mmG, 0, 1), [mmG.mapX, mmG.mapY], 'diamond top');
+assert.deepStrictEqual(hud.minimapPoint(mmG, 1, 0), [mmG.mapX, mmG.mapY + 110], 'diamond bottom');
+assert.deepStrictEqual(hud.minimapPoint(mmG, 0, 0), [mmG.mapX - 110, mmG.mapY + 55], 'diamond left');
+assert.deepStrictEqual(hud.minimapPoint(mmG, 1, 1), [mmG.mapX + 110, mmG.mapY + 55], 'diamond right');
+const mmQuad = [
+  [mmG.mapX, mmG.mapY], [mmG.mapX + 110, mmG.mapY + 55],
+  [mmG.mapX, mmG.mapY + 110], [mmG.mapX - 110, mmG.mapY + 55],
+];
+const mmPaths = [];
+let mmPath = [];
+const mmCtx = {
+  save() {}, restore() {}, fillStyle: '', strokeStyle: '', lineWidth: 1,
+  beginPath() { mmPath = []; },
+  moveTo(x, y) { mmPath.push([x, y]); },
+  lineTo(x, y) { mmPath.push([x, y]); },
+  closePath() {},
+  fill() { mmPaths.push({ kind: 'fill', style: this.fillStyle, points: mmPath.slice() }); },
+  clip() { mmPaths.push({ kind: 'clip', points: mmPath.slice() }); },
+  stroke() { mmPaths.push({ kind: 'stroke', points: mmPath.slice() }); },
+  fillRect() {},
+};
+const mmSavedCtx = hud.ui.ctx;
+hud.ui.ctx = mmCtx;
+hud.drawMinimapContent(game.world, o);
+hud.ui.ctx = mmSavedCtx;
+assert.deepStrictEqual(mmPaths[0], { kind: 'clip', points: mmQuad }, 'clipped to the cut-out');
+assert.deepStrictEqual(mmPaths[1].points, mmQuad, 'opaque underlay fills the whole cut-out');
+assert.strictEqual(mmPaths[1].style,
+  '#' + ((-14671840 >>> 0) & 0xffffff).toString(16).padStart(6, '0'),
+  'underlay uses MinimapRenderer unexplored-fog colour');
+const mmCells = mmPaths.filter(p => p.kind === 'fill').slice(1);
+assert.strictEqual(mmCells.length, game.world.width * game.world.height, 'one fog cell per tile');
+const inPolygon = (pts, x, y) => {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+for (let iu = 1; iu < 8; iu++) for (let iv = 1; iv < 8; iv++) {
+  const [x, y] = hud.minimapPoint(mmG, iu / 8, iv / 8);
+  assert.ok(mmCells.some(c => inPolygon(c.points, x, y)),
+    `fog cell covers diamond point ${iu},${iv} (no see-through)`);
+}
+for (const [u, v] of [[0.25, 0.75], [0.75, 0.25], [0.5, 0.5], [0.1, 0.9]]) {
+  const [x, y] = hud.minimapPoint(mmG, u, v);
+  const hit = hud.hitMinimap(x, y, game.world);
+  assert.ok(hit, `blit quad inverse at ${u},${v}`);
+  assert.ok(Math.abs(hit.x - u * game.world.width) < 1e-6, 'click x inverts u');
+  assert.ok(Math.abs(hit.y - (1 - v) * game.world.height) < 1e-6, 'click y inverts v');
+}
+assert.strictEqual(hud.hitMinimap(o.x + 5, o.y + 5, game.world), null, 'outside the diamond is not a map click');
+
 // --- listener-equivalent actions ---
 assert.strictEqual(game.handleHudAction({ type: 'menu' }), true);
 assert.strictEqual(hud.menuOpen, true);

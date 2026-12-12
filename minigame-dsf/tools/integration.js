@@ -2,7 +2,7 @@
 // pointer input and several frames, ensure no exceptions.
 const assert = require('assert');
 const { Game } = require('../js/game.js');
-const { UNIT_TYPES } = require('../js/data.js');
+const { UNIT_TYPES, ID, Ammo } = require('../js/data.js');
 
 const ctxStub = new Proxy({}, {
   get(t, k) {
@@ -94,4 +94,124 @@ assert.strictEqual(game.handleHudAction(game.hud.action(okButton, game.world)), 
 assert.strictEqual(game.state, 'menu', 'OK exits the match and returns to the game hall');
 game.stop();
 
-console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow');
+// --- full-canvas terrain: the ocean must continue past the map edges ---
+game.setState('playing');
+game.renderer.cameraX = 1;
+game.renderer.cameraY = 1;
+game.zoomTo(1);
+const vb = game.renderer.visibleTileBounds();
+assert.ok(vb.minX < 0 && vb.minY < 0, 'visible tile range extends beyond the map edge');
+game.zoomTo(0.5);
+const vbOut = game.renderer.visibleTileBounds();
+assert.ok(vbOut.maxX - vbOut.minX > vb.maxX - vb.minX,
+  'zooming out widens the visible tile range');
+game.zoomTo(1);
+const terrainBlits = [];
+game.renderer.assets = { ready: true, images: { 'texture_tiles.png': {}, 'texture_units.png': {} } };
+ctxStub.drawImage = (img, sx, sy, sw, sh, dx, dy, dw, dh) => {
+  if (sw === 128 && sh === 64 && sy <= 320 && dw === game.renderer.scale) {
+    terrainBlits.push({ sx, sy, dx, dy, dw, dh });
+  }
+};
+const coverageAt = (zoom) => {
+  game.zoomTo(zoom);
+  terrainBlits.length = 0;
+  game.renderer.render(game.world);
+  const tw = game.renderer.scale, th = game.renderer.scale / 2;
+  const diamondContains = (b, px, py) =>
+    Math.abs(px - (b.dx + tw / 2)) / (tw / 2) + Math.abs(py - (b.dy + th / 2)) / (th / 2) <= 1.02;
+  let uncovered = 0, samples = 0;
+  for (let py = 10; py < canvas.height; py += 20) {
+    for (let px = 10; px < canvas.width; px += 20) {
+      samples++;
+      if (!terrainBlits.some(b => diamondContains(b, px, py))) uncovered++;
+    }
+  }
+  assert.strictEqual(uncovered, 0,
+    `every sampled screen pixel must be covered at zoom ${zoom} (${samples} samples)`);
+};
+coverageAt(1);
+coverageAt(0.5);
+game.zoomTo(1);
+terrainBlits.length = 0;
+game.renderer.render(game.world);
+assert.ok(terrainBlits.some(b => b.sy === 320 && b.dx < 0 && b.dy < 200),
+  'deep-water tiles fill the area above/left of the map corner');
+assert.ok(terrainBlits.some(b => b.sy === 320 && b.dx > canvas.width / 2),
+  'deep-water tiles also fill the right-hand edge');
+
+// --- GameScreen.drawVolley(): ammo strips, layer order, hit / destruction effects ---
+const unitAtlas = {};
+game.renderer.assets = { ready: true, images: { 'texture_units.png': unitAtlas } };
+game.renderer.hud = null;
+game.renderer.cameraX = 11; game.renderer.cameraY = 10.5;
+game.renderer.renderDetails = true;
+const frames = [];
+ctxStub.drawImage = (img, u, v, w, h) => frames.push({ img, u, v, w, h });
+const has = (pred) => frames.some(pred);
+const at = (pred) => frames.findIndex(pred);
+
+const world = game.world;
+world.units.length = 0;
+world.unitsByTile = null;
+const p0 = world.player(0);
+p0.fogOfWar.setAllVisible(1); p0.fogOfWar.setAllExplored(1);
+let fired = 0;
+world.on('onVolleyFired', () => fired++);
+const heli = world.spawn(ID.HELICOPTER, 10.5, 10.5, 0);
+const victim = world.spawn(ID.BATTLE_TANK, 12.5, 10.5, 1);
+const sub = world.spawn(ID.SUBMARINE, 9.5, 10.5, -1);
+world.fireVolley(heli, victim);
+world.fireVolley(sub, victim);
+assert.ok(fired === 2, 'onVolleyFired is emitted for each shot (projectile sound)');
+assert.strictEqual(heli.volley.ammo, Ammo.Missile, 'helicopter fires missiles');
+assert.strictEqual(sub.volley.ammo, Ammo.Torpedo, 'submerged target draws torpedoes');
+heli.volley.intensity = 1; sub.volley.intensity = 1; // past the 0.35 visibility threshold
+
+const redraw = () => { frames.length = 0; game.renderer.render(world); };
+redraw();
+const missile = (f) => f.v === 896 && f.w === 64 && f.h === 32 && f.u % 64 === 0;
+const torpedo = (f) => f.v === 1328 && f.w === 64 && f.h === 32;
+const baseBadge = (f) => f.u === 416 && f.v === 1168 && f.w === 32 && f.h === 16;
+victim.rank = 3;
+redraw();
+assert.ok(has(missile), 'helicopter missile draws the 64x32 directional strip at v=896');
+assert.ok(has(torpedo), 'torpedo draws the 64x32 strip at v=1328');
+assert.ok(has(baseBadge), 'base-layer unit is drawn between the two volley passes');
+assert.ok(at(torpedo) < at(baseBadge) && at(baseBadge) < at(missile),
+  'torpedoes render after the under layer, other volleys after the base layer');
+
+// All five AmmoType frame strips are hard-coded in GameScreen.drawVolley().
+for (const [ammo, pred, label] of [
+  [Ammo.Bullets, f => f.u === 160 && f.v === 1280 && f.w === 16, 'bullets'],
+  [Ammo.Shell, f => f.v === 1152 && f.w === 16 && f.h === 16, 'tank shell'],
+  [Ammo.Cannonball, f => f.v === 1296 && f.u >= 256 && f.u <= 304 && f.w === 16, 'cannonball'],
+]) {
+  heli.volley.ammo = ammo;
+  redraw();
+  assert.ok(has(pred), `${label} uses its original atlas strip`);
+}
+heli.volley.ammo = Ammo.Missile;
+
+// Missile exhaust: world.js spawns the sub-projectiles, render.js draws the trail.
+world.gameOver = null; // the result-flow check above leaves the world finished
+world.step();
+redraw();
+assert.ok(heli.volley.projectiles[0].active, 'stepVolleys spawns missile sub-projectiles');
+assert.ok(has(f => f.v === 1312 && f.w === 16 && f.h === 16), 'missile exhaust trail is drawn');
+
+// Hit reaction: 80x64 impact strip + shake, and a 96x96 destruction explosion.
+victim.effects = 1.5;
+redraw();
+assert.ok(has(f => f.v === 1072 && f.w === 80 && f.h === 64), 'hit draws the 80x64 impact strip');
+victim.health = 0;
+victim.effects = 1.4;
+redraw();
+assert.ok(has(f => (f.v === 1232 || f.v === 1136) && f.w === 96 && f.h === 96),
+  'destroyed unit draws the 96x96 explosion strip until the effect ends');
+victim.effects = 0;
+redraw();
+assert.ok(!has(f => f.w === 96 && f.h === 96), 'explosion stops when the effect timer expires');
+game.renderer.hud = game.hud;
+
+console.log('INTEGRATION_OK tick', game.world.tick, 'time', game.world.time.toFixed(2), 'resultFlow fullMap volleys effects');

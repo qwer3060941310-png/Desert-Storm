@@ -246,6 +246,9 @@ class Game {
     w.on('onConstruct', (a, b) => { sound('onConstruct', a, b); this.notifyTutorial('BuildGround'); });
     w.on('onDestroy', (a, b) => { sound('onDestroy', a, b, { immobile: !!(a && UNIT_TYPES[a.typeId] && UNIT_TYPES[a.typeId].speed === 0) }); this.notifyTutorial('DestroyEnemyFixed'); });
     w.on('onHit', (a, b) => sound('onHit', a, b));
+    // GameEventSoundListener.onVolleyFired(): the projectile clip is chosen
+    // by AmmoType, so pass the ammo id in the audio context.
+    w.on('onVolleyFired', (a) => sound('onVolleyFired', a, null, { ammo: a.volley ? a.volley.ammo : undefined }));
     w.on('onFlagTaken', (a) => sound('onFlagTaken', a));
     w.on('onFlagLost', (a) => sound('onFlagLost', a));
   }

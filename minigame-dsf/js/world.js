@@ -71,7 +71,7 @@ class World {
     this.nextId = 1;
     this.turn = 0;
     this.gameOver = null; // {winnerIds, winnerId, winnerTeam, reason}
-    this.listeners = { onHit: [], onDestroy: [], onConstruct: [], onCapture: [], onEmbark: [], onFlagTaken: [], onFlagLost: [] };
+    this.listeners = { onHit: [], onDestroy: [], onConstruct: [], onCapture: [], onEmbark: [], onFlagTaken: [], onFlagLost: [], onVolleyFired: [] };
 
     // players from nations
     this.players = p.nations.map((n) => ({
@@ -674,6 +674,9 @@ class World {
       projectiles,
     };
     attacker.volleyActive = true;
+    // GameEventListener.onVolleyFired(): WorldSimulator emits at the two fire
+    // sites; fireVolley() is the single equivalent entry point here.
+    this.emit('onVolleyFired', attacker, target);
   }
 
   stepVolleys(dt) {
@@ -698,6 +701,35 @@ class World {
         this.resolveAttack(u, target);
         u.volleyActive = false;
         continue;
+      }
+
+      // WorldSimulator.java:272-300: staggered exhaust sub-projectiles. The
+      // list always holds MAX_SUB_PROJECTILES slots, but only the ammo's own
+      // subProjectileCount are used; render.js draws them as a trail.
+      if (ammo.subProjectiles > 0) {
+        const ps = v.projectiles;
+        const count = ammo.subProjectiles;
+        const now = this.time;
+        const place = (p) => {
+          p.launchTime = now;
+          p.position.x = v.origin.x; p.position.y = v.origin.y; p.position.z = v.origin.z;
+        };
+        if (!ps[0].active) {
+          place(ps[0]); ps[0].active = true;
+        } else if (ps[count - 1].active) {
+          if (now - ps[count - 1].launchTime > ammo.animationDuration) {
+            const p = ps.shift();
+            ps.splice(count - 1, 0, p);
+            place(p);
+          }
+        } else {
+          for (let n = 1; n < ps.length; n++) {
+            if (ps[n].active) continue;
+            if (now - ps[n - 1].launchTime <= ammo.animationDuration) break;
+            place(ps[n]); ps[n].active = true;
+            break;
+          }
+        }
       }
 
       const previousX = v.origin.x, previousY = v.origin.y;
