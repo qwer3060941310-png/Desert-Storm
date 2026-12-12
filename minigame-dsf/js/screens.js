@@ -127,7 +127,15 @@ class SplashScreen extends ScreenBase {
       const src = { x: 0, y: 0, w: logo.width, h: logo.height };
       ui.drawRegion(logo, src, this.logo.x, this.logo.y, this.logo.w, this.logo.h);
     } else {
+      // The logo lives in the "ui" subpackage, so a device that cannot read
+      // subpackage images lands here. Name the failing assets instead of
+      // showing a bare title that looks like a finished screen.
       ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, { color: COLORS.white });
+      const errors = this.game && this.game.loadErrors ? this.game.loadErrors() : [];
+      if (errors.length) {
+        ui.text('贴图加载失败：' + errors.slice(0, 3).join('；'),
+          ui.w / 2 - 170, ui.h * 0.62 - 28, { color: COLORS.caption });
+      }
     }
     for (const b of this.buttons) ui.drawButton(b);
   }

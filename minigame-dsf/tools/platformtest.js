@@ -7,6 +7,7 @@ const {
 } = require('../js/audio.js');
 const {
   Assets, SUBPKG_IMAGES, loadSubpackage, parseUnitCfg, progressFrame, timedFrame,
+  resourcePathCandidates,
 } = require('../js/sprites.js');
 const { Game } = require('../js/game.js');
 const { Renderer } = require('../js/render.js');
@@ -287,6 +288,17 @@ assert.strictEqual(assets.path('texture_tiles.png'), './assets/texture_tiles.png
 assert.strictEqual(assets.path('graphic_unit.cfg'), './assets/graphic_unit.cfg');
 assert.strictEqual(typeof loadSubpackage('ui').then, 'function');
 
+// --- Image path candidates ---
+// WeChat resolves local resources against the code package root, so the
+// package-root spelling must come first; the "./" form is only a fallback
+// for the browser preview.
+const ROOTED_CANDIDATES = ['subpkg/texture_units.png', './subpkg/texture_units.png', '/subpkg/texture_units.png'];
+assert.deepStrictEqual(resourcePathCandidates('./subpkg/texture_units.png'), ROOTED_CANDIDATES);
+assert.deepStrictEqual(resourcePathCandidates('subpkg/texture_units.png'), ROOTED_CANDIDATES);
+assert.deepStrictEqual(resourcePathCandidates('./assets/texture_tiles.png')[0], 'assets/texture_tiles.png');
+assert.strictEqual(resourcePathCandidates('').length, 0);
+assert.strictEqual(resourcePathCandidates('./a.png').length, 3);
+
 const gameJson = JSON.parse(fs.readFileSync(path.join(root, 'game.json'), 'utf8'));
 assert.ok(gameJson.subpackages.some(s => s.name === 'ui' && s.root === 'subpkg/'));
 const project = JSON.parse(fs.readFileSync(path.join(root, 'project.config.json'), 'utf8'));
@@ -434,4 +446,90 @@ async function wxBoot() {
   console.log(`PLATFORM_OK audio ${ALL_SFX.length} music ${MUSIC_FILES.length} config ${keys.length} main ${(mainSize / 1048576).toFixed(2)}MB total ${((mainSize + subSize) / 1048576).toFixed(2)}MB`);
 }
 
-wxBoot().catch((e) => { console.error(e); process.exitCode = 1; });
+// --- Real-device boot: the code package root is the only valid image path ---
+// On a phone WeChat resolves local resources against the code package root;
+// a "./subpkg/x.png" src silently fails to decode even though the DevTools
+// simulator accepts it. That mismatch used to leave the phone on a bare
+// "DESERT STORMFRONT" placeholder, so the loader must fall back to the
+// package-root spelling and still bring up every texture.
+async function wxDeviceBoot() {
+  const ctxStub = new Proxy({}, {
+    get(t, k) {
+      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (k === 'measureText') return () => ({ width: 10 });
+      if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+      if (typeof t[k] === 'undefined') return () => {};
+      return t[k];
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const attempted = [];
+  const storeData = {};
+  const wxStub = {
+    createCanvas: () => ({ width: 1280, height: 720, getContext: () => ctxStub }),
+    getSystemInfoSync: () => ({
+      windowWidth: 1280, windowHeight: 720, screenWidth: 1280, screenHeight: 720,
+      safeArea: { left: 0, top: 0, right: 1280, bottom: 720 },
+    }),
+    getFileSystemManager: () => ({
+      readFileSync: (p) => { throw new Error('code package text unavailable: ' + p); },
+    }),
+    // Device behaviour: only the code-package-root path decodes.
+    createImage: () => {
+      const img = { width: 2048, height: 2048, onload: null, onerror: null };
+      let src = '';
+      Object.defineProperty(img, 'src', {
+        get: () => src,
+        set: (v) => {
+          src = v;
+          attempted.push(v);
+          setTimeout(() => {
+            if (/^\.\//.test(v)) { if (img.onerror) img.onerror(); }
+            else if (img.onload) img.onload();
+          }, 0);
+        },
+      });
+      return img;
+    },
+    loadSubpackage: ({ name, success }) => { if (success) success(); return { onProgressUpdate() {} }; },
+    getStorageSync: (k) => (k in storeData ? storeData[k] : ''),
+    setStorageSync: (k, v) => { storeData[k] = v; },
+    removeStorageSync: (k) => { delete storeData[k]; },
+    onTouchStart() {}, onTouchMove() {}, onTouchEnd() {}, onTouchCancel() {},
+    requestAnimationFrame: () => 0,
+    getMenuButtonBoundingClientRect: () => ({ left: 1180, right: 1270, top: 8, bottom: 40 }),
+    createInnerAudioContext: () => ({ src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} }),
+    showKeyboard() {}, hideKeyboard() {}, onKeyboardInput() {}, onKeyboardConfirm() {},
+  };
+  const win = { innerWidth: 1280, innerHeight: 720, addEventListener() {} };
+  global.wx = wxStub;
+  global.window = win;
+  global.requestAnimationFrame = wxStub.requestAnimationFrame;
+  try {
+    delete require.cache[require.resolve('../game.js')];
+    require('../game.js');
+    await new Promise(r => setTimeout(r, 120));
+    const g = win.__dsf;
+    assert.ok(g, 'device boot must expose the game');
+    assert.ok(g.ui.ready, 'UI must finish loading on a device');
+    assert.ok(g.ui.images['logo_application.png'], 'launcher logo must load on a device');
+    assert.ok(g.ui.images['launcher_bg.png'], 'launcher background must load on a device');
+    assert.ok(g.ui.gui && g.ui.gui.width, 'texture_gui.png must load on a device');
+    assert.ok(g.assets.images['texture_units.png'], 'texture_units.png must load on a device');
+    assert.ok(g.assets.images['texture_tiles.png'], 'texture_tiles.png must load on a device');
+    assert.ok(g.ui.font && g.ui.font.glyphs.size > 3000, 'BMFont must load on a device');
+    assert.deepStrictEqual(g.loadErrors(), [], 'a device boot must report no load errors');
+    // The package-root spelling has to be tried before the "./" one.
+    assert.ok(attempted.length > 0 && attempted[0].indexOf('./') !== 0,
+      'the code package root path must be tried first: ' + attempted[0]);
+  } finally {
+    delete global.wx;
+    delete global.window;
+    delete global.requestAnimationFrame;
+  }
+  console.log('WXDEVICE_OK package-root image paths on a real device');
+}
+
+wxBoot()
+  .then(wxDeviceBoot)
+  .catch((e) => { console.error(e); process.exitCode = 1; });

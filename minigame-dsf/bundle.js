@@ -3826,16 +3826,67 @@ function makeImage() {
   return { src: '', onload: null, onerror: null };
 }
 
-function loadImage(src) {
+// A code-package image must decode quickly; anything slower than this is
+// treated as a failure so the next candidate path gets a chance.
+const IMAGE_LOAD_TIMEOUT_MS = 15000;
+
+// WeChat resolves local resources against the code package root. A path with
+// a leading "./" only resolves inside the DevTools simulator, so on a real
+// device the very same file silently fails to decode and the screen keeps
+// the fallback placeholder. Try the package-root form first and keep the
+// "./" form as a fallback so the browser preview still works.
+function resourcePathCandidates(path) {
+  const clean = String(path || '').replace(/^\.\//, '').replace(/^\//, '');
+  if (!clean) return [];
+  const list = [clean, './' + clean, '/' + clean];
+  return list.filter((p, i) => p && list.indexOf(p) === i);
+}
+
+function loadImageOnce(src) {
   return new Promise((resolve, reject) => {
     const img = makeImage();
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(new Error('load failed: ' + src));
+    let settled = false;
+    // Some runtimes never fire onerror for a missing file, so a stuck load
+    // must not hang the boot sequence forever.
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('load timeout: ' + src));
+    }, IMAGE_LOAD_TIMEOUT_MS);
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('load failed: ' + src));
+    };
     img.src = src;
   });
 }
 
-// WeChat subpackage loader (shared by Assets and UI.load).
+// Load one image, trying every accepted spelling of its path until one of
+// them decodes. The error mentions every candidate so a device-only failure
+// can be diagnosed from the console.
+function loadImage(path) {
+  const candidates = resourcePathCandidates(path);
+  const attempt = (i) => {
+    if (i >= candidates.length) {
+      return Promise.reject(new Error('load failed: ' + path + ' (tried ' + candidates.join(', ') + ')'));
+    }
+    return loadImageOnce(candidates[i]).catch(() => attempt(i + 1));
+  };
+  return attempt(0);
+}
+
+// WeChat subpackage loader (shared by Assets and UI.load). Resolves to true
+// on success; on failure it resolves false and records why, so the boot
+// screen can tell the user what went wrong instead of showing a bare
+// placeholder.
 function loadSubpackage(name, onProgress) {
   if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -3843,17 +3894,29 @@ function loadSubpackage(name, onProgress) {
       const task = wx.loadSubpackage({
         name,
         success: () => resolve(true),
-        fail: (e) => { console.warn('[DSF] subpackage fail', e && e.errMsg); resolve(false); },
+        fail: (e) => {
+          const why = (e && e.errMsg) || 'loadSubpackage failed';
+          console.warn('[DSF] subpackage fail', why);
+          subpackageErrors.push(name + ': ' + why);
+          resolve(false);
+        },
       });
       if (task && typeof task.onProgressUpdate === 'function') {
         task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * 0.25)); });
       }
     } catch (e) {
       console.warn('[DSF] subpackage error', e && e.message);
+      subpackageErrors.push(name + ': ' + (e && e.message));
       resolve(false);
     }
   });
 }
+
+// Every subpackage/image load failure seen in this session, for diagnostics.
+const subpackageErrors = [];
+function takeLoadErrors() { return subpackageErrors.splice(0, subpackageErrors.length); }
+function peekLoadErrors() { return subpackageErrors.slice(); }
+function recordLoadError(text) { subpackageErrors.push(text); }
 
 // Large original textures live in the "ui" subpackage to keep the main
 // package below WeChat's 4MB limit; small configs stay in assets/.
@@ -3875,7 +3938,11 @@ class Assets {
     await loadSubpackage('ui');
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];
-    const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => { console.warn('[DSF] img fail', n, e.message); return null; })));
+    const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => {
+      console.warn('[DSF] img fail', n, e.message);
+      subpackageErrors.push(n + ': ' + e.message);
+      return null;
+    })));
     names.forEach((n, i) => { this.images[n] = imgs[i]; });
     this.unitCfg = await this.loadText('graphic_unit.cfg');
     this.siteCfg = await this.loadText('graphic_site.cfg');
@@ -3909,6 +3976,7 @@ class Assets {
 module.exports = {
   parseUnitCfg, parseSiteCfg, parseFrames, progressFrame, timedFrame,
   Assets, loadImage, loadSubpackage, SUBPKG_IMAGES,
+  resourcePathCandidates, takeLoadErrors, peekLoadErrors, recordLoadError,
 };
 
 };
@@ -4447,7 +4515,7 @@ module.exports = { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_FRAMES, H
 __m["js/ui.js"]=function(module,require){
 // Canvas 2D UI foundation for the original menu screens: BMFont text, buttons,
 // nine-patch panels, the shared scrolling menu background and resource loading.
-const { loadImage, loadSubpackage } = require("js/sprites.js");
+const { loadImage, loadSubpackage, peekLoadErrors, recordLoadError } = require("js/sprites.js");
 const { textFor } = require("js/embedded-text.js");
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
 
@@ -4461,21 +4529,28 @@ function makeCanvas() {
 
 function cleanFontImage(img) {
   if (!img || !img.width || !img.height) return img;
-  const c = makeCanvas();
-  c.width = img.width;
-  c.height = img.height;
-  const cctx = c.getContext('2d');
-  cctx.drawImage(img, 0, 0);
-  const pixels = cctx.getImageData(0, 0, c.width, c.height);
-  const data = pixels.data;
-  // The original glyph atlas uses alpha ~128 for the empty box background and
-  // ~223+ for strokes. Removing that box is required on colored button frames.
-  for (let i = 3; i < data.length; i += 4) {
-    const a = data[i];
-    data[i] = a <= 140 ? 0 : Math.min(255, Math.round((a - 140) * 255 / 85));
+  try {
+    const c = makeCanvas();
+    c.width = img.width;
+    c.height = img.height;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(img, 0, 0);
+    const pixels = cctx.getImageData(0, 0, c.width, c.height);
+    const data = pixels.data;
+    // The original glyph atlas uses alpha ~128 for the empty box background and
+    // ~223+ for strokes. Removing that box is required on colored button frames.
+    for (let i = 3; i < data.length; i += 4) {
+      const a = data[i];
+      data[i] = a <= 140 ? 0 : Math.min(255, Math.round((a - 140) * 255 / 85));
+    }
+    cctx.putImageData(pixels, 0, 0);
+    return c;
+  } catch (e) {
+    // getImageData is unavailable on some runtimes. The un-cleaned atlas still
+    // renders, so keep it instead of dropping the whole font.
+    console.warn('[DSF] font atlas cleanup failed', e && e.message);
+    return img;
   }
-  cctx.putImageData(pixels, 0, 0);
-  return c;
 }
 
 function readText(path) {
@@ -4788,6 +4863,7 @@ class UI {
       const path = (this.assets && this.assets.base || './') + 'subpkg/' + name;
       return loadImage(path).catch((e) => {
         console.warn('[DSF] ui image fail', name, e && e.message);
+        recordLoadError('ui/' + name + ': ' + (e && e.message));
         return null;
       });
     }));
@@ -4920,7 +4996,13 @@ class UI {
 
   drawButton(button) {
     const img = this.gui;
-    if (!img) return;
+    if (!img) {
+      // The GUI atlas lives in the "ui" subpackage. Without it the button
+      // would vanish entirely and the screen could not be left, so draw a
+      // plain frame and keep the label readable.
+      this.drawFallbackButton(button);
+      return;
+    }
     const s = button.style;
     const state = button.enabled ? Math.min(button.state, 2) : 3;
     const fx = s.fx[state] === undefined ? s.fx[s.fx.length - 1] : s.fx[state];
@@ -4935,6 +5017,24 @@ class UI {
       this.ctx.restore();
     }
     this.text(button.label, button.x + 1, button.y + 17, { maxWidth: button.w, align: 'center', color });
+  }
+
+  // Minimal stand-in for an atlas button so the menus stay usable when the
+  // subpackage textures are unavailable.
+  drawFallbackButton(button) {
+    const ctx = this.ctx;
+    const top = this.h - (button.y + button.h);
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,26,34,0.88)';
+    ctx.fillRect(button.x, top, button.w, button.h);
+    ctx.strokeStyle = button.state === 2 ? COLORS.green : 'rgba(190,200,215,0.75)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(button.x + 1, top + 1, button.w - 2, button.h - 2);
+    ctx.restore();
+    if (!button.label) return;
+    this.text(button.label, button.x + 1, button.y + 17, {
+      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white,
+    });
   }
 
   showToast(text, now) {
@@ -5092,7 +5192,15 @@ class SplashScreen extends ScreenBase {
       const src = { x: 0, y: 0, w: logo.width, h: logo.height };
       ui.drawRegion(logo, src, this.logo.x, this.logo.y, this.logo.w, this.logo.h);
     } else {
+      // The logo lives in the "ui" subpackage, so a device that cannot read
+      // subpackage images lands here. Name the failing assets instead of
+      // showing a bare title that looks like a finished screen.
       ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, { color: COLORS.white });
+      const errors = this.game && this.game.loadErrors ? this.game.loadErrors() : [];
+      if (errors.length) {
+        ui.text('贴图加载失败：' + errors.slice(0, 3).join('；'),
+          ui.w / 2 - 170, ui.h * 0.62 - 28, { color: COLORS.caption });
+      }
     }
     for (const b of this.buttons) ui.drawButton(b);
   }
@@ -6046,7 +6154,7 @@ __m["js/game.js"]=function(module,require){
 const { World, DT } = require("js/world.js");
 const { AIController } = require("js/ai.js");
 const { Renderer } = require("js/render.js");
-const { Assets } = require("js/sprites.js");
+const { Assets, peekLoadErrors } = require("js/sprites.js");
 const { UNIT_TYPES } = require("js/data.js");
 const { UI, MenuBackground } = require("js/ui.js");
 const { createScreens } = require("js/screens.js");
@@ -6330,6 +6438,19 @@ class Game {
   }
 
   loadUI(onProgress) { return this.ui.load(onProgress); }
+
+  // Resource load failures, so a screen that falls back to a placeholder can
+  // name the assets that could not be decoded instead of looking finished.
+  loadErrors() {
+    const errors = peekLoadErrors();
+    for (const name of ['texture_units.png', 'texture_gui.png', 'texture_tiles.png']) {
+      if (this.assets && !this.assets.images[name]) {
+        const hit = errors.some(e => e.indexOf(name) >= 0);
+        if (!hit) errors.push(name + ': 未加载');
+      }
+    }
+    return errors;
+  }
 
   setState(next) {
     if (STATES.indexOf(next) < 0) throw new Error('unknown game state: ' + next);
@@ -9739,6 +9860,10 @@ assets.load().then(() => {
   return game.loadUI((p) => drawLoading('正在加载界面资源...', p));
 }).then(() => {
   game.start(Date.now());
+  const errs = game.loadErrors();
+  if (errs.length) {
+    console.error('[DSF] 贴图加载失败', errs.join(' | '));
+  }
   if (typeof console !== 'undefined' && console.log) {
     console.log('[DSF] mini-game started', W, H, 'state', game.state,
       'units', game.world.units.length, 'sprites', game.renderer.useSprites,

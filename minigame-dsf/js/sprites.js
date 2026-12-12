@@ -116,16 +116,67 @@ function makeImage() {
   return { src: '', onload: null, onerror: null };
 }
 
-function loadImage(src) {
+// A code-package image must decode quickly; anything slower than this is
+// treated as a failure so the next candidate path gets a chance.
+const IMAGE_LOAD_TIMEOUT_MS = 15000;
+
+// WeChat resolves local resources against the code package root. A path with
+// a leading "./" only resolves inside the DevTools simulator, so on a real
+// device the very same file silently fails to decode and the screen keeps
+// the fallback placeholder. Try the package-root form first and keep the
+// "./" form as a fallback so the browser preview still works.
+function resourcePathCandidates(path) {
+  const clean = String(path || '').replace(/^\.\//, '').replace(/^\//, '');
+  if (!clean) return [];
+  const list = [clean, './' + clean, '/' + clean];
+  return list.filter((p, i) => p && list.indexOf(p) === i);
+}
+
+function loadImageOnce(src) {
   return new Promise((resolve, reject) => {
     const img = makeImage();
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(new Error('load failed: ' + src));
+    let settled = false;
+    // Some runtimes never fire onerror for a missing file, so a stuck load
+    // must not hang the boot sequence forever.
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('load timeout: ' + src));
+    }, IMAGE_LOAD_TIMEOUT_MS);
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('load failed: ' + src));
+    };
     img.src = src;
   });
 }
 
-// WeChat subpackage loader (shared by Assets and UI.load).
+// Load one image, trying every accepted spelling of its path until one of
+// them decodes. The error mentions every candidate so a device-only failure
+// can be diagnosed from the console.
+function loadImage(path) {
+  const candidates = resourcePathCandidates(path);
+  const attempt = (i) => {
+    if (i >= candidates.length) {
+      return Promise.reject(new Error('load failed: ' + path + ' (tried ' + candidates.join(', ') + ')'));
+    }
+    return loadImageOnce(candidates[i]).catch(() => attempt(i + 1));
+  };
+  return attempt(0);
+}
+
+// WeChat subpackage loader (shared by Assets and UI.load). Resolves to true
+// on success; on failure it resolves false and records why, so the boot
+// screen can tell the user what went wrong instead of showing a bare
+// placeholder.
 function loadSubpackage(name, onProgress) {
   if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -133,17 +184,29 @@ function loadSubpackage(name, onProgress) {
       const task = wx.loadSubpackage({
         name,
         success: () => resolve(true),
-        fail: (e) => { console.warn('[DSF] subpackage fail', e && e.errMsg); resolve(false); },
+        fail: (e) => {
+          const why = (e && e.errMsg) || 'loadSubpackage failed';
+          console.warn('[DSF] subpackage fail', why);
+          subpackageErrors.push(name + ': ' + why);
+          resolve(false);
+        },
       });
       if (task && typeof task.onProgressUpdate === 'function') {
         task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * 0.25)); });
       }
     } catch (e) {
       console.warn('[DSF] subpackage error', e && e.message);
+      subpackageErrors.push(name + ': ' + (e && e.message));
       resolve(false);
     }
   });
 }
+
+// Every subpackage/image load failure seen in this session, for diagnostics.
+const subpackageErrors = [];
+function takeLoadErrors() { return subpackageErrors.splice(0, subpackageErrors.length); }
+function peekLoadErrors() { return subpackageErrors.slice(); }
+function recordLoadError(text) { subpackageErrors.push(text); }
 
 // Large original textures live in the "ui" subpackage to keep the main
 // package below WeChat's 4MB limit; small configs stay in assets/.
@@ -165,7 +228,11 @@ class Assets {
     await loadSubpackage('ui');
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];
-    const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => { console.warn('[DSF] img fail', n, e.message); return null; })));
+    const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => {
+      console.warn('[DSF] img fail', n, e.message);
+      subpackageErrors.push(n + ': ' + e.message);
+      return null;
+    })));
     names.forEach((n, i) => { this.images[n] = imgs[i]; });
     this.unitCfg = await this.loadText('graphic_unit.cfg');
     this.siteCfg = await this.loadText('graphic_site.cfg');
@@ -199,4 +266,5 @@ class Assets {
 module.exports = {
   parseUnitCfg, parseSiteCfg, parseFrames, progressFrame, timedFrame,
   Assets, loadImage, loadSubpackage, SUBPKG_IMAGES,
+  resourcePathCandidates, takeLoadErrors, peekLoadErrors, recordLoadError,
 };

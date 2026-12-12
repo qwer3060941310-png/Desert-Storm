@@ -95,6 +95,10 @@ assets.load().then(() => {
   return game.loadUI((p) => drawLoading('正在加载界面资源...', p));
 }).then(() => {
   game.start(Date.now());
+  const errs = game.loadErrors();
+  if (errs.length) {
+    console.error('[DSF] 贴图加载失败', errs.join(' | '));
+  }
   if (typeof console !== 'undefined' && console.log) {
     console.log('[DSF] mini-game started', W, H, 'state', game.state,
       'units', game.world.units.length, 'sprites', game.renderer.useSprites,

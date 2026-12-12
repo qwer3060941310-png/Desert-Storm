@@ -1,6 +1,6 @@
 // Canvas 2D UI foundation for the original menu screens: BMFont text, buttons,
 // nine-patch panels, the shared scrolling menu background and resource loading.
-const { loadImage, loadSubpackage } = require('./sprites.js');
+const { loadImage, loadSubpackage, peekLoadErrors, recordLoadError } = require('./sprites.js');
 const { textFor } = require('./embedded-text.js');
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
 
@@ -14,21 +14,28 @@ function makeCanvas() {
 
 function cleanFontImage(img) {
   if (!img || !img.width || !img.height) return img;
-  const c = makeCanvas();
-  c.width = img.width;
-  c.height = img.height;
-  const cctx = c.getContext('2d');
-  cctx.drawImage(img, 0, 0);
-  const pixels = cctx.getImageData(0, 0, c.width, c.height);
-  const data = pixels.data;
-  // The original glyph atlas uses alpha ~128 for the empty box background and
-  // ~223+ for strokes. Removing that box is required on colored button frames.
-  for (let i = 3; i < data.length; i += 4) {
-    const a = data[i];
-    data[i] = a <= 140 ? 0 : Math.min(255, Math.round((a - 140) * 255 / 85));
+  try {
+    const c = makeCanvas();
+    c.width = img.width;
+    c.height = img.height;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(img, 0, 0);
+    const pixels = cctx.getImageData(0, 0, c.width, c.height);
+    const data = pixels.data;
+    // The original glyph atlas uses alpha ~128 for the empty box background and
+    // ~223+ for strokes. Removing that box is required on colored button frames.
+    for (let i = 3; i < data.length; i += 4) {
+      const a = data[i];
+      data[i] = a <= 140 ? 0 : Math.min(255, Math.round((a - 140) * 255 / 85));
+    }
+    cctx.putImageData(pixels, 0, 0);
+    return c;
+  } catch (e) {
+    // getImageData is unavailable on some runtimes. The un-cleaned atlas still
+    // renders, so keep it instead of dropping the whole font.
+    console.warn('[DSF] font atlas cleanup failed', e && e.message);
+    return img;
   }
-  cctx.putImageData(pixels, 0, 0);
-  return c;
 }
 
 function readText(path) {
@@ -341,6 +348,7 @@ class UI {
       const path = (this.assets && this.assets.base || './') + 'subpkg/' + name;
       return loadImage(path).catch((e) => {
         console.warn('[DSF] ui image fail', name, e && e.message);
+        recordLoadError('ui/' + name + ': ' + (e && e.message));
         return null;
       });
     }));
@@ -473,7 +481,13 @@ class UI {
 
   drawButton(button) {
     const img = this.gui;
-    if (!img) return;
+    if (!img) {
+      // The GUI atlas lives in the "ui" subpackage. Without it the button
+      // would vanish entirely and the screen could not be left, so draw a
+      // plain frame and keep the label readable.
+      this.drawFallbackButton(button);
+      return;
+    }
     const s = button.style;
     const state = button.enabled ? Math.min(button.state, 2) : 3;
     const fx = s.fx[state] === undefined ? s.fx[s.fx.length - 1] : s.fx[state];
@@ -488,6 +502,24 @@ class UI {
       this.ctx.restore();
     }
     this.text(button.label, button.x + 1, button.y + 17, { maxWidth: button.w, align: 'center', color });
+  }
+
+  // Minimal stand-in for an atlas button so the menus stay usable when the
+  // subpackage textures are unavailable.
+  drawFallbackButton(button) {
+    const ctx = this.ctx;
+    const top = this.h - (button.y + button.h);
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,26,34,0.88)';
+    ctx.fillRect(button.x, top, button.w, button.h);
+    ctx.strokeStyle = button.state === 2 ? COLORS.green : 'rgba(190,200,215,0.75)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(button.x + 1, top + 1, button.w - 2, button.h - 2);
+    ctx.restore();
+    if (!button.label) return;
+    this.text(button.label, button.x + 1, button.y + 17, {
+      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white,
+    });
   }
 
   showToast(text, now) {

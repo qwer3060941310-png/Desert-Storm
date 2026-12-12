@@ -4,7 +4,7 @@
 const { World, DT } = require('./world.js');
 const { AIController } = require('./ai.js');
 const { Renderer } = require('./render.js');
-const { Assets } = require('./sprites.js');
+const { Assets, peekLoadErrors } = require('./sprites.js');
 const { UNIT_TYPES } = require('./data.js');
 const { UI, MenuBackground } = require('./ui.js');
 const { createScreens } = require('./screens.js');
@@ -288,6 +288,19 @@ class Game {
   }
 
   loadUI(onProgress) { return this.ui.load(onProgress); }
+
+  // Resource load failures, so a screen that falls back to a placeholder can
+  // name the assets that could not be decoded instead of looking finished.
+  loadErrors() {
+    const errors = peekLoadErrors();
+    for (const name of ['texture_units.png', 'texture_gui.png', 'texture_tiles.png']) {
+      if (this.assets && !this.assets.images[name]) {
+        const hit = errors.some(e => e.indexOf(name) >= 0);
+        if (!hit) errors.push(name + ': 未加载');
+      }
+    }
+    return errors;
+  }
 
   setState(next) {
     if (STATES.indexOf(next) < 0) throw new Error('unknown game state: ' + next);
