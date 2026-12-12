@@ -33,6 +33,7 @@ fs.writeFileSync(path.join(root, 'js', 'embedded-text.js'), embedSrc, 'utf8');
 const modules = {
   'js/data.js': 'js/data.js',
   'js/terrain.js': 'js/terrain.js',
+  'js/display.js': 'js/display.js',
   'js/pathfinder.js': 'js/pathfinder.js',
   'js/parser.js': 'js/parser.js',
   'js/modes.js': 'js/modes.js',

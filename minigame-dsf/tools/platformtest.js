@@ -279,7 +279,8 @@ assert.strictEqual(g5.audio.musicPlaying, false, 'leaving the battle stops the m
 const opts = g2.screens.options;
 const keys = opts.rows.map(r => r.key);
 for (const k of ['worldSpeed', 'musicVolume', 'sfxVolume', 'language', 'showAI',
-  'renderDetails', 'showTutorial', 'statistics', 'touchScroll', 'typingEnabled', 'audioEnabled']) {
+  'renderDetails', 'renderQuality', 'showTutorial', 'statistics', 'touchScroll',
+  'typingEnabled', 'audioEnabled']) {
   assert.ok(keys.includes(k), `missing option ${k}`);
 }
 assert.ok(keys.indexOf('audioBase') < 0, 'the audio source is a switch, not a list of bases');
@@ -549,7 +550,7 @@ async function wxBoot() {
     for (const k of ['start', 'move', 'end', 'cancel']) assert.strictEqual(typeof touches[k], 'function');
     g.setState('menu');
     g.setState('options');
-    assert.strictEqual(g.screens.options.rows.length, 11);
+    assert.strictEqual(g.screens.options.rows.length, 12);
     g.setSetting('musicVolume', 0.25);
     assert.ok(storeData['user.config'] && JSON.parse(storeData['user.config']).musicVolume === 0.25,
       'settings must persist through wx storage');
@@ -674,6 +675,160 @@ async function wxDeviceBoot() {
   console.log('WXDEVICE_OK package-root image paths on a real device');
 }
 
+// --- Device pixel ratio: the picture must be drawn in physical pixels ---
+// Since WeChat 7.0.3 the platform no longer scales the on-screen canvas up to
+// the screen: whatever size the game sets is the size the system draws. A
+// canvas of logical size alone is therefore stretched by the system and the
+// phone picture turns soft. The game has to size the backing store with the
+// device pixel ratio and scale the context, while the layout and the hit
+// tests keep their logical pixels.
+function dprMathTest() {
+  const {
+    computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf,
+  } = require('../js/display.js');
+  assert.strictEqual(pixelRatioOf(null), 1);
+  assert.strictEqual(pixelRatioOf({ pixelRatio: 3 }), 3);
+  assert.strictEqual(computeRenderScale(844, 390, 3), 3, 'a 3x phone renders in 3x');
+  assert.strictEqual(computeRenderScale(844, 390, 1), 1, 'a 1x screen stays at 1x');
+  assert.strictEqual(computeRenderScale(844, 390, 2.75), 2.75,
+    'a quarter step keeps the 128 pixel tiles on the device grid');
+  assert.strictEqual(computeRenderScale(844, 390, 4), 3, 'the render scale is capped at 3');
+  assert.ok(computeRenderScale(4096, 4096, 3) <= 1,
+    'a huge screen falls back below the device pixel ratio');
+  const budget = computeRenderScale(2000, 2000, 3);
+  assert.ok(budget < 3 && budget >= 0.75, 'a huge canvas is limited by the pixel budget: ' + budget);
+  assert.strictEqual(nextLowerScale(3), 2);
+  assert.strictEqual(nextLowerScale(2), 1.5);
+  assert.strictEqual(nextLowerScale(1.5), 1);
+  assert.strictEqual(nextLowerScale(1), 0, 'the ladder ends at 1x');
+  assert.strictEqual(renderScaleForQuality('smooth', 3, 844, 390), 1);
+  assert.strictEqual(renderScaleForQuality('balanced', 3, 844, 390), 2);
+  assert.strictEqual(renderScaleForQuality('high', 3, 844, 390), 3);
+  assert.strictEqual(renderScaleForQuality('auto', 3, 844, 390), 3);
+}
+
+// The world stub of the renderer tests: enough for a terrain frame.
+function stubWorld() {
+  return {
+    time: 0, width: 6, height: 6, mode: {},
+    players: [{ id: 0 }],
+    units: [],
+    grid: { cornerMask: () => 0 },
+    map: { sites: [] },
+    player: () => ({ id: 0, resources: 0 }),
+    isDestroyed: () => false,
+    isUnitVisible: () => true,
+    gameOver: null,
+  };
+}
+
+async function dprBoot() {
+  const transforms = [];
+  const canvases = [];
+  const calls = { fill: 0, draw: 0 };
+  const makeCtx = (record) => new Proxy({}, {
+    get(t, k) {
+      if (k === 'setTransform') return (...a) => { if (record) transforms.push(a); };
+      if (k === 'fillRect') return () => { calls.fill++; };
+      if (k === 'drawImage') return () => { calls.draw++; };
+      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (k === 'measureText') return () => ({ width: 10 });
+      if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+      if (typeof t[k] === 'undefined') return () => {};
+      return t[k];
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const ctxStub = makeCtx(true);
+  const storeData = {};
+  const wxStub = {
+    createCanvas: () => {
+      const c = { width: 844, height: 390, getContext: () => ctxStub };
+      canvases.push(c);
+      return c;
+    },
+    getSystemInfoSync: () => ({
+      windowWidth: 844, windowHeight: 390, screenWidth: 844, screenHeight: 390,
+      pixelRatio: 3, safeArea: { left: 0, top: 0, right: 844, bottom: 390 },
+    }),
+    getFileSystemManager: () => ({
+      readFileSync: (p) => { throw new Error('code package text unavailable: ' + p); },
+    }),
+    createImage: () => {
+      const img = { width: 2048, height: 2048, onload: null, onerror: null };
+      let src = '';
+      Object.defineProperty(img, 'src', {
+        get: () => src,
+        set: (v) => { src = v; setTimeout(() => img.onload && img.onload(), 0); },
+      });
+      return img;
+    },
+    loadSubpackage: ({ success }) => { if (success) success(); return { onProgressUpdate() {} }; },
+    getStorageSync: (k) => (k in storeData ? storeData[k] : ''),
+    setStorageSync: (k, v) => { storeData[k] = v; },
+    removeStorageSync: (k) => { delete storeData[k]; },
+    onTouchStart() {}, onTouchMove() {}, onTouchEnd() {}, onTouchCancel() {},
+    requestAnimationFrame: () => 0,
+    getMenuButtonBoundingClientRect: () => ({ left: 754, right: 844, top: 8, bottom: 40 }),
+    createInnerAudioContext: () => ({ src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} }),
+    showKeyboard() {}, hideKeyboard() {}, onKeyboardInput() {}, onKeyboardConfirm() {},
+  };
+  const win = { innerWidth: 844, innerHeight: 390, addEventListener() {} };
+  global.wx = wxStub;
+  global.window = win;
+  global.requestAnimationFrame = wxStub.requestAnimationFrame;
+  try {
+    delete require.cache[require.resolve('../game.js')];
+    require('../game.js');
+    await new Promise(r => setTimeout(r, 120));
+    const g = win.__dsf;
+    assert.ok(g, 'the device pixel boot must expose the game');
+    const main = canvases[0];
+    assert.strictEqual(main.width, 2532, 'the backing store carries the device pixels');
+    assert.strictEqual(main.height, 1170);
+    assert.strictEqual(g.renderScale, 3, 'the frame is drawn in 3x');
+    assert.strictEqual(g.renderer.viewW, 844, 'the layout keeps the logical width');
+    assert.strictEqual(g.renderer.viewH, 390);
+    assert.strictEqual(g.ui.canvasW, 844, 'the menu keeps the logical width');
+    // The context carries the device scale ...
+    g.ui.begin();
+    assert.deepStrictEqual(transforms[transforms.length - 2].slice(0, 4), [3, 0, 0, 3],
+      'the menu background covers the physical canvas');
+    assert.deepStrictEqual(transforms[transforms.length - 1].slice(0, 4),
+      [g.ui.scale * 3, 0, 0, g.ui.scale * 3], 'the menu content is scaled by the device ratio');
+    // ... and the logical picture does not move: the same logical viewport
+    // draws the same tiles and picks the same tiles as a 1x screen.
+    const reference = new Game(
+      { width: 844, height: 390, getContext: () => makeCtx(false) },
+      () => {}, g.assets, memoryStorage());
+    reference.setViewport(844, 390, 844, 390);
+    reference.renderer.offsetY = g.renderer.offsetY;
+    reference.renderer.hud = null;
+    g.renderer.hud = null;
+    const world = stubWorld();
+    calls.fill = 0; calls.draw = 0;
+    reference.renderer.render(world);
+    const referenceFills = calls.fill;
+    const referenceDraws = calls.draw;
+    calls.fill = 0; calls.draw = 0;
+    g.renderer.render(world);
+    assert.strictEqual(calls.fill, referenceFills, 'the same logical picture is drawn at every scale');
+    assert.strictEqual(calls.draw, referenceDraws);
+    assert.deepStrictEqual(g.renderer.visibleTileBounds(), reference.renderer.visibleTileBounds(),
+      'the visible tiles do not depend on the render scale');
+    // The touch coordinates stay logical: a tap at the same place picks the
+    // same tile no matter how many device pixels the frame has.
+    assert.deepStrictEqual(g.renderer.screenToWorld(300, 200), reference.renderer.screenToWorld(300, 200),
+      'the hit test does not move with the render scale');
+    assert.deepStrictEqual(g.ui.toLogical(300, 200), reference.ui.toLogical(300, 200));
+  } finally {
+    delete global.wx;
+    delete global.window;
+    delete global.requestAnimationFrame;
+  }
+  console.log('DPR_OK device pixel canvas, unchanged logical picture and hit tests');
+}
+
 // --- The UI textures and the sound bank are downloaded in parallel ---
 // Both subpackages are independent, so the boot must fetch them together and
 // the progress bar must follow the slower one.
@@ -723,4 +878,5 @@ async function parallelSubpackageTest() {
 wxBoot()
   .then(parallelSubpackageTest)
   .then(wxDeviceBoot)
+  .then(() => { dprMathTest(); return dprBoot(); })
   .catch((e) => { console.error(e); process.exitCode = 1; });

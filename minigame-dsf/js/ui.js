@@ -327,6 +327,9 @@ class UI {
     this.assets = assets;
     this.canvasW = canvas.width || 1280;
     this.canvasH = canvas.height || 720;
+    // The device pixel ratio the menu is drawn with; the logical size above
+    // stays the layout size (see js/display.js).
+    this.renderScale = 1;
     this.w = 1280;
     this.h = 720;
     this.scale = 1;
@@ -374,6 +377,14 @@ class UI {
     return this;
   }
 
+  // The device pixel ratio the menu is drawn with.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    return s;
+  }
+
   // Keep the original 1280x720 layout density, but extend the logical canvas
   // along the wider axis so the menu background always fills the visible area.
   setViewport(canvasW, canvasH, inputW, inputH) {
@@ -410,12 +421,16 @@ class UI {
 
   begin() {
     const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // The context carries the device scale, so the menu is drawn into the
+    // physical pixel canvas while the layout keeps its logical pixels.
+    const s = this.renderScale;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = true;
     ctx.fillStyle = '#0d141d';
-    ctx.fillRect(0, 0, this.canvasW, this.canvasH);
-    ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX, this.offsetY);
+    ctx.fillRect(0, 0, this.canvasW + 1, this.canvasH + 1);
+    ctx.setTransform(this.scale * s, 0, 0, this.scale * s, this.offsetX * s, this.offsetY * s);
   }
 
   // Draw an atlas region using the original bottom-left destination coordinates.

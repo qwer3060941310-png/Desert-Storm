@@ -17,6 +17,7 @@ const { Hud } = require('./hud.js');
 const { MultiplayerSession } = require('./session.js');
 const { GameAudio, PACKAGE_AUDIO_BASE } = require('./audio.js');
 const { isEnemyOf } = require('./commander.js');
+const { computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf } = require('./display.js');
 const msg = require('./i18n.js');
 
 const HUMAN_ID = 0;
@@ -28,6 +29,11 @@ const RESULT_DIALOG_DELAY_MS = 2000;
 // the audio settings changes so old configurations are migrated to the
 // packaged bank instead of staying silent.
 const AUDIO_BASE_VERSION = 3;
+// The performance guard watches the frame time over this many frames before
+// it decides that the device cannot afford the device pixel ratio.
+const QUALITY_SAMPLE_FRAMES = 90;
+// A frame slower than this (milliseconds) means the render scale is too high.
+const QUALITY_SLOW_FRAME_MS = 24;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -51,6 +57,10 @@ class Game {
       renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
       typingEnabled: true, language: 'zh', audioEnabled: true,
       audioBase: PACKAGE_AUDIO_BASE, audioBaseVersion: AUDIO_BASE_VERSION,
+      // auto = the device pixel ratio with a performance guard, the other
+      // levels pin the render scale so the player can trade sharpness for
+      // the frame rate (see js/display.js).
+      renderQuality: 'auto',
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -95,7 +105,17 @@ class Game {
     this._touches = new Map();
     this._pinch = null;
     this.screens = createScreens(this.ui, this.menuBackground, this);
-    this.setViewport(canvas.width || 1280, canvas.height || 720);
+    // The logical viewport: the layout, the projection and the hit tests use
+    // these pixels, the canvas backing store is the physical size.
+    this.viewW = 1280;
+    this.viewH = 720;
+    this.devicePixelRatio = 1;
+    this.renderScale = 1;
+    this.targetRenderScale = 1;
+    this.autoQuality = true;
+    this._frameCost = 0;
+    this._frameCount = 0;
+    this.setViewport(1280, 720);
 
     // Selection panels open only after the player taps a unit or building.
     this.renderer.selected.clear();
@@ -131,6 +151,7 @@ class Game {
       this.hud.minimapVisible = !!value;
       this.hud.minimapExpanded = !!value;
     }
+    if (key === 'renderQuality') this.applyRenderQuality(value);
     if (key === 'typingEnabled' && this.multiplayer) this.multiplayer.client.typingEnabled = !!value;
     try { if (this.storage && this.storage.setItem) this.storage.setItem('user.config', JSON.stringify(this.settings)); }
     catch (e) { /* quota */ }
@@ -167,12 +188,69 @@ class Game {
   }
 
   setViewport(w, h, inputW, inputH) {
+    this.viewW = w;
+    this.viewH = h;
     this.renderer.resize(w, h);
     this.ui.setViewport(w, h, inputW || w, inputH || h);
     this.hud.layout(w, h, this.safeInsets);
     for (const key of Object.keys(this.screens)) {
       if (key !== 'playing') this.screens[key].layout(this.ui.w, this.ui.h);
     }
+  }
+
+  // The device pixel ratio the frame is rendered with. The backing store
+  // becomes "logical size x scale" and every draw call is scaled by the same
+  // factor, so the picture is drawn in physical pixels while the layout and
+  // the hit tests stay in logical pixels.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    this.renderer.setRenderScale(s);
+    this.ui.setRenderScale(s);
+    this.setViewport(this.viewW, this.viewH);
+    return s;
+  }
+
+  // The render scale the quality setting asks for. "auto" renders at the
+  // device pixel ratio and may step down when the device cannot keep up.
+  applyRenderQuality(quality) {
+    const dpr = pixelRatioOf(this.devicePixelRatio);
+    const w = this.viewW || 1280;
+    const h = this.viewH || 720;
+    this.autoQuality = quality === 'auto';
+    const target = renderScaleForQuality(quality, dpr, w, h);
+    this.targetRenderScale = target;
+    this.setRenderScale(target);
+    return target;
+  }
+
+  // The performance guard: the device pixel ratio costs fill rate, so a
+  // phone that cannot hold the frame rate steps the render scale down until
+  // the picture fits again.
+  updateRenderQuality(frameMs) {
+    if (!this.autoQuality) return;
+    const ms = Number(frameMs);
+    // A pause (the app went to the background) is not a rendering cost.
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 100) return;
+    this._frameCost += ms;
+    this._frameCount++;
+    if (this._frameCount < QUALITY_SAMPLE_FRAMES) return;
+    const average = this._frameCost / this._frameCount;
+    this._frameCost = 0;
+    this._frameCount = 0;
+    if (average > QUALITY_SLOW_FRAME_MS && this.renderScale > 1) {
+      const lower = nextLowerScale(this.renderScale);
+      if (lower > 0 && lower < this.renderScale) {
+        this.setRenderScale(lower);
+        if (console && console.warn) {
+          console.warn('[DSF] render scale lowered to', lower, 'frame', average.toFixed(1), 'ms');
+        }
+      }
+    }
+    // The scale is never raised again on its own: a device that cannot hold
+    // the device pixel ratio would only oscillate. The quality setting in
+    // the options screen restores it.
   }
 
   uiPoint(x, y) { return this.ui.toLogical(x, y); }
@@ -583,6 +661,9 @@ class Game {
       this.lastFrameMs = t;
       if (dt < 0) dt = 0;
       if (dt > 0.25) dt = 0.25; // clamp big pauses
+      // The device pixel ratio costs fill rate: keep an eye on the frame time
+      // and lower the render scale when the device cannot keep up.
+      this.updateRenderQuality(frameMs);
       if (this.state === 'playing') {
         if (this.sessionMode === 'multiplayer' && this.net) {
           // GameClient.update(): SYNC batches drive the fixed 33ms steps.
@@ -645,7 +726,10 @@ class Game {
     if (overlay) {
       const alpha = overlay.update(deltaMs);
       if (alpha > 0) {
-        ui.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        // The artwork is drawn in logical pixels; the context carries the
+        // device scale so the loading screen is as sharp as the game.
+        const s = ui.renderScale || 1;
+        ui.ctx.setTransform(s, 0, 0, s, 0, 0);
         overlay.draw(ui.ctx, ui.canvasW, ui.canvasH, alpha);
       } else {
         this.loadingOverlay = null;

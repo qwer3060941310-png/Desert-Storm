@@ -10,6 +10,9 @@ function tr(key, fallback) {
   return msg[key] || fallback || key;
 }
 
+// The render quality levels of the options screen (see js/display.js).
+const QUALITY_LABELS = { auto: '自动', high: '高清', balanced: '均衡', smooth: '流畅' };
+
 function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
 }
@@ -813,6 +816,9 @@ class OptionsScreen extends PanelScreen {
       { key: 'language', label: '语言', values: ['zh', 'en'] },
       { key: 'showAI', label: '显示 AI 调试', values: [false, true] },
       { key: 'renderDetails', label: '渲染细节', values: [false, true] },
+      // The render scale of the picture: "auto" draws in the device pixels and
+      // steps down when the device cannot keep the frame rate up.
+      { key: 'renderQuality', label: '画面精度', values: ['auto', 'high', 'balanced', 'smooth'] },
       { key: 'showTutorial', label: '显示教程', values: [false, true] },
       { key: 'statistics', label: '统计面板', values: [false, true] },
       { key: 'touchScroll', label: '触摸滚屏', values: [false, true] },
@@ -912,7 +918,8 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : String(value);
+            : row.key === 'renderQuality' ? (QUALITY_LABELS[value] || String(value))
+              : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,
         align: 'center', color: COLORS.listText,

@@ -377,6 +377,78 @@ TerrainGrid.NEIGHBORS = TerrainGrid.neighbors();
 module.exports = { TerrainGrid };
 
 };
+__m["js/display.js"]=function(module,require){
+// Device pixel ratio handling for the WeChat mini game.
+//
+// Since WeChat 7.0.3 the platform no longer scales the on-screen canvas up to
+// the physical screen: the canvas is drawn at exactly the size the game sets.
+// A canvas that is only as big as the logical window is therefore stretched by
+// the system and the whole frame turns soft - that is what made the phone
+// picture blurry.
+//
+// The fix is the standard one: the backing store becomes "logical size x
+// device pixel ratio" and the 2D context is scaled by the same factor. The
+// layout, the isometric projection and the hit tests keep working in logical
+// pixels, while the pixels land on the device grid.
+const MAX_RENDER_SCALE = 3;         // above 3 the 1x art gains nothing
+const MIN_RENDER_SCALE = 0.75;      // below 1 the system has to upscale again
+const MAX_CANVAS_PIXELS = 4200000;  // fill-rate budget of a single frame
+const MAX_CANVAS_SIDE = 4096;       // Android/iOS hard limit per canvas side
+// The ladder the performance guard walks down when a device cannot keep up.
+const RENDER_SCALE_LADDER = [3, 2, 1.5, 1];
+
+// The device pixel ratio of the screen; 1 when the platform reports none.
+function pixelRatioOf(info) {
+  const raw = typeof info === 'number' ? info : (info && info.pixelRatio);
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+// The render scale: how many device pixels one logical pixel covers.
+function computeRenderScale(logicalW, logicalH, pixelRatio, options) {
+  const o = options || {};
+  const maxScale = o.maxScale || MAX_RENDER_SCALE;
+  const budget = o.maxPixels || MAX_CANVAS_PIXELS;
+  const maxSide = o.maxSide || MAX_CANVAS_SIDE;
+  const w = Math.max(1, Number(logicalW) || 1);
+  const h = Math.max(1, Number(logicalH) || 1);
+  let s = Math.min(pixelRatioOf(pixelRatio), maxScale);
+  // The canvas has to stay inside the platform limits ...
+  s = Math.min(s, maxSide / w, maxSide / h);
+  // ... and inside the fill-rate budget of one frame.
+  const pixels = w * h * s * s;
+  if (pixels > budget) s = s * Math.sqrt(budget / pixels);
+  // A quarter step keeps the 128 pixel tiles on the device pixel grid.
+  s = Math.floor(s * 4) / 4;
+  return Math.max(MIN_RENDER_SCALE, s);
+}
+
+// The next lower scale of the ladder, or 0 when the scale is already 1.
+function nextLowerScale(scale) {
+  for (const s of RENDER_SCALE_LADDER) if (s < scale - 1e-6) return s;
+  return 0;
+}
+
+// The render scale a quality setting asks for. "auto" renders at the device
+// pixel ratio and may be lowered by the performance guard, the other levels
+// are fixed so the player can trade sharpness for the frame rate.
+function renderScaleForQuality(quality, pixelRatio, logicalW, logicalH) {
+  const dpr = pixelRatioOf(pixelRatio);
+  switch (quality) {
+    case 'high': return computeRenderScale(logicalW, logicalH, dpr);
+    case 'balanced': return computeRenderScale(logicalW, logicalH, Math.min(dpr, 2));
+    case 'smooth': return 1;
+    default: return computeRenderScale(logicalW, logicalH, dpr);
+  }
+}
+
+module.exports = {
+  MAX_RENDER_SCALE, MIN_RENDER_SCALE, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE,
+  RENDER_SCALE_LADDER, pixelRatioOf, computeRenderScale, nextLowerScale,
+  renderScaleForQuality,
+};
+
+};
 __m["js/pathfinder.js"]=function(module,require){
 // Port of world/DirectionFieldPathFinder.java + TerrainGrid.findNeighbor().
 // The Java build() precomputes a W*H*W*H byte field for every possible target.
@@ -2961,7 +3033,13 @@ class Renderer {
     this.scale = BASE_TILE;
     this.cameraX = 20;
     this.cameraY = 20;
-    this.offsetX = canvas.width / 2;
+    // The logical viewport: the projection, the culling and the hit tests
+    // work in these pixels. The canvas backing store is the physical size,
+    // "logical size x renderScale" (see js/display.js).
+    this.viewW = canvas.width || 1280;
+    this.viewH = canvas.height || 720;
+    this.renderScale = 1;
+    this.offsetX = this.viewW / 2;
     this.offsetY = 80;
     this.selected = new Set();
     this.hovered = new Set(); // GameScreen.hoveredUnits: unit under the pointer
@@ -2978,10 +3056,40 @@ class Renderer {
     this.frameCounter = 0;   // Java GameScreen frame counter (flag waves)
   }
 
+  // The device pixel ratio the frame is rendered with.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    this.resize(this.viewW, this.viewH);
+    return s;
+  }
+
   resize(w, h) {
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.viewW = w;
+    this.viewH = h;
     this.offsetX = w / 2;
+    // The backing store is the physical pixel size. WeChat 7.0.3+ draws the
+    // on-screen canvas at exactly this size, so it has to carry the device
+    // pixels - a canvas of logical size alone would be stretched by the
+    // system and the whole picture would turn soft.
+    const s = this.renderScale;
+    const cw = Math.max(1, Math.round(w * s));
+    const ch = Math.max(1, Math.round(h * s));
+    const canvas = this.canvas;
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+  }
+
+  // Snap a logical coordinate to the drawing grid. At an integer render scale
+  // the logical pixel grid already sits on the device grid, so the original
+  // rounding is kept and the picture stays the same at every scale. A
+  // fractional scale needs the device grid, otherwise the anti-aliased tile
+  // edges are resampled and show a seam between the tiles.
+  snap(v) {
+    const s = this.renderScale;
+    if (!s || s === 1 || Number.isInteger(s)) return Math.round(v);
+    return Math.round(v * s) / s;
   }
 
   worldToScreen(x, y) {
@@ -2997,16 +3105,22 @@ class Renderer {
 
   render(world) {
     const ctx = this.ctx;
-    const W = this.canvas.width, H = this.canvas.height;
-    // Play state follows menu states that leave a scaled UI transform behind.
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const W = this.viewW, H = this.viewH;
+    const s = this.renderScale;
+    // Draw in logical pixels: the context carries the device scale, so the
+    // pixels land on the device grid while the projection stays unchanged.
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, W, H);
+    // The original renders the 1x art with a linear filter (libGDX
+    // TextureFilter.Linear); keeping it linear keeps the painted edges smooth
+    // instead of turning the sand gradients into blocks.
+    ctx.imageSmoothingEnabled = true;
+    ctx.clearRect(0, 0, W + 1, H + 1);
     // Deep-water colour matches the mask-15 water tile, so any sub-pixel seam
     // between diamonds cannot expose the container behind the canvas.
     ctx.fillStyle = '#159291';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, W + 1, H + 1);
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
 
@@ -3052,7 +3166,7 @@ class Renderer {
   // bare container when the camera reaches an edge; out-of-range corners are
   // water, so the same tile loop can extend the ocean across the whole canvas.
   visibleTileBounds() {
-    const W = this.canvas.width, H = this.canvas.height;
+    const W = this.viewW, H = this.viewH;
     const p = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => this.screenToWorld(x, y));
     return {
       minX: Math.floor(Math.min(...p.map(c => c[0]))) - 2,
@@ -3076,10 +3190,11 @@ class Renderer {
     for (let ty = b.minY; ty <= b.maxY; ty++) {
       for (let tx = b.minX; tx <= b.maxX; tx++) {
         const [sx, sy] = this.worldToScreen(tx, ty); // tile projection point
-        // Round to integer pixels: fractional coordinates make Canvas resample the
-        // anti-aliased diamond edges, leaving a dark seam between tiles.
-        const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
-        if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+        // Snap to the device pixel grid: fractional coordinates make Canvas
+        // resample the anti-aliased diamond edges, leaving a dark seam
+        // between the tiles.
+        const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+        if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
         const mask = g.cornerMask(tx, ty);
         if (this.useSprites) {
           const uv = this.tileUv(mask, tx, ty, g, world);
@@ -3132,8 +3247,8 @@ class Renderer {
           if (!isSet(tx, ty + 1)) mask |= 8;
           if (mask === 0) continue;
           const [sx, sy] = this.worldToScreen(tx, ty);
-          const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
-          if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+          const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+          if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
           if (this.useSprites && tiles) {
             this.ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
               128, 64, dx, dy, tw, th);
@@ -3162,7 +3277,7 @@ class Renderer {
       const img = this.assets.images['texture_units.png'];
       if (!img) continue;
       const [sx, sy] = this.worldToScreen(s.x + 0.5, s.y + 0.5);
-      if (sx < -160 || sx > this.canvas.width + 160 || sy < -160 || sy > this.canvas.height + 160) continue;
+      if (sx < -160 || sx > this.viewW + 160 || sy < -160 || sy > this.viewH + 160) continue;
       const frame = item.extra && item.extra.length ? item.extra[0] : null;
       const u = frame ? frame.u : item.u, v = frame ? frame.v : item.v;
       const w = frame ? frame.w : item.w, h = frame ? frame.h : item.h;
@@ -3185,7 +3300,7 @@ class Renderer {
     for (const u of world.units) {
       if (world.isDestroyed(u) || u.owner !== owner || !u.hasMoveTarget) continue;
       const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
-      if (sx < -64 || sx > this.canvas.width + 64 || sy < -128 || sy > this.canvas.height + 128) continue;
+      if (sx < -64 || sx > this.viewW + 64 || sy < -128 || sy > this.viewH + 128) continue;
       this.drawSprite(img, frame * 48, 1040, 48, 80, sx - 4 * z, sy - 70 * z, z);
     }
   }
@@ -3221,7 +3336,7 @@ class Renderer {
     if (!ammo) return;
     const z = this.scale / BASE_TILE;
     const [sx, sy] = this.worldToScreen(v.origin.x, v.origin.y);
-    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    if (sx < -160 || sx > this.viewW + 160 || sy < -200 || sy > this.viewH + 200) return;
     const px = Math.round(sx), py = Math.round(sy);
     const lift = Math.trunc(v.origin.z * Z_PIXEL_SCALE) * z;
     const angle = Math.atan2(v.direction.y, v.direction.x);
@@ -3353,7 +3468,7 @@ class Renderer {
     const ctx = this.ctx;
     const t = UNIT_TYPES[u.typeId];
     let [sx, sy] = this.worldToScreen(u.x, u.y);
-    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    if (sx < -160 || sx > this.viewW + 160 || sy < -200 || sy > this.viewH + 200) return;
     const z = this.scale / BASE_TILE;
     const elapsed = this.hitEffectElapsed(u);
     // Same predicate as World.isDestroyed(), kept local so drawUnit() also
@@ -3619,7 +3734,7 @@ class Renderer {
   drawMinimap(world) { this.drawMinimapSprites(world); }
   drawMinimapSprites(world) {
     const ctx = this.ctx;
-    const size = 132, x = this.canvas.width - size - 12, y = 12;
+    const size = 132, x = this.viewW - size - 12, y = 12;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x - 3, y - 3, size + 6, size + 6);
     const cell = size / Math.max(world.width, world.height);
     for (let ty = 0; ty < world.height; ty++) for (let tx = 0; tx < world.width; tx++) {
@@ -3640,17 +3755,17 @@ class Renderer {
   drawHud(world) {
     const ctx = this.ctx;
     const pl = world.player(0);
-    ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(0, this.canvas.height - 72, this.canvas.width, 72);
+    ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(0, this.viewH - 72, this.viewW, 72);
     ctx.fillStyle = '#e2e8f0'; ctx.font = '14px sans-serif';
-    ctx.fillText(`Resources: ${pl ? pl.resources : 0}`, 12, this.canvas.height - 50);
-    ctx.fillText(`Units: ${world.units.filter(u => u.owner === 0 && !world.isDestroyed(u)).length}`, 12, this.canvas.height - 28);
-    ctx.fillText(`Time: ${Math.floor(world.time)}s`, 140, this.canvas.height - 50);
+    ctx.fillText(`Resources: ${pl ? pl.resources : 0}`, 12, this.viewH - 50);
+    ctx.fillText(`Units: ${world.units.filter(u => u.owner === 0 && !world.isDestroyed(u)).length}`, 12, this.viewH - 28);
+    ctx.fillText(`Time: ${Math.floor(world.time)}s`, 140, this.viewH - 50);
     const selBase = [...this.selected].map(id => world.unitById(id)).find(u => u && UNIT_TYPES[u.typeId].speed === 0);
     this.hudBuildTypes = selBase ? UNIT_TYPES[selBase.typeId].producedBy : [];
     const startX = 300; this._buttonRects = [];
     for (let i = 0; i < this.hudBuildTypes.length; i++) {
       const tid = this.hudBuildTypes[i], t = UNIT_TYPES[tid];
-      const bx = startX + i * 96, by = this.canvas.height - 62, bw = 90, bh = 44;
+      const bx = startX + i * 96, by = this.viewH - 62, bw = 90, bh = 44;
       const affordable = pl && pl.resources >= t.cost;
       ctx.fillStyle = affordable ? '#334155' : '#1e293b'; ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = this.buildMode && this.buildMode.typeId === tid ? '#22d3ee' : '#475569'; ctx.strokeRect(bx, by, bw, bh);
@@ -3659,11 +3774,11 @@ class Renderer {
       this._buttonRects.push({ x: bx, y: by, w: bw, h: bh, typeId: tid, selBaseId: selBase.id });
     }
     if (world.gameOver) {
-      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, this.canvas.height / 2 - 30, this.canvas.width, 60);
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, this.viewH / 2 - 30, this.viewW, 60);
       ctx.fillStyle = '#fbbf24'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
       const winnerLabel = world.gameOver.winnerTeam || (world.gameOver.winnerIds || []).join(', ') || 'none';
       ctx.fillText(this.sessionMessage || `Game Over - ${winnerLabel} wins`,
-        this.canvas.width / 2, this.canvas.height / 2 + 8);
+        this.viewW / 2, this.viewH / 2 + 8);
       ctx.textAlign = 'left';
     }
   }
@@ -4913,6 +5028,9 @@ class UI {
     this.assets = assets;
     this.canvasW = canvas.width || 1280;
     this.canvasH = canvas.height || 720;
+    // The device pixel ratio the menu is drawn with; the logical size above
+    // stays the layout size (see js/display.js).
+    this.renderScale = 1;
     this.w = 1280;
     this.h = 720;
     this.scale = 1;
@@ -4960,6 +5078,14 @@ class UI {
     return this;
   }
 
+  // The device pixel ratio the menu is drawn with.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    return s;
+  }
+
   // Keep the original 1280x720 layout density, but extend the logical canvas
   // along the wider axis so the menu background always fills the visible area.
   setViewport(canvasW, canvasH, inputW, inputH) {
@@ -4996,12 +5122,16 @@ class UI {
 
   begin() {
     const ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // The context carries the device scale, so the menu is drawn into the
+    // physical pixel canvas while the layout keeps its logical pixels.
+    const s = this.renderScale;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = true;
     ctx.fillStyle = '#0d141d';
-    ctx.fillRect(0, 0, this.canvasW, this.canvasH);
-    ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX, this.offsetY);
+    ctx.fillRect(0, 0, this.canvasW + 1, this.canvasH + 1);
+    ctx.setTransform(this.scale * s, 0, 0, this.scale * s, this.offsetX * s, this.offsetY * s);
   }
 
   // Draw an atlas region using the original bottom-left destination coordinates.
@@ -5154,6 +5284,9 @@ const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require("js/co
 function tr(key, fallback) {
   return msg[key] || fallback || key;
 }
+
+// The render quality levels of the options screen (see js/display.js).
+const QUALITY_LABELS = { auto: '自动', high: '高清', balanced: '均衡', smooth: '流畅' };
 
 function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
@@ -5958,6 +6091,9 @@ class OptionsScreen extends PanelScreen {
       { key: 'language', label: '语言', values: ['zh', 'en'] },
       { key: 'showAI', label: '显示 AI 调试', values: [false, true] },
       { key: 'renderDetails', label: '渲染细节', values: [false, true] },
+      // The render scale of the picture: "auto" draws in the device pixels and
+      // steps down when the device cannot keep the frame rate up.
+      { key: 'renderQuality', label: '画面精度', values: ['auto', 'high', 'balanced', 'smooth'] },
       { key: 'showTutorial', label: '显示教程', values: [false, true] },
       { key: 'statistics', label: '统计面板', values: [false, true] },
       { key: 'touchScroll', label: '触摸滚屏', values: [false, true] },
@@ -6057,7 +6193,8 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : String(value);
+            : row.key === 'renderQuality' ? (QUALITY_LABELS[value] || String(value))
+              : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,
         align: 'center', color: COLORS.listText,
@@ -6247,6 +6384,7 @@ const { Hud } = require("js/hud.js");
 const { MultiplayerSession } = require("js/session.js");
 const { GameAudio, PACKAGE_AUDIO_BASE } = require("js/audio.js");
 const { isEnemyOf } = require("js/commander.js");
+const { computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf } = require("js/display.js");
 const msg = require("js/i18n.js");
 
 const HUMAN_ID = 0;
@@ -6258,6 +6396,11 @@ const RESULT_DIALOG_DELAY_MS = 2000;
 // the audio settings changes so old configurations are migrated to the
 // packaged bank instead of staying silent.
 const AUDIO_BASE_VERSION = 3;
+// The performance guard watches the frame time over this many frames before
+// it decides that the device cannot afford the device pixel ratio.
+const QUALITY_SAMPLE_FRAMES = 90;
+// A frame slower than this (milliseconds) means the render scale is too high.
+const QUALITY_SLOW_FRAME_MS = 24;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -6281,6 +6424,10 @@ class Game {
       renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
       typingEnabled: true, language: 'zh', audioEnabled: true,
       audioBase: PACKAGE_AUDIO_BASE, audioBaseVersion: AUDIO_BASE_VERSION,
+      // auto = the device pixel ratio with a performance guard, the other
+      // levels pin the render scale so the player can trade sharpness for
+      // the frame rate (see js/display.js).
+      renderQuality: 'auto',
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -6325,7 +6472,17 @@ class Game {
     this._touches = new Map();
     this._pinch = null;
     this.screens = createScreens(this.ui, this.menuBackground, this);
-    this.setViewport(canvas.width || 1280, canvas.height || 720);
+    // The logical viewport: the layout, the projection and the hit tests use
+    // these pixels, the canvas backing store is the physical size.
+    this.viewW = 1280;
+    this.viewH = 720;
+    this.devicePixelRatio = 1;
+    this.renderScale = 1;
+    this.targetRenderScale = 1;
+    this.autoQuality = true;
+    this._frameCost = 0;
+    this._frameCount = 0;
+    this.setViewport(1280, 720);
 
     // Selection panels open only after the player taps a unit or building.
     this.renderer.selected.clear();
@@ -6361,6 +6518,7 @@ class Game {
       this.hud.minimapVisible = !!value;
       this.hud.minimapExpanded = !!value;
     }
+    if (key === 'renderQuality') this.applyRenderQuality(value);
     if (key === 'typingEnabled' && this.multiplayer) this.multiplayer.client.typingEnabled = !!value;
     try { if (this.storage && this.storage.setItem) this.storage.setItem('user.config', JSON.stringify(this.settings)); }
     catch (e) { /* quota */ }
@@ -6397,12 +6555,69 @@ class Game {
   }
 
   setViewport(w, h, inputW, inputH) {
+    this.viewW = w;
+    this.viewH = h;
     this.renderer.resize(w, h);
     this.ui.setViewport(w, h, inputW || w, inputH || h);
     this.hud.layout(w, h, this.safeInsets);
     for (const key of Object.keys(this.screens)) {
       if (key !== 'playing') this.screens[key].layout(this.ui.w, this.ui.h);
     }
+  }
+
+  // The device pixel ratio the frame is rendered with. The backing store
+  // becomes "logical size x scale" and every draw call is scaled by the same
+  // factor, so the picture is drawn in physical pixels while the layout and
+  // the hit tests stay in logical pixels.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    this.renderer.setRenderScale(s);
+    this.ui.setRenderScale(s);
+    this.setViewport(this.viewW, this.viewH);
+    return s;
+  }
+
+  // The render scale the quality setting asks for. "auto" renders at the
+  // device pixel ratio and may step down when the device cannot keep up.
+  applyRenderQuality(quality) {
+    const dpr = pixelRatioOf(this.devicePixelRatio);
+    const w = this.viewW || 1280;
+    const h = this.viewH || 720;
+    this.autoQuality = quality === 'auto';
+    const target = renderScaleForQuality(quality, dpr, w, h);
+    this.targetRenderScale = target;
+    this.setRenderScale(target);
+    return target;
+  }
+
+  // The performance guard: the device pixel ratio costs fill rate, so a
+  // phone that cannot hold the frame rate steps the render scale down until
+  // the picture fits again.
+  updateRenderQuality(frameMs) {
+    if (!this.autoQuality) return;
+    const ms = Number(frameMs);
+    // A pause (the app went to the background) is not a rendering cost.
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 100) return;
+    this._frameCost += ms;
+    this._frameCount++;
+    if (this._frameCount < QUALITY_SAMPLE_FRAMES) return;
+    const average = this._frameCost / this._frameCount;
+    this._frameCost = 0;
+    this._frameCount = 0;
+    if (average > QUALITY_SLOW_FRAME_MS && this.renderScale > 1) {
+      const lower = nextLowerScale(this.renderScale);
+      if (lower > 0 && lower < this.renderScale) {
+        this.setRenderScale(lower);
+        if (console && console.warn) {
+          console.warn('[DSF] render scale lowered to', lower, 'frame', average.toFixed(1), 'ms');
+        }
+      }
+    }
+    // The scale is never raised again on its own: a device that cannot hold
+    // the device pixel ratio would only oscillate. The quality setting in
+    // the options screen restores it.
   }
 
   uiPoint(x, y) { return this.ui.toLogical(x, y); }
@@ -6813,6 +7028,9 @@ class Game {
       this.lastFrameMs = t;
       if (dt < 0) dt = 0;
       if (dt > 0.25) dt = 0.25; // clamp big pauses
+      // The device pixel ratio costs fill rate: keep an eye on the frame time
+      // and lower the render scale when the device cannot keep up.
+      this.updateRenderQuality(frameMs);
       if (this.state === 'playing') {
         if (this.sessionMode === 'multiplayer' && this.net) {
           // GameClient.update(): SYNC batches drive the fixed 33ms steps.
@@ -6875,7 +7093,10 @@ class Game {
     if (overlay) {
       const alpha = overlay.update(deltaMs);
       if (alpha > 0) {
-        ui.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        // The artwork is drawn in logical pixels; the context carries the
+        // device scale so the loading screen is as sharp as the game.
+        const s = ui.renderScale || 1;
+        ui.ctx.setTransform(s, 0, 0, s, 0, 0);
         overlay.draw(ui.ctx, ui.canvasW, ui.canvasH, alpha);
       } else {
         this.loadingOverlay = null;
@@ -7927,7 +8148,10 @@ class Hud {
   draw(world) {
     const ctx = this.ui.ctx;
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // The device scale comes first, the HUD scale on top of it: the widgets
+    // keep their logical positions and land on the device pixel grid.
+    const s = this.ui.renderScale || 1;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.scale(this.scale, this.scale);
     this.widgets = [];
     this.zones = [];
@@ -10282,6 +10506,7 @@ const { Game } = require("js/game.js");
 const { Assets } = require("js/sprites.js");
 const { LoadingScreen } = require("js/loading.js");
 const { bootProgress } = require("js/boot-progress.js");
+const { pixelRatioOf, computeRenderScale } = require("js/display.js");
 
 function getCanvas() {
   if (typeof wx !== 'undefined' && wx.createCanvas) {
@@ -10312,20 +10537,39 @@ function getRaf() {
 }
 
 const canvas = getCanvas();
-// Keep canvas pixels and touch coordinates in the same unit. WeChat's
-// touch.clientX/Y follow the visible viewport, so multiplying the canvas by
-// pixelRatio here made every UI hit test miss on high-DPR devices.
+// The on-screen canvas is presented at exactly the size the game sets: since
+// WeChat 7.0.3 the platform no longer scales it up to the physical screen.
+// A canvas of logical size alone is therefore stretched by the system and the
+// whole frame turns soft - that is what made the phone picture blurry. The
+// backing store carries the device pixels instead and the 2D context is
+// scaled by the same factor (see js/display.js).
 const SYSTEM_INFO = (typeof wx !== 'undefined' && wx.getSystemInfoSync) ? wx.getSystemInfoSync() : null;
 let W = SYSTEM_INFO ? (SYSTEM_INFO.windowWidth || SYSTEM_INFO.screenWidth) : (typeof window !== 'undefined' ? window.innerWidth : 1280);
 let H = SYSTEM_INFO ? (SYSTEM_INFO.windowHeight || SYSTEM_INFO.screenHeight) : (typeof window !== 'undefined' ? window.innerHeight : 720);
+// The touch coordinates stay in logical pixels: WeChat reports them relative
+// to the visible viewport, so every hit test keeps working unchanged.
+const DEVICE_PIXEL_RATIO = SYSTEM_INFO && SYSTEM_INFO.pixelRatio
+  ? pixelRatioOf(SYSTEM_INFO)
+  : pixelRatioOf(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+const RENDER_SCALE = computeRenderScale(W, H, DEVICE_PIXEL_RATIO);
 
-canvas.width = W;
-canvas.height = H;
+canvas.width = Math.max(1, Math.round(W * RENDER_SCALE));
+canvas.height = Math.max(1, Math.round(H * RENDER_SCALE));
+// In the browser preview the canvas is a DOM node: its CSS size has to stay
+// the logical size, otherwise the backing store would resize the page too.
+if (canvas.style) {
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+}
 
 const raf = getRaf();
 const assets = new Assets('./');
 const game = new Game(canvas, raf, assets);
+game.devicePixelRatio = DEVICE_PIXEL_RATIO;
 game.setViewport(W, H, W, H);
+// The saved quality setting decides the render scale ("auto" renders at the
+// device pixel ratio and lets the performance guard lower it).
+game.applyRenderQuality(game.settings.renderQuality || 'auto');
 game.renderer.offsetY = H * 0.18;
 game.setSafeArea(SYSTEM_INFO && SYSTEM_INFO.safeArea, W, H);
 
@@ -10345,14 +10589,18 @@ if (typeof wx !== 'undefined' && wx.onTouchStart) {
 if (typeof window !== 'undefined') {
   window.addEventListener('resize', () => {
     const nw = window.innerWidth, nh = window.innerHeight;
-    if (nw === canvas.width && nh === canvas.height) return;
-    canvas.width = nw;
-    canvas.height = nh;
+    if (nw === W && nh === H) return;
     W = nw;
     H = nh;
+    game.devicePixelRatio = pixelRatioOf(window.devicePixelRatio);
     game.setViewport(nw, nh, nw, nh);
+    game.applyRenderQuality(game.settings.renderQuality || 'auto');
     game.renderer.offsetY = nh * 0.18;
     game.setSafeArea(SYSTEM_INFO && SYSTEM_INFO.safeArea, nw, nh);
+    if (canvas.style) {
+      canvas.style.width = nw + 'px';
+      canvas.style.height = nh + 'px';
+    }
   });
 }
 
@@ -10368,8 +10616,10 @@ game.loadingOverlay = loading;
 let loadingRunning = true;
 function loadingLoop() {
   if (!loadingRunning) return;
-  // The artwork is drawn in device pixels, like the boot phase.
-  if (ctx0.setTransform) ctx0.setTransform(1, 0, 0, 1, 0, 0);
+  // The artwork is drawn in logical pixels; the context carries the device
+  // scale, so the loading screen is as sharp as the game itself.
+  const s = game.renderScale || 1;
+  if (ctx0.setTransform) ctx0.setTransform(s, 0, 0, s, 0, 0);
   loading.draw(ctx0, W, H, 1);
   raf(loadingLoop);
 }
@@ -10394,7 +10644,8 @@ loading.load().then(() => {
     console.error('[DSF] 贴图加载失败', errs.join(' | '));
   }
   if (typeof console !== 'undefined' && console.log) {
-    console.log('[DSF] mini-game started', W, H, 'state', game.state,
+    console.log('[DSF] mini-game started', W, H, 'dpr', DEVICE_PIXEL_RATIO,
+      'renderScale', game.renderScale, 'state', game.state,
       'units', game.world.units.length, 'sprites', game.renderer.useSprites,
       'unitCfg', Object.keys(assets.units).length, 'uiFont', game.ui.font ? game.ui.font.glyphs.size : 0);
   }

@@ -43,7 +43,13 @@ class Renderer {
     this.scale = BASE_TILE;
     this.cameraX = 20;
     this.cameraY = 20;
-    this.offsetX = canvas.width / 2;
+    // The logical viewport: the projection, the culling and the hit tests
+    // work in these pixels. The canvas backing store is the physical size,
+    // "logical size x renderScale" (see js/display.js).
+    this.viewW = canvas.width || 1280;
+    this.viewH = canvas.height || 720;
+    this.renderScale = 1;
+    this.offsetX = this.viewW / 2;
     this.offsetY = 80;
     this.selected = new Set();
     this.hovered = new Set(); // GameScreen.hoveredUnits: unit under the pointer
@@ -60,10 +66,40 @@ class Renderer {
     this.frameCounter = 0;   // Java GameScreen frame counter (flag waves)
   }
 
+  // The device pixel ratio the frame is rendered with.
+  setRenderScale(scale) {
+    const s = Number(scale);
+    if (!Number.isFinite(s) || s <= 0) return this.renderScale;
+    this.renderScale = s;
+    this.resize(this.viewW, this.viewH);
+    return s;
+  }
+
   resize(w, h) {
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.viewW = w;
+    this.viewH = h;
     this.offsetX = w / 2;
+    // The backing store is the physical pixel size. WeChat 7.0.3+ draws the
+    // on-screen canvas at exactly this size, so it has to carry the device
+    // pixels - a canvas of logical size alone would be stretched by the
+    // system and the whole picture would turn soft.
+    const s = this.renderScale;
+    const cw = Math.max(1, Math.round(w * s));
+    const ch = Math.max(1, Math.round(h * s));
+    const canvas = this.canvas;
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+  }
+
+  // Snap a logical coordinate to the drawing grid. At an integer render scale
+  // the logical pixel grid already sits on the device grid, so the original
+  // rounding is kept and the picture stays the same at every scale. A
+  // fractional scale needs the device grid, otherwise the anti-aliased tile
+  // edges are resampled and show a seam between the tiles.
+  snap(v) {
+    const s = this.renderScale;
+    if (!s || s === 1 || Number.isInteger(s)) return Math.round(v);
+    return Math.round(v * s) / s;
   }
 
   worldToScreen(x, y) {
@@ -79,16 +115,22 @@ class Renderer {
 
   render(world) {
     const ctx = this.ctx;
-    const W = this.canvas.width, H = this.canvas.height;
-    // Play state follows menu states that leave a scaled UI transform behind.
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const W = this.viewW, H = this.viewH;
+    const s = this.renderScale;
+    // Draw in logical pixels: the context carries the device scale, so the
+    // pixels land on the device grid while the projection stays unchanged.
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, W, H);
+    // The original renders the 1x art with a linear filter (libGDX
+    // TextureFilter.Linear); keeping it linear keeps the painted edges smooth
+    // instead of turning the sand gradients into blocks.
+    ctx.imageSmoothingEnabled = true;
+    ctx.clearRect(0, 0, W + 1, H + 1);
     // Deep-water colour matches the mask-15 water tile, so any sub-pixel seam
     // between diamonds cannot expose the container behind the canvas.
     ctx.fillStyle = '#159291';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, W + 1, H + 1);
     this.useSprites = !!(this.assets && this.assets.ready && this.assets.images['texture_tiles.png']);
     this.frameCounter++;
 
@@ -134,7 +176,7 @@ class Renderer {
   // bare container when the camera reaches an edge; out-of-range corners are
   // water, so the same tile loop can extend the ocean across the whole canvas.
   visibleTileBounds() {
-    const W = this.canvas.width, H = this.canvas.height;
+    const W = this.viewW, H = this.viewH;
     const p = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => this.screenToWorld(x, y));
     return {
       minX: Math.floor(Math.min(...p.map(c => c[0]))) - 2,
@@ -158,10 +200,11 @@ class Renderer {
     for (let ty = b.minY; ty <= b.maxY; ty++) {
       for (let tx = b.minX; tx <= b.maxX; tx++) {
         const [sx, sy] = this.worldToScreen(tx, ty); // tile projection point
-        // Round to integer pixels: fractional coordinates make Canvas resample the
-        // anti-aliased diamond edges, leaving a dark seam between tiles.
-        const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
-        if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+        // Snap to the device pixel grid: fractional coordinates make Canvas
+        // resample the anti-aliased diamond edges, leaving a dark seam
+        // between the tiles.
+        const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+        if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
         const mask = g.cornerMask(tx, ty);
         if (this.useSprites) {
           const uv = this.tileUv(mask, tx, ty, g, world);
@@ -214,8 +257,8 @@ class Renderer {
           if (!isSet(tx, ty + 1)) mask |= 8;
           if (mask === 0) continue;
           const [sx, sy] = this.worldToScreen(tx, ty);
-          const dx = Math.round(sx - tw / 2), dy = Math.round(sy);
-          if (dx < -tw || dx > this.canvas.width + tw || dy < -th || dy > this.canvas.height + th) continue;
+          const dx = this.snap(sx - tw / 2), dy = this.snap(sy);
+          if (dx < -tw || dx > this.viewW + tw || dy < -th || dy > this.viewH + th) continue;
           if (this.useSprites && tiles) {
             this.ctx.drawImage(tiles, 128 * (mask % 8), vBase + (mask >= 8 ? 64 : 0),
               128, 64, dx, dy, tw, th);
@@ -244,7 +287,7 @@ class Renderer {
       const img = this.assets.images['texture_units.png'];
       if (!img) continue;
       const [sx, sy] = this.worldToScreen(s.x + 0.5, s.y + 0.5);
-      if (sx < -160 || sx > this.canvas.width + 160 || sy < -160 || sy > this.canvas.height + 160) continue;
+      if (sx < -160 || sx > this.viewW + 160 || sy < -160 || sy > this.viewH + 160) continue;
       const frame = item.extra && item.extra.length ? item.extra[0] : null;
       const u = frame ? frame.u : item.u, v = frame ? frame.v : item.v;
       const w = frame ? frame.w : item.w, h = frame ? frame.h : item.h;
@@ -267,7 +310,7 @@ class Renderer {
     for (const u of world.units) {
       if (world.isDestroyed(u) || u.owner !== owner || !u.hasMoveTarget) continue;
       const [sx, sy] = this.worldToScreen(u.moveX, u.moveY);
-      if (sx < -64 || sx > this.canvas.width + 64 || sy < -128 || sy > this.canvas.height + 128) continue;
+      if (sx < -64 || sx > this.viewW + 64 || sy < -128 || sy > this.viewH + 128) continue;
       this.drawSprite(img, frame * 48, 1040, 48, 80, sx - 4 * z, sy - 70 * z, z);
     }
   }
@@ -303,7 +346,7 @@ class Renderer {
     if (!ammo) return;
     const z = this.scale / BASE_TILE;
     const [sx, sy] = this.worldToScreen(v.origin.x, v.origin.y);
-    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    if (sx < -160 || sx > this.viewW + 160 || sy < -200 || sy > this.viewH + 200) return;
     const px = Math.round(sx), py = Math.round(sy);
     const lift = Math.trunc(v.origin.z * Z_PIXEL_SCALE) * z;
     const angle = Math.atan2(v.direction.y, v.direction.x);
@@ -435,7 +478,7 @@ class Renderer {
     const ctx = this.ctx;
     const t = UNIT_TYPES[u.typeId];
     let [sx, sy] = this.worldToScreen(u.x, u.y);
-    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    if (sx < -160 || sx > this.viewW + 160 || sy < -200 || sy > this.viewH + 200) return;
     const z = this.scale / BASE_TILE;
     const elapsed = this.hitEffectElapsed(u);
     // Same predicate as World.isDestroyed(), kept local so drawUnit() also
@@ -701,7 +744,7 @@ class Renderer {
   drawMinimap(world) { this.drawMinimapSprites(world); }
   drawMinimapSprites(world) {
     const ctx = this.ctx;
-    const size = 132, x = this.canvas.width - size - 12, y = 12;
+    const size = 132, x = this.viewW - size - 12, y = 12;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x - 3, y - 3, size + 6, size + 6);
     const cell = size / Math.max(world.width, world.height);
     for (let ty = 0; ty < world.height; ty++) for (let tx = 0; tx < world.width; tx++) {
@@ -722,17 +765,17 @@ class Renderer {
   drawHud(world) {
     const ctx = this.ctx;
     const pl = world.player(0);
-    ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(0, this.canvas.height - 72, this.canvas.width, 72);
+    ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(0, this.viewH - 72, this.viewW, 72);
     ctx.fillStyle = '#e2e8f0'; ctx.font = '14px sans-serif';
-    ctx.fillText(`Resources: ${pl ? pl.resources : 0}`, 12, this.canvas.height - 50);
-    ctx.fillText(`Units: ${world.units.filter(u => u.owner === 0 && !world.isDestroyed(u)).length}`, 12, this.canvas.height - 28);
-    ctx.fillText(`Time: ${Math.floor(world.time)}s`, 140, this.canvas.height - 50);
+    ctx.fillText(`Resources: ${pl ? pl.resources : 0}`, 12, this.viewH - 50);
+    ctx.fillText(`Units: ${world.units.filter(u => u.owner === 0 && !world.isDestroyed(u)).length}`, 12, this.viewH - 28);
+    ctx.fillText(`Time: ${Math.floor(world.time)}s`, 140, this.viewH - 50);
     const selBase = [...this.selected].map(id => world.unitById(id)).find(u => u && UNIT_TYPES[u.typeId].speed === 0);
     this.hudBuildTypes = selBase ? UNIT_TYPES[selBase.typeId].producedBy : [];
     const startX = 300; this._buttonRects = [];
     for (let i = 0; i < this.hudBuildTypes.length; i++) {
       const tid = this.hudBuildTypes[i], t = UNIT_TYPES[tid];
-      const bx = startX + i * 96, by = this.canvas.height - 62, bw = 90, bh = 44;
+      const bx = startX + i * 96, by = this.viewH - 62, bw = 90, bh = 44;
       const affordable = pl && pl.resources >= t.cost;
       ctx.fillStyle = affordable ? '#334155' : '#1e293b'; ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = this.buildMode && this.buildMode.typeId === tid ? '#22d3ee' : '#475569'; ctx.strokeRect(bx, by, bw, bh);
@@ -741,11 +784,11 @@ class Renderer {
       this._buttonRects.push({ x: bx, y: by, w: bw, h: bh, typeId: tid, selBaseId: selBase.id });
     }
     if (world.gameOver) {
-      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, this.canvas.height / 2 - 30, this.canvas.width, 60);
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, this.viewH / 2 - 30, this.viewW, 60);
       ctx.fillStyle = '#fbbf24'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
       const winnerLabel = world.gameOver.winnerTeam || (world.gameOver.winnerIds || []).join(', ') || 'none';
       ctx.fillText(this.sessionMessage || `Game Over - ${winnerLabel} wins`,
-        this.canvas.width / 2, this.canvas.height / 2 + 8);
+        this.viewW / 2, this.viewH / 2 + 8);
       ctx.textAlign = 'left';
     }
   }

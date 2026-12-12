@@ -185,7 +185,10 @@ class Hud {
   draw(world) {
     const ctx = this.ui.ctx;
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // The device scale comes first, the HUD scale on top of it: the widgets
+    // keep their logical positions and land on the device pixel grid.
+    const s = this.ui.renderScale || 1;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
     ctx.scale(this.scale, this.scale);
     this.widgets = [];
     this.zones = [];
