@@ -343,22 +343,31 @@ class UI {
   }
 
   async load(onProgress) {
-    await loadSubpackage('ui', onProgress);
-    const loaded = await Promise.all(UI_IMAGE_NAMES.map((name) => {
-      const path = (this.assets && this.assets.base || './') + 'subpkg/' + name;
-      return loadImage(path).catch((e) => {
-        console.warn('[DSF] ui image fail', name, e && e.message);
-        recordLoadError('ui/' + name + ': ' + (e && e.message));
-        return null;
-      });
-    }));
+    await loadSubpackage('ui', (p) => { if (onProgress) onProgress(Math.round(p * 0.7)); }, 1);
+    const base = (this.assets && this.assets.base || './');
+    // The font text and the UI images do not depend on each other, and the
+    // texture phase runs at the same time, so everything is fetched together.
+    const [loaded, fnt] = await Promise.all([
+      Promise.all(UI_IMAGE_NAMES.map((name) => {
+        const path = base + 'subpkg/' + name;
+        return loadImage(path).catch((e) => {
+          console.warn('[DSF] ui image fail', name, e && e.message);
+          recordLoadError('ui/' + name + ': ' + (e && e.message));
+          return null;
+        });
+      })),
+      readText(base + 'subpkg/font_default_zh.fnt'),
+    ]);
     UI_IMAGE_NAMES.forEach((name, i) => { this.images[name] = loaded[i]; });
     if (onProgress) onProgress(80);
-    const base = (this.assets && this.assets.base || './');
-    const fnt = await readText(base + 'subpkg/font_default_zh.fnt');
     const fontImage = cleanFontImage(this.images['texture_font_zh.png']);
     this.images['texture_font_zh.png'] = fontImage;
     this.font = new BMFont(fnt, fontImage);
+    // The GUI atlas is decoded by the texture phase; when both phases run in
+    // parallel it may still be missing, so wait for the assets to be done.
+    if (this.assets && this.assets.readyPromise && !this.assets.images['texture_gui.png']) {
+      await this.assets.readyPromise;
+    }
     this.gui = this.assets && this.assets.images ? this.assets.images['texture_gui.png'] : null;
     this.ready = true;
     if (onProgress) onProgress(100);

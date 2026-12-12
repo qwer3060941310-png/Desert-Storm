@@ -6,7 +6,7 @@ const {
   GameAudio, MUSIC_FILES, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, SFX,
 } = require('../js/audio.js');
 const {
-  Assets, SUBPKG_IMAGES, loadSubpackage, parseUnitCfg, progressFrame, timedFrame,
+  Assets, SUBPKG_IMAGES, loadSubpackage, clearSubpackageCache, parseUnitCfg, progressFrame, timedFrame,
   resourcePathCandidates,
 } = require('../js/sprites.js');
 const { Game } = require('../js/game.js');
@@ -461,6 +461,7 @@ async function wxBoot() {
   const storeData = {};
   const touches = {};
   let subpkgLoads = 0;
+  const subpkgNames = [];
   let rafCalls = 0;
   let audioContexts = 0;
   const audioSrcs = [];
@@ -489,6 +490,7 @@ async function wxBoot() {
     loadSubpackage: ({ name, success, fail }) => {
       assert.ok(name === 'ui' || name === 'audio', 'unexpected subpackage: ' + name);
       subpkgLoads++;
+      subpkgNames.push(name);
       if (success) success();
       if (fail) { /* unused */ }
       return { onProgressUpdate() {} };
@@ -521,7 +523,9 @@ async function wxBoot() {
     await new Promise(r => setTimeout(r, 60));
     const g = win.__dsf;
     assert.ok(g, 'wx entry must expose the game');
-    assert.strictEqual(subpkgLoads, 3, 'Assets loads the ui and audio subpackages, UI loads the ui one');
+    assert.strictEqual(subpkgLoads, 2, 'the ui and audio subpackages are downloaded once each');
+    assert.deepStrictEqual(subpkgNames.sort(), ['audio', 'ui'],
+      'the UI phase joins the running ui download instead of starting a second one');
     assert.ok(rafCalls >= 1, 'game loop must start on wx');
     assert.ok(g.ui.ready && g.ui.font.glyphs.size > 3000, 'original BMFont must load without FileSystemManager');
     assert.ok(g.ui.gui && g.ui.gui.width, 'texture_gui.png must load from the subpackage');
@@ -668,6 +672,8 @@ async function wxDeviceBoot() {
 async function parallelSubpackageTest() {
   const requested = [];
   const progress = [];
+  // The boot test already downloaded both packages; start from a clean slate.
+  clearSubpackageCache();
   const wxStub = {
     createImage: () => {
       const img = { width: 8, height: 8, onload: null, onerror: null };
@@ -698,9 +704,11 @@ async function parallelSubpackageTest() {
   }
   assert.ok(requested.indexOf('ui') >= 0 && requested.indexOf('audio') >= 0,
     'both subpackages must be requested: ' + requested.join(','));
-  assert.ok(progress.indexOf(40) >= 0 && progress.indexOf(80) >= 0,
-    'the boot bar must follow both downloads: ' + progress.join(','));
-  assert.strictEqual(Math.max.apply(null, progress), 80, 'the bar shows the slower download');
+  // The downloads are reported on a 70% scale: 40% of the ui package and 80%
+  // of the sound bank become 28% and 56% of the phase.
+  assert.ok(progress.indexOf(28) >= 0, 'the ui download must be reported: ' + progress.join(','));
+  assert.ok(progress.indexOf(56) >= 0, 'the sound bank download must be reported: ' + progress.join(','));
+  assert.strictEqual(progress[progress.length - 1], 100, 'the phase ends at 100%');
   console.log('PARALLEL_OK ui + audio subpackages download together');
 }
 

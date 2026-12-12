@@ -3887,30 +3887,58 @@ function loadImage(path) {
 // on success; on failure it resolves false and records why, so the boot
 // screen can tell the user what went wrong instead of showing a bare
 // placeholder.
+//
+// One download per subpackage: the ui package is needed by the texture
+// phase and by the UI phase, and both run at the same time, so the second
+// caller joins the running task instead of starting another download.
+const subpackageTasks = new Map();
+
 function loadSubpackage(name, onProgress, scale) {
   const factor = scale === undefined ? 0.25 : scale;
   if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    try {
-      const task = wx.loadSubpackage({
-        name,
-        success: () => resolve(true),
-        fail: (e) => {
-          const why = (e && e.errMsg) || 'loadSubpackage failed';
-          console.warn('[DSF] subpackage fail', why);
-          subpackageErrors.push(name + ': ' + why);
-          resolve(false);
-        },
-      });
-      if (task && typeof task.onProgressUpdate === 'function') {
-        task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * factor)); });
+  let state = subpackageTasks.get(name);
+  if (!state) {
+    const listeners = [];
+    state = { listeners, progress: 0, promise: null };
+    state.promise = new Promise((resolve) => {
+      const finish = (ok) => {
+        state.listeners.length = 0;
+        resolve(ok);
+      };
+      try {
+        const task = wx.loadSubpackage({
+          name,
+          success: () => finish(true),
+          fail: (e) => {
+            const why = (e && e.errMsg) || 'loadSubpackage failed';
+            console.warn('[DSF] subpackage fail', why);
+            subpackageErrors.push(name + ': ' + why);
+            // A failed download must not be cached, the next caller retries.
+            subpackageTasks.delete(name);
+            finish(false);
+          },
+        });
+        if (task && typeof task.onProgressUpdate === 'function') {
+          task.onProgressUpdate((p) => {
+            state.progress = p.progress || 0;
+            for (const l of state.listeners) l(state.progress);
+          });
+        }
+      } catch (e) {
+        console.warn('[DSF] subpackage error', e && e.message);
+        subpackageErrors.push(name + ': ' + (e && e.message));
+        finish(false);
       }
-    } catch (e) {
-      console.warn('[DSF] subpackage error', e && e.message);
-      subpackageErrors.push(name + ': ' + (e && e.message));
-      resolve(false);
-    }
-  });
+    });
+    subpackageTasks.set(name, state);
+  }
+  if (onProgress) {
+    const listener = (raw) => onProgress(Math.round(raw * factor));
+    state.listeners.push(listener);
+    // A caller that joins a running download sees its current progress.
+    if (state.progress) listener(state.progress);
+  }
+  return state.promise;
 }
 
 // Every subpackage/image load failure seen in this session, for diagnostics.
@@ -3936,6 +3964,9 @@ class Assets {
     this.unitCfg = null;
     this.siteCfg = null;
     this.ready = false;
+    // Resolves when the texture phase is done, so a phase running in
+    // parallel can wait for the atlas it needs.
+    this.readyPromise = new Promise((resolve) => { this.resolveReady = resolve; });
   }
   path(name) { return this.base + (SUBPKG_IMAGES.indexOf(name) >= 0 ? 'subpkg/' : 'assets/') + name; }
 
@@ -3943,15 +3974,15 @@ class Assets {
     // The subpackages must be loaded before their files can be read on wx.
     // The UI textures and the sound bank are independent downloads, so they
     // are fetched together and the progress bar follows the slower one.
-    const progress = [0, 0];
-    const report = (i, p) => {
-      progress[i] = p;
-      if (onProgress) onProgress(Math.max(progress[0], progress[1]));
+    const download = [0, 0];
+    const report = () => {
+      if (onProgress) onProgress(Math.round(Math.max(download[0], download[1]) * 0.7));
     };
     await Promise.all([
-      loadSubpackage('ui', (p) => report(0, p), 1),
-      loadSubpackage(AUDIO_SUBPACKAGE, (p) => report(1, p), 1),
+      loadSubpackage('ui', (p) => { download[0] = p; report(); }, 1),
+      loadSubpackage(AUDIO_SUBPACKAGE, (p) => { download[1] = p; report(); }, 1),
     ]);
+    if (onProgress) onProgress(70);
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];
     const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => {
@@ -3960,12 +3991,20 @@ class Assets {
       return null;
     })));
     names.forEach((n, i) => { this.images[n] = imgs[i]; });
-    this.unitCfg = await this.loadText('graphic_unit.cfg');
-    this.siteCfg = await this.loadText('graphic_site.cfg');
+    if (onProgress) onProgress(95);
+    // The two cfg files do not depend on each other.
+    const [unitCfg, siteCfg] = await Promise.all([
+      this.loadText('graphic_unit.cfg'),
+      this.loadText('graphic_site.cfg'),
+    ]);
+    this.unitCfg = unitCfg;
+    this.siteCfg = siteCfg;
     // parse
     this.units = this.unitCfg ? parseUnitCfg(this.unitCfg) : {};
     this.sites = this.siteCfg ? parseSiteCfg(this.siteCfg) : {};
     this.ready = true;
+    if (this.resolveReady) this.resolveReady(this);
+    if (onProgress) onProgress(100);
     return this;
   }
   loadText(name) {
@@ -3989,9 +4028,12 @@ class Assets {
   }
 }
 
+// Forget the downloaded subpackages, so a later load starts a new download.
+function clearSubpackageCache() { subpackageTasks.clear(); }
+
 module.exports = {
   parseUnitCfg, parseSiteCfg, parseFrames, progressFrame, timedFrame,
-  Assets, loadImage, loadSubpackage, SUBPKG_IMAGES, AUDIO_SUBPACKAGE,
+  Assets, loadImage, loadSubpackage, clearSubpackageCache, SUBPKG_IMAGES, AUDIO_SUBPACKAGE,
   resourcePathCandidates, takeLoadErrors, peekLoadErrors, recordLoadError,
 };
 
@@ -4874,22 +4916,31 @@ class UI {
   }
 
   async load(onProgress) {
-    await loadSubpackage('ui', onProgress);
-    const loaded = await Promise.all(UI_IMAGE_NAMES.map((name) => {
-      const path = (this.assets && this.assets.base || './') + 'subpkg/' + name;
-      return loadImage(path).catch((e) => {
-        console.warn('[DSF] ui image fail', name, e && e.message);
-        recordLoadError('ui/' + name + ': ' + (e && e.message));
-        return null;
-      });
-    }));
+    await loadSubpackage('ui', (p) => { if (onProgress) onProgress(Math.round(p * 0.7)); }, 1);
+    const base = (this.assets && this.assets.base || './');
+    // The font text and the UI images do not depend on each other, and the
+    // texture phase runs at the same time, so everything is fetched together.
+    const [loaded, fnt] = await Promise.all([
+      Promise.all(UI_IMAGE_NAMES.map((name) => {
+        const path = base + 'subpkg/' + name;
+        return loadImage(path).catch((e) => {
+          console.warn('[DSF] ui image fail', name, e && e.message);
+          recordLoadError('ui/' + name + ': ' + (e && e.message));
+          return null;
+        });
+      })),
+      readText(base + 'subpkg/font_default_zh.fnt'),
+    ]);
     UI_IMAGE_NAMES.forEach((name, i) => { this.images[name] = loaded[i]; });
     if (onProgress) onProgress(80);
-    const base = (this.assets && this.assets.base || './');
-    const fnt = await readText(base + 'subpkg/font_default_zh.fnt');
     const fontImage = cleanFontImage(this.images['texture_font_zh.png']);
     this.images['texture_font_zh.png'] = fontImage;
     this.font = new BMFont(fnt, fontImage);
+    // The GUI atlas is decoded by the texture phase; when both phases run in
+    // parallel it may still be missing, so wait for the assets to be done.
+    if (this.assets && this.assets.readyPromise && !this.assets.images['texture_gui.png']) {
+      await this.assets.readyPromise;
+    }
     this.gui = this.assets && this.assets.images ? this.assets.images['texture_gui.png'] : null;
     this.ready = true;
     if (onProgress) onProgress(100);
@@ -9985,15 +10036,22 @@ function drawLoading(text, progress) {
   ctx0.fillStyle = '#eab308';
   ctx0.fillRect(24, H / 2 + 4, Math.min(360, W - 48) * Math.max(0, Math.min(100, progress || 0)) / 100, 10);
 }
-drawLoading('正在加载游戏资源...', 0);
+drawLoading('正在加载资源...', 0);
 
 if (typeof window !== 'undefined') window.__dsf = game; // debug handle
-// The UI textures and the sound bank are separate subpackages; both are
-// fetched here, the progress bar follows the audio download.
-assets.load((p) => drawLoading('正在加载游戏资源...', p)).then(() => {
-  drawLoading('正在加载界面资源...', 0);
-  return game.loadUI((p) => drawLoading('正在加载界面资源...', p));
-}).then(() => {
+// The texture phase and the UI phase are independent - the ui and audio
+// subpackages are downloaded together and every image is decoded in
+// parallel - so both phases run at the same time. The bar follows their
+// average, so it only reaches 100% when both are done.
+const boot = [0, 0];
+const bootProgress = (i) => (p) => {
+  boot[i] = p;
+  drawLoading('正在加载资源...', Math.round((boot[0] + boot[1]) / 2));
+};
+Promise.all([
+  assets.load(bootProgress(0)),
+  game.loadUI(bootProgress(1)),
+]).then(() => {
   game.start(Date.now());
   const errs = game.loadErrors();
   if (errs.length) {
