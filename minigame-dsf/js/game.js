@@ -68,6 +68,9 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    // Keep the picture at native device resolution: a saved "smooth"/"auto"
+    // setting used to drop the canvas to 1x on 3x phones and blur everything.
+    this.settings.renderQuality = 'high';
     // Migrate a configuration saved before the audio switch existed: the
     // options screen only offers "audio on/off" now, the packaged bank is
     // the one and only source.

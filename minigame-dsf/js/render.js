@@ -141,6 +141,39 @@ class Renderer {
     return this._layerCtx;
   }
 
+  // The tile art has semi-transparent diamond edges. Two adjacent tiles
+  // composited with source-over still leave a thin background-coloured crack
+  // because a + b - ab < 1. Make the terrain rows' non-empty edge pixels fully
+  // opaque once at load time; the 1px destination bleed then makes neighbours
+  // overlap with solid colour instead of alpha fringes.
+  getTileAtlas() {
+    const img = this.assets && this.assets.images['texture_tiles.png'];
+    if (!img || this._tileAtlas !== undefined) return this._tileAtlas || img;
+    this._tileAtlas = img;
+    if (typeof img.width !== 'number' || typeof img.height !== 'number') return img;
+    let canvas = null;
+    if (typeof wx !== 'undefined' && wx.createCanvas) canvas = wx.createCanvas();
+    else if (typeof document !== 'undefined' && document.createElement) canvas = document.createElement('canvas');
+    if (!canvas) return img;
+    canvas.width = img.width; canvas.height = img.height;
+    const c = canvas.getContext('2d');
+    if (!c || !c.getImageData || !c.putImageData) return img;
+    c.drawImage(img, 0, 0);
+    let data;
+    try { data = c.getImageData(0, 0, canvas.width, canvas.height); } catch (e) { return img; }
+    const px = data.data;
+    const terrainRows = Math.min(384, canvas.height);
+    for (let y = 0; y < terrainRows; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        const i = (y * canvas.width + x) * 4 + 3;
+        if (px[i] > 0) px[i] = 255;
+      }
+    }
+    c.putImageData(data, 0, 0);
+    this._tileAtlas = canvas;
+    return canvas;
+  }
+
   worldToScreen(x, y) {
     const sx = toScreenX(x, y, this.scale) - toScreenX(this.cameraX, this.cameraY, this.scale) + this.offsetX;
     const sy = toScreenY(x, y, this.scale) - toScreenY(this.cameraX, this.cameraY, this.scale) + this.offsetY;
@@ -271,7 +304,7 @@ class Renderer {
     // edges overlap instead of leaving a crack at 0.5x zoom. Growing only the
     // far side keeps the tile origin on the device pixel grid.
     const bleed = target ? 1 / grid : 0;
-    const tiles = this.assets && this.assets.images['texture_tiles.png'];
+    const tiles = this.getTileAtlas();
     const b = this.visibleTileBounds();
     for (let ty = b.minY; ty <= b.maxY; ty++) {
       for (let tx = b.minX; tx <= b.maxX; tx++) {
