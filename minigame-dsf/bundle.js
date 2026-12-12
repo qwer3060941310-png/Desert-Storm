@@ -1809,7 +1809,7 @@ class World {
     this.nextId = 1;
     this.turn = 0;
     this.gameOver = null; // {winnerIds, winnerId, winnerTeam, reason}
-    this.listeners = { onHit: [], onDestroy: [], onConstruct: [], onCapture: [], onEmbark: [], onFlagTaken: [], onFlagLost: [] };
+    this.listeners = { onHit: [], onDestroy: [], onConstruct: [], onCapture: [], onEmbark: [], onFlagTaken: [], onFlagLost: [], onVolleyFired: [] };
 
     // players from nations
     this.players = p.nations.map((n) => ({
@@ -2412,6 +2412,9 @@ class World {
       projectiles,
     };
     attacker.volleyActive = true;
+    // GameEventListener.onVolleyFired(): WorldSimulator emits at the two fire
+    // sites; fireVolley() is the single equivalent entry point here.
+    this.emit('onVolleyFired', attacker, target);
   }
 
   stepVolleys(dt) {
@@ -2436,6 +2439,35 @@ class World {
         this.resolveAttack(u, target);
         u.volleyActive = false;
         continue;
+      }
+
+      // WorldSimulator.java:272-300: staggered exhaust sub-projectiles. The
+      // list always holds MAX_SUB_PROJECTILES slots, but only the ammo's own
+      // subProjectileCount are used; render.js draws them as a trail.
+      if (ammo.subProjectiles > 0) {
+        const ps = v.projectiles;
+        const count = ammo.subProjectiles;
+        const now = this.time;
+        const place = (p) => {
+          p.launchTime = now;
+          p.position.x = v.origin.x; p.position.y = v.origin.y; p.position.z = v.origin.z;
+        };
+        if (!ps[0].active) {
+          place(ps[0]); ps[0].active = true;
+        } else if (ps[count - 1].active) {
+          if (now - ps[count - 1].launchTime > ammo.animationDuration) {
+            const p = ps.shift();
+            ps.splice(count - 1, 0, p);
+            place(p);
+          }
+        } else {
+          for (let n = 1; n < ps.length; n++) {
+            if (ps[n].active) continue;
+            if (now - ps[n - 1].launchTime <= ammo.animationDuration) break;
+            place(ps[n]); ps[n].active = true;
+            break;
+          }
+        }
       }
 
       const previousX = v.origin.x, previousY = v.origin.y;
@@ -2796,8 +2828,14 @@ __m["js/render.js"]=function(module,require){
 // Canvas 2D isometric renderer using the ORIGINAL textures + frame configs.
 // Projection, tile UV selection (mask+hash), unit frames and draw order mirror
 // app/support/IsoMathHelper.java and screen/GameScreen.java.
-const { UNIT_TYPES, TERRAIN, TERRAIN_BY_CODE, ID, Layer, Domain, HEALTH_SCALE } = require("js/data.js");
+const { UNIT_TYPES, TERRAIN, TERRAIN_BY_CODE, ID, Layer, Domain, HEALTH_SCALE, Ammo, AMMO } = require("js/data.js");
 const { progressFrame, timedFrame } = require("js/sprites.js");
+
+// GameScreen.java:202 zPixelScale, :2950 volley visibility threshold, and
+// world.js EFFECT_TIME (the original EffectTimer counts UP, world.js counts DOWN).
+const Z_PIXEL_SCALE = Math.round(64 / Math.sqrt(2));
+const VOLLEY_MIN_INTENSITY = 0.35;
+const EFFECT_TIME = 1.5;
 
 // Original uses 2:1 isometric: toScreenX(x,y,128)=(x-y)*64, toScreenY(x,y,64)=(x+y)*32.
 // So scale=tile width (128); X factor = scale/2, Y factor = scale/4.
@@ -2886,14 +2924,25 @@ class Renderer {
     this.drawRallyPointFlags(world);
 
     const player = world.player(0);
-    const order = world.units.filter(u => !world.isDestroyed(u)
+    // GameScreen keeps destroyed units in the base layer queue until their
+    // EffectTimer has played out, so they can draw the destruction explosion.
+    const order = world.units.filter(u => (!world.isDestroyed(u) || u.effects > 0)
       && world.isUnitVisible(player, u)).slice();
     order.sort((a, b) => {
       const la = UNIT_TYPES[a.typeId].layer, lb = UNIT_TYPES[b.typeId].layer;
       if (la !== lb) return la - lb;
       return (a.x + a.y) - (b.x + b.y);
     });
-    for (const u of order) this.drawUnit(world, u);
+    // GameScreen.render(): under layer -> torpedoes -> base layer -> other
+    // volleys -> upper layer. Volleys must not be drawn before their own layer.
+    const drawLayer = (layer) => {
+      for (const u of order) if (UNIT_TYPES[u.typeId].layer === layer) this.drawUnit(world, u);
+    };
+    drawLayer(Layer.Under);
+    this.drawVolleys(world, player, true);
+    drawLayer(Layer.Base);
+    this.drawVolleys(world, player, false);
+    drawLayer(Layer.Upper);
 
     this.drawSelectionMarkers(world);
     if (this.hud) this.hud.draw(world);
@@ -3054,6 +3103,141 @@ class Renderer {
     return true;
   }
 
+  // GameScreen.render():2295/2358 - torpedoes go under the base layer, every
+  // other ammo type goes between the base and upper layers.
+  drawVolleys(world, player, torpedoes) {
+    for (const u of world.units) {
+      if (!u.volleyActive || !u.volley) continue;
+      if ((u.volley.ammo === Ammo.Torpedo) !== torpedoes) continue;
+      this.drawVolley(world, u, player);
+    }
+  }
+
+  // Port of GameScreen.drawVolley():2946. The five AmmoType frame strips are
+  // hard-coded in the original renderer (there is no graphic_effect.cfg), so
+  // their UVs live here as well. world.js owns the flight/hit state.
+  drawVolley(world, unit, player) {
+    const v = unit.volley;
+    const target = world.unitById(v.targetId);
+    if (!target) return;
+    const own = player && target.owner === player.id;
+    if (!(own || (player && world.isUnitVisible(player, unit)))) return;
+    if (!(v.intensity > VOLLEY_MIN_INTENSITY)) return;
+    const ammo = AMMO[v.ammo];
+    if (!ammo) return;
+    const z = this.scale / BASE_TILE;
+    const [sx, sy] = this.worldToScreen(v.origin.x, v.origin.y);
+    if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
+    const px = Math.round(sx), py = Math.round(sy);
+    const lift = Math.trunc(v.origin.z * Z_PIXEL_SCALE) * z;
+    const angle = Math.atan2(v.direction.y, v.direction.x);
+    const i11 = (Math.floor(angle * 8 / Math.PI + 0.5) + 18) & 0xF;
+    let f;
+    switch (v.ammo) {
+      case Ammo.Bullets:
+        f = { u: 160, v: 1280, w: 16, h: 16, ox: -8, oy: -8 };
+        break;
+      case Ammo.Shell:
+        f = { u: i11 * 16, v: 1152, w: 16, h: 16, ox: -8, oy: -8 };
+        break;
+      case Ammo.Missile: {
+        const pitch = Math.atan2(v.direction.z, Math.hypot(v.direction.x, v.direction.y));
+        if (pitch < -0.2) f = { u: i11 * 64, v: 976, w: 64, h: 48, ox: -32, oy: -24 };
+        else if (pitch > 0.2) f = { u: i11 * 64, v: 928, w: 64, h: 48, ox: -32, oy: -24 };
+        else f = { u: i11 * 64, v: 896, w: 64, h: 32, ox: -32, oy: -16 };
+        break;
+      }
+      case Ammo.Cannonball:
+        f = { u: 256 + (Math.floor(world.time * 1000 / 25) % 4) * 16, v: 1296, w: 16, h: 16, ox: -8, oy: -8 };
+        break;
+      case Ammo.Torpedo:
+        f = { u: i11 * 64, v: 1328, w: 64, h: 32, ox: -32, oy: -16 };
+        break;
+      default: return;
+    }
+    const img = this.assets && this.assets.images['texture_units.png'];
+    if (!this.drawSprite(img, f.u, f.v, f.w, f.h, px + f.ox * z, py + f.oy * z - lift, z)) {
+      // Subpackage texture missing: still show the shot as a small flash.
+      const ctx = this.ctx;
+      ctx.beginPath();
+      ctx.arc(px, py - lift, Math.max(3, 6 * z), 0, Math.PI * 2);
+      ctx.fillStyle = v.ammo === Ammo.Torpedo ? '#93c5fd' : '#fde047';
+      ctx.fill();
+    }
+    // GameScreen.drawVolley():2996 - staggered missile/torpedo exhaust trail.
+    if (this.renderDetails && img && ammo.subProjectiles > 0) {
+      const stripU = v.ammo === Ammo.Missile ? 0 : 128;
+      for (let n = 0; n < ammo.subProjectiles; n++) {
+        const p = v.projectiles[n];
+        if (!p || !p.active) continue;
+        const frame = Math.trunc((world.time - p.launchTime) / ammo.animationDuration * 2);
+        if (frame < 0 || frame >= 8) continue;
+        const [tx, ty] = this.worldToScreen(p.position.x, p.position.y);
+        const tlift = Math.trunc(p.position.z * Z_PIXEL_SCALE) * z;
+        this.drawSprite(img, stripU + frame * 16, 1312, 16, 16,
+          Math.round(tx) - 8 * z, Math.round(ty) - 8 * z - tlift, z);
+      }
+    }
+  }
+
+  // EffectTimer.getTime() counts UP in Java while world.js counts the 1.5s
+  // effect DOWN; converting lets the original frame indices apply unchanged.
+  hitEffectElapsed(u) {
+    const elapsed = EFFECT_TIME - u.effects;
+    return elapsed >= 0 && elapsed < EFFECT_TIME ? elapsed : -1;
+  }
+
+  // GameScreen.drawUnitSpriteAndOverlays():2843 - ±1px shake for 0.4s.
+  hitShake(elapsed, z) {
+    if (elapsed < 0 || elapsed >= 0.4) return 0;
+    return (Math.trunc(elapsed * 30) & 1) === 0 ? -z : z;
+  }
+
+  // GameScreen.drawUnitSpriteAndOverlays():2911 - eight 80x64 impact frames
+  // at (384 + frame*80, 1072), jittered by the low bits of the game time.
+  drawHitEffect(world, u, sx, sy, z, elapsed) {
+    const frame = Math.floor(15 * elapsed);
+    if (frame >= 8) return;
+    const img = this.assets && this.assets.images['texture_units.png'];
+    const seed = Math.trunc(1000 * (world.time - elapsed)) | 0;
+    const ox = ((seed & 0xF) - 8) << 1;
+    const oy = (((seed & 0xF0) >> 4) - 8) << 1;
+    const lift = Math.trunc(UNIT_TYPES[u.typeId].moveFactor * Z_PIXEL_SCALE);
+    const x = sx + (ox - 48) * z, y = sy + (oy - 48 - lift) * z;
+    if (!this.drawSprite(img, 384 + frame * 80, 1072, 80, 64, x, y, z)) {
+      const ctx = this.ctx;
+      ctx.beginPath();
+      ctx.arc(sx + ox * z, sy + oy * z, (10 + frame * 3) * z, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,${180 - frame * 12},60,${0.9 - frame * 0.1})`;
+      ctx.fill();
+    }
+  }
+
+  // GameScreen.drawUnitSpriteAndOverlays():2822 - destruction explosion:
+  // two 8-frame strips over water, one 14-frame strip over land.
+  drawDestroyedEffect(world, u, sx, sy, z) {
+    const elapsed = this.hitEffectElapsed(u);
+    if (elapsed < 0) return;
+    const n = Math.floor(13 * elapsed);
+    const water = !!(world.grid && world.grid.isAllWaterTile
+      && world.grid.isAllWaterTile(Math.floor(u.x), Math.floor(u.y)));
+    let f = null;
+    if (water) {
+      if (n < 8) f = { u: 448 + n * 96, v: 1232 };
+      else if (n < 16) f = { u: 448 + (n - 8) * 96, v: 1136 };
+    } else if (n < 14) f = { u: 448 + n * 96, v: 1232 };
+    if (!f) return;
+    const lift = Math.trunc(UNIT_TYPES[u.typeId].moveFactor * Z_PIXEL_SCALE);
+    const img = this.assets && this.assets.images['texture_units.png'];
+    if (!this.drawSprite(img, f.u, f.v, 96, 96, sx - 48 * z, sy - (48 + lift) * z, z)) {
+      const ctx = this.ctx;
+      ctx.beginPath();
+      ctx.arc(sx, sy, (18 + n * 2) * z, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,140,40,${Math.max(0, 0.85 - n * 0.05)})`;
+      ctx.fill();
+    }
+  }
+
   drawUnitFrame(set, frame, sx, sy, z, dir) {
     const img = (set.sheet && this.assets.images[set.sheet]) || this.assets.images['texture_units.png'];
     if (!img) return;
@@ -3074,9 +3258,14 @@ class Renderer {
   drawUnit(world, u) {
     const ctx = this.ctx;
     const t = UNIT_TYPES[u.typeId];
-    const [sx, sy] = this.worldToScreen(u.x, u.y);
+    let [sx, sy] = this.worldToScreen(u.x, u.y);
     if (sx < -160 || sx > this.canvas.width + 160 || sy < -200 || sy > this.canvas.height + 200) return;
     const z = this.scale / BASE_TILE;
+    const elapsed = this.hitEffectElapsed(u);
+    // Same predicate as World.isDestroyed(), kept local so drawUnit() also
+    // works with the minimal world stubs used by the renderer tests.
+    if (u.health <= 0 && !t.capturable) { this.drawDestroyedEffect(world, u, sx, sy, z); return; }
+    sx += this.hitShake(elapsed, z);
     const lift = t.flyHeight > 0 ? 16 : 0;
     let item = null;
     let set = null;
@@ -3121,6 +3310,18 @@ class Renderer {
       }
     }
     this.drawUnitOverlays(world, u, t, sx, sy, item, z);
+    if (elapsed >= 0) this.drawHitEffect(world, u, sx, sy, z, elapsed);
+    // GameScreen.drawUnitSpriteAndOverlays():2918 - smoke while badly damaged.
+    if (u.health <= 250) {
+      const atlas = this.assets && this.assets.images['texture_units.png'];
+      const slift = Math.trunc(t.moveFactor * Z_PIXEL_SCALE);
+      if (!this.drawSprite(atlas, 1984, 1664 + this.frameCounter % 6 * 64, 64, 64,
+        sx - 27 * z, sy - (87 + slift) * z, z)) {
+        ctx.beginPath();
+        ctx.arc(sx, sy - 40 * z, 8 * z, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(80,80,80,0.5)'; ctx.fill();
+      }
+    }
     ctx.restore();
   }
 
@@ -5876,6 +6077,9 @@ class Game {
     w.on('onConstruct', (a, b) => { sound('onConstruct', a, b); this.notifyTutorial('BuildGround'); });
     w.on('onDestroy', (a, b) => { sound('onDestroy', a, b, { immobile: !!(a && UNIT_TYPES[a.typeId] && UNIT_TYPES[a.typeId].speed === 0) }); this.notifyTutorial('DestroyEnemyFixed'); });
     w.on('onHit', (a, b) => sound('onHit', a, b));
+    // GameEventSoundListener.onVolleyFired(): the projectile clip is chosen
+    // by AmmoType, so pass the ammo id in the audio context.
+    w.on('onVolleyFired', (a) => sound('onVolleyFired', a, null, { ammo: a.volley ? a.volley.ammo : undefined }));
     w.on('onFlagTaken', (a) => sound('onFlagTaken', a));
     w.on('onFlagLost', (a) => sound('onFlagLost', a));
   }

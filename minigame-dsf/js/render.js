@@ -292,7 +292,8 @@ class Renderer {
   drawVolley(world, unit, player) {
     const v = unit.volley;
     const target = world.unitById(v.targetId);
-    const own = player && target && target.owner === player.id;
+    if (!target) return;
+    const own = player && target.owner === player.id;
     if (!(own || (player && world.isUnitVisible(player, unit)))) return;
     if (!(v.intensity > VOLLEY_MIN_INTENSITY)) return;
     const ammo = AMMO[v.ammo];
