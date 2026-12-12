@@ -102,6 +102,8 @@ class Game {
     this.multiplayer = null;
     this.sessionMode = null;
     this.net = null;
+    // The first-launch loading artwork; the splash screen fades it out.
+    this.loadingOverlay = null;
   }
 
   ensureMultiplayer(options) {
@@ -636,6 +638,19 @@ class Game {
     if (screen) screen.draw(deltaMs);
     else ui.text('Desert Stormfront', 40, ui.h / 2, { color: '#e2e8f0' });
     ui.drawToast(now);
+    // The first-launch artwork fades out over whatever screen is on top. It
+    // is drawn in device pixels, the same space as the boot loop, so the bar
+    // does not jump when the two phases meet.
+    const overlay = this.loadingOverlay;
+    if (overlay) {
+      const alpha = overlay.update(deltaMs);
+      if (alpha > 0) {
+        ui.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        overlay.draw(ui.ctx, ui.canvasW, ui.canvasH, alpha);
+      } else {
+        this.loadingOverlay = null;
+      }
+    }
   }
 
   stop() { this.running = false; }

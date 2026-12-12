@@ -3,6 +3,8 @@
 // game is compiled to H5 by the IDE preview (so both environments work).
 const { Game } = require('./js/game.js');
 const { Assets } = require('./js/sprites.js');
+const { LoadingScreen } = require('./js/loading.js');
+const { bootProgress } = require('./js/boot-progress.js');
 
 function getCanvas() {
   if (typeof wx !== 'undefined' && wx.createCanvas) {
@@ -37,14 +39,15 @@ const canvas = getCanvas();
 // touch.clientX/Y follow the visible viewport, so multiplying the canvas by
 // pixelRatio here made every UI hit test miss on high-DPR devices.
 const SYSTEM_INFO = (typeof wx !== 'undefined' && wx.getSystemInfoSync) ? wx.getSystemInfoSync() : null;
-const W = SYSTEM_INFO ? (SYSTEM_INFO.windowWidth || SYSTEM_INFO.screenWidth) : (typeof window !== 'undefined' ? window.innerWidth : 1280);
-const H = SYSTEM_INFO ? (SYSTEM_INFO.windowHeight || SYSTEM_INFO.screenHeight) : (typeof window !== 'undefined' ? window.innerHeight : 720);
+let W = SYSTEM_INFO ? (SYSTEM_INFO.windowWidth || SYSTEM_INFO.screenWidth) : (typeof window !== 'undefined' ? window.innerWidth : 1280);
+let H = SYSTEM_INFO ? (SYSTEM_INFO.windowHeight || SYSTEM_INFO.screenHeight) : (typeof window !== 'undefined' ? window.innerHeight : 720);
 
 canvas.width = W;
 canvas.height = H;
 
+const raf = getRaf();
 const assets = new Assets('./');
-const game = new Game(canvas, getRaf(), assets);
+const game = new Game(canvas, raf, assets);
 game.setViewport(W, H, W, H);
 game.renderer.offsetY = H * 0.18;
 game.setSafeArea(SYSTEM_INFO && SYSTEM_INFO.safeArea, W, H);
@@ -68,6 +71,8 @@ if (typeof window !== 'undefined') {
     if (nw === canvas.width && nh === canvas.height) return;
     canvas.width = nw;
     canvas.height = nh;
+    W = nw;
+    H = nh;
     game.setViewport(nw, nh, nw, nh);
     game.renderer.offsetY = nh * 0.18;
     game.setSafeArea(SYSTEM_INFO && SYSTEM_INFO.safeArea, nw, nh);
@@ -76,33 +81,36 @@ if (typeof window !== 'undefined') {
 
 // Load original textures/configs and the UI subpackage, then start the loop.
 const ctx0 = canvas.getContext('2d');
-function drawLoading(text, progress) {
-  ctx0.fillStyle = '#0d141d';
-  ctx0.fillRect(0, 0, W, H);
-  ctx0.fillStyle = '#e2e8f0';
-  ctx0.font = '20px sans-serif';
-  ctx0.fillText(text, 24, H / 2 - 16);
-  ctx0.fillStyle = '#334155';
-  ctx0.fillRect(24, H / 2 + 4, Math.min(360, W - 48), 10);
-  ctx0.fillStyle = '#eab308';
-  ctx0.fillRect(24, H / 2 + 4, Math.min(360, W - 48) * Math.max(0, Math.min(100, progress || 0)) / 100, 10);
+
+// The first-launch loading screen: the battle commander artwork with the
+// real download progress of the sound bank and the UI textures.
+const loading = new LoadingScreen({ base: './' });
+bootProgress.onChange((r) => loading.setRatio(r));
+game.loadingOverlay = loading;
+
+let loadingRunning = true;
+function loadingLoop() {
+  if (!loadingRunning) return;
+  // The artwork is drawn in device pixels, like the boot phase.
+  if (ctx0.setTransform) ctx0.setTransform(1, 0, 0, 1, 0, 0);
+  loading.draw(ctx0, W, H, 1);
+  raf(loadingLoop);
 }
-drawLoading('正在加载资源...', 0);
 
 if (typeof window !== 'undefined') window.__dsf = game; // debug handle
-// The texture phase and the UI phase are independent - the ui and audio
-// subpackages are downloaded together and every image is decoded in
-// parallel - so both phases run at the same time. The bar follows their
-// average, so it only reaches 100% when both are done.
-const boot = [0, 0];
-const bootProgress = (i) => (p) => {
-  boot[i] = p;
-  drawLoading('正在加载资源...', Math.round((boot[0] + boot[1]) / 2));
-};
-Promise.all([
-  assets.load(bootProgress(0)),
-  game.loadUI(bootProgress(1)),
-]).then(() => {
+
+// Draw right away, so the screen shows the bar instead of a black frame
+// while the artwork is still decoded.
+raf(loadingLoop);
+
+loading.load().then(() => {
+  // The texture phase and the UI phase are independent - the ui and audio
+  // subpackages are downloaded together and every image is decoded in
+  // parallel - so both phases run at the same time.
+  return Promise.all([assets.load(), game.loadUI()]);
+}).then(() => {
+  loadingRunning = false;      // the game loop takes over the drawing
+  loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
   const errs = game.loadErrors();
   if (errs.length) {
@@ -115,5 +123,6 @@ Promise.all([
   }
 }).catch((e) => {
   console.error('[DSF] asset load failed, starting with fallback', e && e.message);
+  loadingRunning = false;
   game.start(Date.now());
 });

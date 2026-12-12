@@ -11,6 +11,7 @@ const {
 } = require('../js/sprites.js');
 const { Game } = require('../js/game.js');
 const { Renderer } = require('../js/render.js');
+const { bootProgress } = require('../js/boot-progress.js');
 
 const root = path.join(__dirname, '..');
 const ctxStub = new Proxy({}, {
@@ -538,6 +539,13 @@ async function wxBoot() {
     assert.ok(g.assets.images['texture_flags_xxx.png'], 'faction flags must load for unit overlays');
     assert.ok(g.settings.worldSpeed === 1 && g.settings.typingEnabled === true);
     assert.ok(g.safeInsets.top >= 44, 'wx capsule safe area must be applied');
+    // The first launch shows the loading artwork and the bar follows the
+    // files that are really there.
+    assert.ok(g.loadingOverlay, 'the loading artwork must be on screen during the boot');
+    assert.strictEqual(bootProgress.ratio(), 1, 'the loading bar is full when every file is there');
+    assert.strictEqual(g.loadingOverlay.update(1000), 0, 'the artwork fades out');
+    g.drawScreen(16, Date.now());
+    assert.strictEqual(g.loadingOverlay, null, 'the artwork is gone after the fade');
     for (const k of ['start', 'move', 'end', 'cancel']) assert.strictEqual(typeof touches[k], 'function');
     g.setState('menu');
     g.setState('options');

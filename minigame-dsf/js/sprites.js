@@ -2,6 +2,7 @@
 // graphic_site.cfg so frames, offsets and 8-direction mapping match the game 1:1.
 // Assets are loaded via wx.createImage() in mini game, Image in H5.
 const { textFor } = require('./embedded-text.js');
+const { bootProgress } = require('./boot-progress.js');
 
 // Parse one ':' separated frame list. SpriteSheetLoader turns each
 // "cx cy tx ty tw th S|D..|T.." into a SpriteRegion anchored at
@@ -185,13 +186,19 @@ const subpackageTasks = new Map();
 
 function loadSubpackage(name, onProgress, scale) {
   const factor = scale === undefined ? 0.25 : scale;
-  if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
+  if (typeof wx === 'undefined' || !wx.loadSubpackage) {
+    // The browser preview serves the package from the web server, so the
+    // files are there as soon as the phase starts.
+    bootProgress.reportGroup(name);
+    return Promise.resolve(true);
+  }
   let state = subpackageTasks.get(name);
   if (!state) {
     const listeners = [];
     state = { listeners, progress: 0, promise: null };
     state.promise = new Promise((resolve) => {
       const finish = (ok) => {
+        if (ok) bootProgress.reportGroup(name);
         state.listeners.length = 0;
         resolve(ok);
       };
@@ -211,6 +218,9 @@ function loadSubpackage(name, onProgress, scale) {
         if (task && typeof task.onProgressUpdate === 'function') {
           task.onProgressUpdate((p) => {
             state.progress = p.progress || 0;
+            // The real download progress: the bytes of this package are
+            // mapped onto the files it delivers.
+            bootProgress.reportBytes(name, p.totalBytesWritten || 0, p.totalBytesExpectedToWrite || 0);
             for (const l of state.listeners) l(state.progress);
           });
         }
@@ -281,6 +291,7 @@ class Assets {
       return null;
     })));
     names.forEach((n, i) => { this.images[n] = imgs[i]; });
+    names.forEach(() => bootProgress.reportFile('main'));
     if (onProgress) onProgress(95);
     // The two cfg files do not depend on each other.
     const [unitCfg, siteCfg] = await Promise.all([
@@ -289,6 +300,8 @@ class Assets {
     ]);
     this.unitCfg = unitCfg;
     this.siteCfg = siteCfg;
+    bootProgress.reportFile('main');
+    bootProgress.reportFile('main');
     // parse
     this.units = this.unitCfg ? parseUnitCfg(this.unitCfg) : {};
     this.sites = this.siteCfg ? parseSiteCfg(this.siteCfg) : {};
