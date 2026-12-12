@@ -3887,7 +3887,8 @@ function loadImage(path) {
 // on success; on failure it resolves false and records why, so the boot
 // screen can tell the user what went wrong instead of showing a bare
 // placeholder.
-function loadSubpackage(name, onProgress) {
+function loadSubpackage(name, onProgress, scale) {
+  const factor = scale === undefined ? 0.25 : scale;
   if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
   return new Promise((resolve) => {
     try {
@@ -3902,7 +3903,7 @@ function loadSubpackage(name, onProgress) {
         },
       });
       if (task && typeof task.onProgressUpdate === 'function') {
-        task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * 0.25)); });
+        task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * factor)); });
       }
     } catch (e) {
       console.warn('[DSF] subpackage error', e && e.message);
@@ -3919,8 +3920,13 @@ function peekLoadErrors() { return subpackageErrors.slice(); }
 function recordLoadError(text) { subpackageErrors.push(text); }
 
 // Large original textures live in the "ui" subpackage to keep the main
-// package below WeChat's 4MB limit; small configs stay in assets/.
+// package below WeChat's 4MB limit; small configs stay in assets/. The
+// sound bank rides in its own "audio" subpackage.
 const SUBPKG_IMAGES = ['texture_units.png', 'texture_gui.png'];
+
+// The sound bank and the UI textures are independent downloads, so they are
+// fetched together instead of one after the other.
+const AUDIO_SUBPACKAGE = 'audio';
 
 // Asset manager: loads textures + cfg text. Paths work in H5 and mini game.
 class Assets {
@@ -3933,9 +3939,12 @@ class Assets {
   }
   path(name) { return this.base + (SUBPKG_IMAGES.indexOf(name) >= 0 ? 'subpkg/' : 'assets/') + name; }
 
-  async load() {
-    // The subpackage must be loaded before its images can be read on wx.
-    await loadSubpackage('ui');
+  async load(onProgress) {
+    // The subpackages must be loaded before their files can be read on wx.
+    await Promise.all([
+      loadSubpackage('ui'),
+      loadSubpackage(AUDIO_SUBPACKAGE, onProgress, 1),
+    ]);
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];
     const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => {
@@ -3975,7 +3984,7 @@ class Assets {
 
 module.exports = {
   parseUnitCfg, parseSiteCfg, parseFrames, progressFrame, timedFrame,
-  Assets, loadImage, loadSubpackage, SUBPKG_IMAGES,
+  Assets, loadImage, loadSubpackage, SUBPKG_IMAGES, AUDIO_SUBPACKAGE,
   resourcePathCandidates, takeLoadErrors, peekLoadErrors, recordLoadError,
 };
 
@@ -5068,6 +5077,7 @@ __m["js/screens.js"]=function(module,require){
 // BaseMenuScreen.java; coordinates remain bottom-left until drawing.
 const { UIButton } = require("js/ui.js");
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
+const { PACKAGE_AUDIO_BASE } = require("js/audio.js");
 const msg = require("js/i18n.js");
 const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require("js/content.js");
 
@@ -5881,7 +5891,7 @@ class OptionsScreen extends PanelScreen {
       { key: 'statistics', label: '统计面板', values: [false, true] },
       { key: 'touchScroll', label: '触摸滚屏', values: [false, true] },
       { key: 'typingEnabled', label: '输入中提示', values: [false, true] },
-      { key: 'audioBase', label: '音频源', values: ['', './audio/', 'https://cdn.example.com/dsf-audio/'] },
+      { key: 'audioBase', label: '音频源', values: [PACKAGE_AUDIO_BASE, '', 'https://cdn.example.com/dsf-audio/'] },
     ];
     // Like the original ScrollPane + ListBox layout: wide panels hold two
     // columns of list boxes, narrow ones scroll the single column inside the
@@ -5976,7 +5986,8 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(静音)')
+            : row.key === 'audioBase' ? (value === PACKAGE_AUDIO_BASE ? '内置音频(包内)'
+              : value ? String(value).slice(0, 26) : '静音')
               : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,
@@ -6165,7 +6176,7 @@ const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require("js/cont
 const { TutorialHintBox } = require("js/tutorial.js");
 const { Hud } = require("js/hud.js");
 const { MultiplayerSession } = require("js/session.js");
-const { GameAudio } = require("js/audio.js");
+const { GameAudio, PACKAGE_AUDIO_BASE } = require("js/audio.js");
 const { isEnemyOf } = require("js/commander.js");
 const msg = require("js/i18n.js");
 
@@ -6173,6 +6184,11 @@ const HUMAN_ID = 0;
 const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
+// The sound bank used to ship without any audio source, so every saved
+// configuration carries an empty base. Bump this whenever the meaning of
+// "audioBase" changes so old configurations are migrated to the packaged
+// bank instead of staying silent.
+const AUDIO_BASE_VERSION = 2;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -6194,7 +6210,8 @@ class Game {
     const defaults = {
       worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false,
       renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
-      typingEnabled: true, language: 'zh', audioBase: '',
+      typingEnabled: true, language: 'zh', audioBase: PACKAGE_AUDIO_BASE,
+      audioBaseVersion: AUDIO_BASE_VERSION,
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -6202,6 +6219,14 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    // Migrate a configuration saved before the packaged bank existed: it holds
+    // the old silent default and would keep the game mute. A configuration
+    // that already carries the version keeps the user's own choice.
+    const savedVersion = saved && typeof saved === 'object' ? saved.audioBaseVersion : undefined;
+    if (savedVersion !== AUDIO_BASE_VERSION) {
+      if (saved && typeof saved === 'object') this.settings.audioBase = defaults.audioBase;
+      this.settings.audioBaseVersion = AUDIO_BASE_VERSION;
+    }
     this.audio = new GameAudio({ settings: this.settings });
     this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
     this.campaign = new CampaignProgress(store);
@@ -6457,6 +6482,9 @@ class Game {
     if (this.state === 'playing' && next !== 'playing') {
       this.renderer.selected.clear();
       this.renderer.buildMode = null;
+      // The battle music stops with the mission; the outcome jingles are
+      // separate clips and keep playing.
+      if (this.audio) this.audio.pauseMusic();
       // SessionMode.saveWorld(): only updates an existing save slot.
       if (this.saveStore.hasSavedWorld(this.session)) this.saveStore.saveWorld(this.world, this.mapName, this.session);
     }
@@ -6467,6 +6495,8 @@ class Game {
       this.dragMoved = false;
       this.acc = 0;
       this.renderer.selected.clear();
+      // GameAudio.playMusic(): the mission runs with a shuffled battle track.
+      if (this.audio) this.audio.playMusic();
       // GameScreen Loading -> Default: background map init is complete.
       this.notifyTutorial('InitComplete');
     }
@@ -9427,11 +9457,18 @@ module.exports = { MultiplayerSession, createLoopbackHub, createLoopbackFactory 
 };
 __m["js/audio.js"]=function(module,require){
 // GameAudio / GameEventSoundListener equivalent. The original bank is ~32MB,
-// larger than the WeChat total-package cap, so clips are fetched from a
-// configurable remote audio base instead of being packed. All semantics
-// (clip names, event->cue mapping, playlist shuffle, volumes, cooldowns) match
+// larger than the WeChat total-package cap, so the shipped clips live in the
+// "audio" subpackage (see tools/pack-audio.js) and the rest can be fetched
+// from a configurable remote base. All semantics (clip names, event->cue
+// mapping, playlist shuffle, volumes, cooldowns) match
 // src/com/desertstormfront/audio/GameAudio.java.
 const { AMMO } = require("js/data.js");
+const { AUDIO_FILES } = require("js/audio-manifest.js");
+
+// WeChat resolves local resources against the code package root, so the
+// packaged bank is addressed as "audio/<file>" - a "./audio/<file>" spelling
+// only resolves inside the DevTools simulator and stays silent on a device.
+const PACKAGE_AUDIO_BASE = 'audio/';
 
 const MUSIC_FILES = Object.freeze([
   'music_ingame_black_monolith.mp3', 'music_ingame_call_for_heroes.mp3',
@@ -9468,36 +9505,86 @@ const OUTCOME = Object.freeze({
 
 function defaultAudioFactory(url) {
   if (typeof wx !== 'undefined' && wx.createInnerAudioContext) {
+    enableMuteSwitchBypass();
     const a = wx.createInnerAudioContext();
-    a.src = url;
+    // iOS keeps the context silent while the phone is on mute; a strategy
+    // game should still be heard, so the mute switch must not gate it.
+    try { a.obeyMuteSwitch = false; } catch (e) { /* ignore */ }
+    a.src = encodeURI(url);
     return a;
   }
   if (typeof Audio !== 'undefined') {
-    const a = new Audio(url);
+    const a = new Audio(encodeURI(url));
     return a;
   }
   return null;
 }
 
+// wx.setInnerAudioOption() applies to every inner audio context of the app.
+let muteSwitchOptionSet = false;
+function enableMuteSwitchBypass() {
+  if (muteSwitchOptionSet) return;
+  muteSwitchOptionSet = true;
+  if (typeof wx !== 'undefined' && wx.setInnerAudioOption) {
+    try { wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true }); }
+    catch (e) { /* older base library */ }
+  }
+}
+
+// A base is either a remote prefix ("https://cdn/x/") or the packaged bank
+// ("audio/"). Both are stored with a trailing slash so the clip name can be
+// appended directly.
+function normalizeBase(base) {
+  let b = String(base === undefined || base === null ? '' : base).trim();
+  if (!b) return '';
+  b = b.replace(/^\.\//, '');
+  if (b.charAt(b.length - 1) !== '/') b += '/';
+  return b;
+}
+
+function isPackageBase(base) { return normalizeBase(base) === PACKAGE_AUDIO_BASE; }
+
 class GameAudio {
   constructor(options) {
     const o = options || {};
     this.settings = o.settings || {};
-    this.base = o.base || this.settings.audioBase || '';
+    const base = o.base !== undefined ? o.base : this.settings.audioBase;
+    // The packaged sound bank is the default source; an explicit empty base
+    // still means "muted".
+    this.base = normalizeBase(base === undefined || base === null ? PACKAGE_AUDIO_BASE : base);
     this.audioFactory = o.audioFactory || defaultAudioFactory;
     this.now = o.now || (() => Date.now());
     this.random = o.random || Math.random;
     this.clips = new Map();
     this.played = [];              // headless gate observes the event mapping
-    this.playlist = MUSIC_FILES.slice();
-    this.shuffle();
+    this.playlist = [];
     this.musicIndex = 0;
     this.music = null;
+    this.musicEnded = false;
     this.musicPlaying = false;
     this.timeWarningPlayed = false;
     this.lastUnderAttackAt = -1e9;
     this.lastImpactAt = -1e9;
     this.okIndex = 0;
+    this.buildPlaylist();
+  }
+
+  // null = every clip may exist (remote base), a Set = the clips that are
+  // really inside the package (empty when the game is muted).
+  availableFiles() {
+    if (!this.base) return new Set();
+    if (isPackageBase(this.base)) return new Set(AUDIO_FILES);
+    return null;
+  }
+
+  // MusicPlaylist holds the battle tracks; only the ones that actually ship
+  // can be played from the package, the rest stay available over a CDN.
+  buildPlaylist() {
+    const avail = this.availableFiles();
+    const list = avail ? MUSIC_FILES.filter(f => avail.has(f)) : MUSIC_FILES.slice();
+    this.playlist = list;
+    this.shuffle();
+    return this.playlist;
   }
 
   shuffle() {
@@ -9511,17 +9598,17 @@ class GameAudio {
   }
 
   url(file) {
-    const b = this.base || '';
-    return b ? (b.endsWith('/') ? b : b + '/') + file : file;
+    return this.base + file;
   }
 
   // AudioClip.play(): one reusable context per clip, volume from UserConfig.
-  // With no audioBase the clips are not in the code package; handing a bare
-  // filename to InnerAudioContext makes WeChat log "readFile:fail <file> not
-  // found" on every cue, so stay silent while keeping the event mapping.
+  // Clips that are not in the package are never handed to InnerAudioContext,
+  // otherwise WeChat logs "readFile:fail <file> not found" on every cue.
   clip(file, music) {
     if (this.clips.has(file)) return this.clips.get(file);
-    const src = this.base ? this.url(file) : null;
+    const avail = this.availableFiles();
+    const known = avail === null || avail.has(file);
+    const src = this.base && known ? this.url(file) : null;
     let a = null;
     if (src) {
       try { a = this.audioFactory(src); } catch (e) { a = null; }
@@ -9531,7 +9618,17 @@ class GameAudio {
       try { a.volume = music ? (this.settings.musicVolume || 0) : (this.settings.sfxVolume || 0); } catch (e) { /* ignore */ }
       // A missing or unreachable clip must fail once, not on every cue.
       if (typeof a.onError === 'function') {
-        try { a.onError(() => { entry.audio = null; if (a.destroy) a.destroy(); }); } catch (e) { /* ignore */ }
+        try {
+          a.onError(() => {
+            entry.audio = null;
+            if (music) this.musicEnded = true;
+            if (a.destroy) a.destroy();
+          });
+        } catch (e) { /* ignore */ }
+      }
+      // MusicPlaylist.update() advances the track when the current one ended.
+      if (music && typeof a.onEnded === 'function') {
+        try { a.onEnded(() => { this.musicEnded = true; }); } catch (e) { /* ignore */ }
       }
     }
     this.clips.set(file, entry);
@@ -9541,7 +9638,7 @@ class GameAudio {
   // Changing the audio source invalidates every cached context (its src is
   // fixed at creation time), so they must be destroyed and rebuilt.
   setBase(base) {
-    const next = base || '';
+    const next = normalizeBase(base);
     if (next === this.base) return this.base;
     this.base = next;
     for (const e of this.clips.values()) {
@@ -9551,6 +9648,8 @@ class GameAudio {
     }
     this.clips.clear();
     this.music = null;
+    this.musicEnded = false;
+    this.buildPlaylist();
     return this.base;
   }
 
@@ -9561,7 +9660,10 @@ class GameAudio {
     if (e.audio) {
       try {
         e.audio.volume = vol;
+        // libGDX Sound.play() restarts the clip; on WeChat a stopped
+        // context has to be rewound before it plays again.
         if (e.audio.stop) e.audio.stop();
+        if (e.audio.seek) { try { e.audio.seek(0); } catch (err) { /* ignore */ } }
         if (e.audio.play) {
           const p = e.audio.play();
           if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -9569,6 +9671,9 @@ class GameAudio {
       } catch (err) { /* remote clip unavailable */ }
     }
     this.played.push({ file, music: !!music, at: this.now() });
+    // The log only exists for the headless gate; keep it bounded so a long
+    // match cannot grow it without limit.
+    if (this.played.length > 256) this.played.splice(0, this.played.length - 256);
     return true;
   }
 
@@ -9621,10 +9726,12 @@ class GameAudio {
   }
 
   playMusic() {
+    if (!this.playlist.length) return null;
     this.musicPlaying = true;
     if (!this.music) {
       const file = this.playlist[this.musicIndex];
       this.music = this.clip(file, true);
+      this.musicEnded = false;
     }
     if (this.music.audio) {
       try {
@@ -9642,15 +9749,20 @@ class GameAudio {
     if (this.music && this.music.audio) { try { this.music.audio.pause && this.music.audio.pause(); } catch (e) { /* ignore */ } }
   }
   // MusicPlaylist.update(): switch to the next shuffled track when one ends.
+  // The context reports the end through onEnded, so the track is not skipped
+  // on every frame of the game loop.
   updateMusic() {
     if (!this.musicPlaying) return null;
     const m = this.music;
     if (!m) return this.playMusic();
+    if (this.musicEnded) {
+      this.musicEnded = false;
+      this.musicIndex = (this.musicIndex + 1) % this.playlist.length;
+      this.music = null;
+      return this.playMusic();
+    }
     if (!m.audio) return m.file; // silent or unavailable clip: nothing to advance
-    if (m.audio.ended === false && m.audio.currentTime > 0) return m.file;
-    this.musicIndex = (this.musicIndex + 1) % this.playlist.length;
-    this.music = null;
-    return this.playMusic();
+    return m.file;
   }
 
   // GameEventSoundListener mapping; payloads follow World.emit(evt, a, b).
@@ -9705,7 +9817,17 @@ class GameAudio {
   musicNames() { return MUSIC_FILES; }
 }
 
-module.exports = { GameAudio, MUSIC_FILES, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, defaultAudioFactory };
+module.exports = {
+  GameAudio, MUSIC_FILES, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME,
+  defaultAudioFactory, normalizeBase, isPackageBase, PACKAGE_AUDIO_BASE,
+};
+
+};
+__m["js/audio-manifest.js"]=function(module,require){
+// Generated by tools/pack-audio.js - do not edit by hand.
+const AUDIO_FILES = ["audio_time.wav","audio_click.wav","audio_unit_ready.wav","audio_constructing.wav","audio_unit_constructed.wav","audio_structure_ready.wav","audio_squad_ready.wav","audio_invalid.wav","audio_structure_lost.wav","audio_impact.wav","audio_explosion.wav","audio_structure_captured.wav","audio_flag_lost.wav","audio_flag_taken.wav","audio_under_attack.wav","audio_player_eliminated.wav","audio_unit_lost.wav","audio_income.wav","audio_mission_terminated.wav","audio_ok_0.wav","audio_ok_1.wav","audio_ok_2.wav","audio_ok_3.wav","audio_ok_4.wav","audio_ok_5.wav","audio_projectile_bullets.wav","audio_projectile_shell.wav","audio_projectile_missile.wav","audio_projectile_cannonball.wav","audio_projectile_torpedo.wav","music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
+const AUDIO_MUSIC = ["music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
+module.exports = { AUDIO_FILES, AUDIO_MUSIC };
 
 };
 __m["js/embedded-text.js"]=function(module,require){
@@ -9852,10 +9974,12 @@ function drawLoading(text, progress) {
   ctx0.fillStyle = '#eab308';
   ctx0.fillRect(24, H / 2 + 4, Math.min(360, W - 48) * Math.max(0, Math.min(100, progress || 0)) / 100, 10);
 }
-drawLoading('正在加载游戏贴图...', 0);
+drawLoading('正在加载游戏资源...', 0);
 
 if (typeof window !== 'undefined') window.__dsf = game; // debug handle
-assets.load().then(() => {
+// The UI textures and the sound bank are separate subpackages; both are
+// fetched here, the progress bar follows the audio download.
+assets.load((p) => drawLoading('正在加载游戏资源...', p)).then(() => {
   drawLoading('正在加载界面资源...', 0);
   return game.loadUI((p) => drawLoading('正在加载界面资源...', p));
 }).then(() => {

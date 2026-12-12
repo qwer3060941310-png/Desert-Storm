@@ -120,6 +120,7 @@ assert.deepStrictEqual(audio.played.slice(-2).map(p => p.file), OUTCOME.victory)
 const silentCreated = [];
 const silent = new GameAudio({
   settings: { musicVolume: 0.7, sfxVolume: 0.5 },
+  base: '',
   audioFactory: (url) => { silentCreated.push(url); return fakeAudio(); },
 });
 assert.strictEqual(silent.base, '');
@@ -131,6 +132,60 @@ assert.deepStrictEqual(silent.played.map(p => p.file), [SFX.click, SFX.explosion
   'event->cue mapping is preserved while silent');
 const silentMusic = silent.playMusic();
 assert.strictEqual(silent.updateMusic(), silentMusic, 'silent music does not spin the playlist');
+
+// --- The packaged sound bank is the default source ---
+// The clips live in the "audio" subpackage and are addressed against the
+// code package root ("audio/<file>"); a "./audio/<file>" spelling stays
+// silent on a real device.
+const { AUDIO_FILES, AUDIO_MUSIC } = require('../js/audio-manifest.js');
+const packagedCreated = [];
+const packaged = new GameAudio({
+  settings: { musicVolume: 0.7, sfxVolume: 0.5 },
+  audioFactory: (url) => { packagedCreated.push(url); return fakeAudio(); },
+});
+assert.strictEqual(packaged.base, 'audio/', 'the packaged bank is the default source');
+packaged.playClick();
+assert.strictEqual(packagedCreated[0], 'audio/audio_click.wav',
+  'clips are addressed against the code package root');
+assert.ok(AUDIO_FILES.length >= 30, 'every sound effect must be packaged');
+assert.ok(AUDIO_MUSIC.length >= 4, 'battle music must be packaged');
+assert.ok(AUDIO_MUSIC.every(f => /\.mp3$/.test(f)), 'music entries are mp3 clips');
+for (const f of ALL_SFX) {
+  assert.ok(AUDIO_FILES.indexOf(f) >= 0, `sound effect not packaged: ${f}`);
+}
+for (const list of Object.values(OUTCOME)) {
+  for (const f of list) assert.ok(AUDIO_FILES.indexOf(f) >= 0, `outcome clip not packaged: ${f}`);
+}
+assert.ok(packaged.playlist.length > 0 && packaged.playlist.length <= MUSIC_FILES.length,
+  'the playlist only holds the tracks that ship with the package');
+assert.ok(packaged.playlist.every(f => AUDIO_FILES.indexOf(f) >= 0),
+  'a playlist entry must exist in the package');
+assert.ok(packaged.playMusic(), 'the packaged bank can play a battle track');
+
+// A clip that is not in the package must never reach InnerAudioContext.
+const notShipped = MUSIC_FILES.find(f => AUDIO_FILES.indexOf(f) < 0);
+if (notShipped) {
+  const before = packagedCreated.length;
+  packaged.play(notShipped, true);
+  assert.strictEqual(packagedCreated.length, before, 'a missing clip is not handed to the audio context');
+}
+
+// The playlist advances when a track ends, not on every frame.
+const advancing = new GameAudio({
+  settings: { musicVolume: 0.7 }, base: 'audio/',
+  audioFactory: () => {
+    const a = fakeAudio();
+    let onEnded = null;
+    a.onEnded = (h) => { onEnded = h; };
+    a.triggerEnd = () => onEnded && onEnded();
+    return a;
+  },
+});
+const firstTrack = advancing.playMusic();
+assert.strictEqual(advancing.updateMusic(), firstTrack, 'the track keeps playing');
+advancing.music.audio.triggerEnd();
+const secondTrack = advancing.updateMusic();
+assert.notStrictEqual(secondTrack, firstTrack, 'a finished track advances the playlist');
 
 // --- Changing the audio source rebuilds cached clips ---
 const beforeSwitch = created.length;
@@ -168,7 +223,7 @@ const store = memoryStorage();
 const g = new Game(canvas, () => {}, null, store);
 assert.strictEqual(g.settings.worldSpeed, 1);
 assert.strictEqual(g.settings.typingEnabled, true);
-assert.strictEqual(g.settings.audioBase, '');
+assert.strictEqual(g.settings.audioBase, 'audio/', 'the packaged bank is the default source');
 g.setSetting('musicVolume', 0.25);
 g.setSetting('sfxVolume', 0.5);
 g.setSetting('showAI', true);
@@ -176,7 +231,7 @@ g.setSetting('renderDetails', false);
 g.setSetting('typingEnabled', false);
 g.setSetting('audioBase', 'https://audio.example/dsf');
 assert.strictEqual(g.audio.settings.musicVolume, 0.25);
-assert.strictEqual(g.audio.base, 'https://audio.example/dsf');
+assert.strictEqual(g.audio.base, 'https://audio.example/dsf/');
 assert.strictEqual(g.renderer.showAiDebug, true);
 assert.strictEqual(g.hud.showAI, true);
 assert.strictEqual(g.hud.minimapVisible, false);
@@ -188,6 +243,27 @@ assert.strictEqual(g2.hud.showAI, true);
 assert.strictEqual(g2.audio.settings.musicVolume, 0.25);
 g2.ensureMultiplayer();
 assert.strictEqual(g2.multiplayer.client.typingEnabled, false, 'typing setting reaches the client');
+
+// A configuration saved before the packaged bank existed carries the old
+// silent base; it must be migrated instead of keeping the game mute.
+const oldStore = memoryStorage();
+oldStore.setItem('user.config', JSON.stringify({ musicVolume: 0.5, audioBase: '' }));
+const g3 = new Game(canvas, () => {}, null, oldStore);
+assert.strictEqual(g3.settings.audioBase, 'audio/', 'an old silent config is migrated to the packaged bank');
+assert.strictEqual(g3.audio.base, 'audio/');
+assert.strictEqual(g3.settings.musicVolume, 0.5, 'the other settings survive the migration');
+// Once migrated the user's own choice sticks.
+g3.setSetting('audioBase', '');
+const g4 = new Game(canvas, () => {}, null, oldStore);
+assert.strictEqual(g4.settings.audioBase, '', 'a deliberate mute survives the next launch');
+
+// The mission runs with a battle track and stops it again when it ends.
+const g5 = new Game(canvas, () => {}, null, memoryStorage());
+g5.setState('playing');
+assert.strictEqual(g5.audio.musicPlaying, true, 'entering a battle starts the music');
+assert.ok(g5.audio.played.some(p => p.music), 'a battle track is played');
+g5.setState('menu');
+assert.strictEqual(g5.audio.musicPlaying, false, 'leaving the battle stops the music');
 
 // OptionsScreen: every UserConfig equivalent row, no demo behaviour.
 const opts = g2.screens.options;
@@ -301,6 +377,8 @@ assert.strictEqual(resourcePathCandidates('./a.png').length, 3);
 
 const gameJson = JSON.parse(fs.readFileSync(path.join(root, 'game.json'), 'utf8'));
 assert.ok(gameJson.subpackages.some(s => s.name === 'ui' && s.root === 'subpkg/'));
+assert.ok(gameJson.subpackages.some(s => s.name === 'audio' && s.root === 'audio/'),
+  'the sound bank must live in its own subpackage');
 const project = JSON.parse(fs.readFileSync(path.join(root, 'project.config.json'), 'utf8'));
 assert.ok(project.packOptions.ignore.some(i => i.value === 'tools'), 'tools must not be packed');
 assert.ok(project.packOptions.ignore.some(i => i.value === 'bundle.js'), 'H5 bundle must not be packed');
@@ -329,14 +407,28 @@ function walk(dir, rel, out) {
 }
 const files = [];
 walk(root, '', files);
-const mainSize = files.filter(f => !f.rel.startsWith('subpkg/')).reduce((n, f) => n + f.size, 0);
+const mainSize = files.filter(f => !f.rel.startsWith('subpkg/') && !f.rel.startsWith('audio/'))
+  .reduce((n, f) => n + f.size, 0);
 const subSize = files.filter(f => f.rel.startsWith('subpkg/')).reduce((n, f) => n + f.size, 0);
+const audioSize = files.filter(f => f.rel.startsWith('audio/')).reduce((n, f) => n + f.size, 0);
 assert.ok(mainSize < 4 * 1024 * 1024, `main package ${mainSize} must be < 4MB`);
-assert.ok(mainSize + subSize < 20 * 1024 * 1024, `total ${mainSize + subSize} must be < 20MB`);
+// WeChat allows 4MB for the main package and 30MB for the whole game; keep
+// some room below the hard limit for the next asset drop.
+assert.ok(mainSize + subSize + audioSize < 28 * 1024 * 1024,
+  `total ${mainSize + subSize + audioSize} must be < 28MB`);
+assert.ok(audioSize > 1024 * 1024, 'the sound bank must really be packaged');
+// Every clip the manifest declares has to exist inside the subpackage.
+for (const f of AUDIO_FILES) {
+  assert.ok(fs.existsSync(path.join(root, 'audio', f)), `packaged clip missing: ${f}`);
+}
+const packedDir = fs.readdirSync(path.join(root, 'audio'))
+  .filter(n => /\.(wav|mp3)$/.test(n)).sort();
+assert.deepStrictEqual(packedDir, AUDIO_FILES.slice().sort(),
+  'the packaged clips must match the runtime manifest');
 for (const f of ['subpkg/texture_units.png', 'subpkg/texture_gui.png', 'subpkg/font_default_zh.fnt',
   'subpkg/texture_font_zh.png', 'assets/texture_tiles.png', 'assets/infantry.png',
   'assets/texture_flags_xxx.png', 'assets/graphic_unit.cfg', 'assets/graphic_site.cfg',
-  'js/embedded-text.js', 'bundle.js', 'game.js']) {
+  'js/embedded-text.js', 'js/audio-manifest.js', 'bundle.js', 'game.js']) {
   assert.ok(fs.existsSync(path.join(root, f)), `runtime file missing: ${f}`);
 }
 
@@ -359,6 +451,8 @@ async function wxBoot() {
   let subpkgLoads = 0;
   let rafCalls = 0;
   let audioContexts = 0;
+  const audioSrcs = [];
+  const audioOptions = [];
   const fsReads = [];
   const wxStub = {
     createCanvas: () => ({ width: 1280, height: 720, getContext: () => wxCtx }),
@@ -381,7 +475,7 @@ async function wxBoot() {
       return img;
     },
     loadSubpackage: ({ name, success, fail }) => {
-      assert.strictEqual(name, 'ui');
+      assert.ok(name === 'ui' || name === 'audio', 'unexpected subpackage: ' + name);
       subpkgLoads++;
       if (success) success();
       if (fail) { /* unused */ }
@@ -398,8 +492,11 @@ async function wxBoot() {
     getMenuButtonBoundingClientRect: () => ({ left: 1180, right: 1270, top: 8, bottom: 40 }),
     createInnerAudioContext: () => {
       audioContexts++;
-      return { src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} };
+      const ctx = { src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} };
+      audioSrcs.push(ctx);
+      return ctx;
     },
+    setInnerAudioOption: (opts) => { audioOptions.push(opts); },
     showKeyboard() {}, hideKeyboard() {}, onKeyboardInput() {}, onKeyboardConfirm() {},
   };
   const win = { innerWidth: 1280, innerHeight: 720, addEventListener() {} };
@@ -412,7 +509,7 @@ async function wxBoot() {
     await new Promise(r => setTimeout(r, 60));
     const g = win.__dsf;
     assert.ok(g, 'wx entry must expose the game');
-    assert.strictEqual(subpkgLoads, 2, 'Assets and UI both load the ui subpackage');
+    assert.strictEqual(subpkgLoads, 3, 'Assets loads the ui and audio subpackages, UI loads the ui one');
     assert.ok(rafCalls >= 1, 'game loop must start on wx');
     assert.ok(g.ui.ready && g.ui.font.glyphs.size > 3000, 'original BMFont must load without FileSystemManager');
     assert.ok(g.ui.gui && g.ui.gui.width, 'texture_gui.png must load from the subpackage');
@@ -435,15 +532,21 @@ async function wxBoot() {
     g.touchStart([{ identifier: 0, clientX: 20, clientY: 20 }]);
     g.touchEnd([], [{ identifier: 0, clientX: 20, clientY: 20 }]);
     g.audio.playClick();
-    assert.strictEqual(g.settings.audioBase, '');
-    assert.strictEqual(audioContexts, 0, 'wx boot must not read unpackaged audio files');
+    assert.strictEqual(g.settings.audioBase, 'audio/');
+    assert.strictEqual(audioContexts, 1, 'a cue must open an audio context');
+    assert.strictEqual(audioSrcs[0].src, 'audio/audio_click.wav',
+      'the clip is addressed against the code package root');
+    assert.strictEqual(audioSrcs[0].obeyMuteSwitch, false,
+      'the iOS mute switch must not silence the game');
+    assert.ok(audioOptions.length === 1 && audioOptions[0].obeyMuteSwitch === false,
+      'the global audio option must ignore the mute switch');
   } finally {
     delete global.wx;
     delete global.window;
     delete global.requestAnimationFrame;
   }
   console.log('WXBOOT_OK entry subpkg font cfg storage touch audio');
-  console.log(`PLATFORM_OK audio ${ALL_SFX.length} music ${MUSIC_FILES.length} config ${keys.length} main ${(mainSize / 1048576).toFixed(2)}MB total ${((mainSize + subSize) / 1048576).toFixed(2)}MB`);
+  console.log(`PLATFORM_OK audio ${ALL_SFX.length} music ${MUSIC_FILES.length} config ${keys.length} main ${(mainSize / 1048576).toFixed(2)}MB total ${((mainSize + subSize + audioSize) / 1048576).toFixed(2)}MB`);
 }
 
 // --- Real-device boot: the code package root is the only valid image path ---

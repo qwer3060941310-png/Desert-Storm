@@ -3,6 +3,7 @@
 // BaseMenuScreen.java; coordinates remain bottom-left until drawing.
 const { UIButton } = require('./ui.js');
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
+const { PACKAGE_AUDIO_BASE } = require('./audio.js');
 const msg = require('./i18n.js');
 const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require('./content.js');
 
@@ -816,7 +817,7 @@ class OptionsScreen extends PanelScreen {
       { key: 'statistics', label: '统计面板', values: [false, true] },
       { key: 'touchScroll', label: '触摸滚屏', values: [false, true] },
       { key: 'typingEnabled', label: '输入中提示', values: [false, true] },
-      { key: 'audioBase', label: '音频源', values: ['', './audio/', 'https://cdn.example.com/dsf-audio/'] },
+      { key: 'audioBase', label: '音频源', values: [PACKAGE_AUDIO_BASE, '', 'https://cdn.example.com/dsf-audio/'] },
     ];
     // Like the original ScrollPane + ListBox layout: wide panels hold two
     // columns of list boxes, narrow ones scroll the single column inside the
@@ -911,7 +912,8 @@ class OptionsScreen extends PanelScreen {
       const text = typeof value === 'boolean' ? (value ? '开' : '关')
         : row.key === 'worldSpeed' ? value + 'x'
           : (row.key === 'musicVolume' || row.key === 'sfxVolume') ? Math.round(value * 100) + '%'
-            : row.key === 'audioBase' ? (value ? String(value).slice(0, 26) : '未配置(静音)')
+            : row.key === 'audioBase' ? (value === PACKAGE_AUDIO_BASE ? '内置音频(包内)'
+              : value ? String(value).slice(0, 26) : '静音')
               : String(value);
       ui.text(row.label + ': ' + text, row.prev.x + row.prev.w, row.y + 14, {
         maxWidth: row.next.x - row.prev.x - row.prev.w,

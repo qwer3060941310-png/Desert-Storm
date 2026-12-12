@@ -177,7 +177,8 @@ function loadImage(path) {
 // on success; on failure it resolves false and records why, so the boot
 // screen can tell the user what went wrong instead of showing a bare
 // placeholder.
-function loadSubpackage(name, onProgress) {
+function loadSubpackage(name, onProgress, scale) {
+  const factor = scale === undefined ? 0.25 : scale;
   if (typeof wx === 'undefined' || !wx.loadSubpackage) return Promise.resolve(true);
   return new Promise((resolve) => {
     try {
@@ -192,7 +193,7 @@ function loadSubpackage(name, onProgress) {
         },
       });
       if (task && typeof task.onProgressUpdate === 'function') {
-        task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * 0.25)); });
+        task.onProgressUpdate((p) => { if (onProgress) onProgress(Math.round((p.progress || 0) * factor)); });
       }
     } catch (e) {
       console.warn('[DSF] subpackage error', e && e.message);
@@ -209,8 +210,13 @@ function peekLoadErrors() { return subpackageErrors.slice(); }
 function recordLoadError(text) { subpackageErrors.push(text); }
 
 // Large original textures live in the "ui" subpackage to keep the main
-// package below WeChat's 4MB limit; small configs stay in assets/.
+// package below WeChat's 4MB limit; small configs stay in assets/. The
+// sound bank rides in its own "audio" subpackage.
 const SUBPKG_IMAGES = ['texture_units.png', 'texture_gui.png'];
+
+// The sound bank and the UI textures are independent downloads, so they are
+// fetched together instead of one after the other.
+const AUDIO_SUBPACKAGE = 'audio';
 
 // Asset manager: loads textures + cfg text. Paths work in H5 and mini game.
 class Assets {
@@ -223,9 +229,12 @@ class Assets {
   }
   path(name) { return this.base + (SUBPKG_IMAGES.indexOf(name) >= 0 ? 'subpkg/' : 'assets/') + name; }
 
-  async load() {
-    // The subpackage must be loaded before its images can be read on wx.
-    await loadSubpackage('ui');
+  async load(onProgress) {
+    // The subpackages must be loaded before their files can be read on wx.
+    await Promise.all([
+      loadSubpackage('ui'),
+      loadSubpackage(AUDIO_SUBPACKAGE, onProgress, 1),
+    ]);
     const names = ['texture_tiles.png', 'texture_units.png', 'texture_gui.png',
       'infantry.png', 'texture_flags_xxx.png'];
     const imgs = await Promise.all(names.map(n => loadImage(this.path(n)).catch(e => {
@@ -265,6 +274,6 @@ class Assets {
 
 module.exports = {
   parseUnitCfg, parseSiteCfg, parseFrames, progressFrame, timedFrame,
-  Assets, loadImage, loadSubpackage, SUBPKG_IMAGES,
+  Assets, loadImage, loadSubpackage, SUBPKG_IMAGES, AUDIO_SUBPACKAGE,
   resourcePathCandidates, takeLoadErrors, peekLoadErrors, recordLoadError,
 };

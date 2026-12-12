@@ -8,6 +8,10 @@
     {
       "name": "ui",
       "root": "subpkg/"
+    },
+    {
+      "name": "audio",
+      "root": "audio/"
     }
   ]
 }

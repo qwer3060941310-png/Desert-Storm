@@ -15,7 +15,7 @@ const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require('./conte
 const { TutorialHintBox } = require('./tutorial.js');
 const { Hud } = require('./hud.js');
 const { MultiplayerSession } = require('./session.js');
-const { GameAudio } = require('./audio.js');
+const { GameAudio, PACKAGE_AUDIO_BASE } = require('./audio.js');
 const { isEnemyOf } = require('./commander.js');
 const msg = require('./i18n.js');
 
@@ -23,6 +23,11 @@ const HUMAN_ID = 0;
 const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
+// The sound bank used to ship without any audio source, so every saved
+// configuration carries an empty base. Bump this whenever the meaning of
+// "audioBase" changes so old configurations are migrated to the packaged
+// bank instead of staying silent.
+const AUDIO_BASE_VERSION = 2;
 
 class Game {
   constructor(canvas, raf, assets, storage) {
@@ -44,7 +49,8 @@ class Game {
     const defaults = {
       worldSpeed: 1, musicVolume: 0.7, sfxVolume: 0.7, showAI: false,
       renderDetails: true, showTutorial: true, statistics: true, touchScroll: true,
-      typingEnabled: true, language: 'zh', audioBase: '',
+      typingEnabled: true, language: 'zh', audioBase: PACKAGE_AUDIO_BASE,
+      audioBaseVersion: AUDIO_BASE_VERSION,
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -52,6 +58,14 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    // Migrate a configuration saved before the packaged bank existed: it holds
+    // the old silent default and would keep the game mute. A configuration
+    // that already carries the version keeps the user's own choice.
+    const savedVersion = saved && typeof saved === 'object' ? saved.audioBaseVersion : undefined;
+    if (savedVersion !== AUDIO_BASE_VERSION) {
+      if (saved && typeof saved === 'object') this.settings.audioBase = defaults.audioBase;
+      this.settings.audioBaseVersion = AUDIO_BASE_VERSION;
+    }
     this.audio = new GameAudio({ settings: this.settings });
     this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
     this.campaign = new CampaignProgress(store);
@@ -307,6 +321,9 @@ class Game {
     if (this.state === 'playing' && next !== 'playing') {
       this.renderer.selected.clear();
       this.renderer.buildMode = null;
+      // The battle music stops with the mission; the outcome jingles are
+      // separate clips and keep playing.
+      if (this.audio) this.audio.pauseMusic();
       // SessionMode.saveWorld(): only updates an existing save slot.
       if (this.saveStore.hasSavedWorld(this.session)) this.saveStore.saveWorld(this.world, this.mapName, this.session);
     }
@@ -317,6 +334,8 @@ class Game {
       this.dragMoved = false;
       this.acc = 0;
       this.renderer.selected.clear();
+      // GameAudio.playMusic(): the mission runs with a shuffled battle track.
+      if (this.audio) this.audio.playMusic();
       // GameScreen Loading -> Default: background map init is complete.
       this.notifyTutorial('InitComplete');
     }

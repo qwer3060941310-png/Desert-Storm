@@ -87,10 +87,12 @@ function drawLoading(text, progress) {
   ctx0.fillStyle = '#eab308';
   ctx0.fillRect(24, H / 2 + 4, Math.min(360, W - 48) * Math.max(0, Math.min(100, progress || 0)) / 100, 10);
 }
-drawLoading('正在加载游戏贴图...', 0);
+drawLoading('正在加载游戏资源...', 0);
 
 if (typeof window !== 'undefined') window.__dsf = game; // debug handle
-assets.load().then(() => {
+// The UI textures and the sound bank are separate subpackages; both are
+// fetched here, the progress bar follows the audio download.
+assets.load((p) => drawLoading('正在加载游戏资源...', p)).then(() => {
   drawLoading('正在加载界面资源...', 0);
   return game.loadUI((p) => drawLoading('正在加载界面资源...', p));
 }).then(() => {

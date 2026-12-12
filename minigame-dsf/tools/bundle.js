@@ -55,6 +55,7 @@ const modules = {
   'js/net.js': 'js/net.js',
   'js/session.js': 'js/session.js',
   'js/audio.js': 'js/audio.js',
+  'js/audio-manifest.js': 'js/audio-manifest.js',
   'js/embedded-text.js': 'js/embedded-text.js',
   'js/maps.js': 'js/maps.js',
   'game.js': 'game.js',
