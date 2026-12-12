@@ -5,7 +5,7 @@ const { World, DT } = require('./world.js');
 const { AIController } = require('./ai.js');
 const { Renderer } = require('./render.js');
 const { Assets, peekLoadErrors } = require('./sprites.js');
-const { UNIT_TYPES } = require('./data.js');
+const { UNIT_TYPES, Domain } = require('./data.js');
 const { UI, MenuBackground } = require('./ui.js');
 const { createScreens } = require('./screens.js');
 const { MAPS } = require('./maps.js');
@@ -50,6 +50,12 @@ class Game {
     this.running = false;
     this.dragStart = null;
     this.dragMoved = false;
+    // GameScreen box selection: a drag on empty ground draws a rectangle and
+    // selects the own mobile units inside it. touchScroll=false (the original
+    // touch default) makes drag = box-select; with it on, drag pans the map.
+    this.boxStart = null;
+    this.boxEnd = null;
+    this.boxSelecting = false;
     this.state = 'splash';
     // UserConfig equivalent, persisted across launches.
     const defaults = {
@@ -101,6 +107,7 @@ class Game {
     this.hud.minimapVisible = this.settings.renderDetails;
     this.hud.minimapExpanded = this.settings.renderDetails;
     this.renderer.hud = this.hud;
+    this.renderer.game = this;
     this.renderer.showAiDebug = this.settings.showAI;
     this.renderer.renderDetails = this.settings.renderDetails;
     this.safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -551,6 +558,12 @@ class Game {
         hud.groupExpanded = !hud.groupExpanded;
         hud.selectedGroup = -1;
         return true;
+      case 'boxModeToggle':
+        // Original UserConfig.isTouchScroll(): off => drag draws a selection
+        // box instead of panning the camera.
+        this.setSetting('touchScroll', !this.settings.touchScroll);
+        this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+        return true;
       case 'groupSelect': {
         const i = a.index;
         if (hud.selectedGroup === i && hud.groups[i].length > 0) {
@@ -888,6 +901,16 @@ class Game {
     const hit = this.hud.hit(sx, sy);
     this._hudPress = hit || null;
     if (hit) this.hud.pressed = { comp: hit.comp, data: hit.data };
+    // A drag from empty ground in box mode starts a selection rectangle, not
+    // a camera pan. HUD presses and pending order modes keep their behaviour.
+    if (!hit && !this.renderer.orderMode && !this.renderer.buildMode
+        && this.settings.touchScroll === false) {
+      this.boxStart = [sx, sy];
+      this.boxEnd = [sx, sy];
+      this.boxSelecting = false;
+    } else {
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+    }
   }
 
   pointerMove(sx, sy) {
@@ -909,6 +932,13 @@ class Game {
     const dx = sx - this.dragStart[0];
     const dy = sy - this.dragStart[1];
     if (Math.abs(dx) + Math.abs(dy) > 8) this.dragMoved = true;
+    if (this.boxStart) {
+      // Box mode: grow the selection rectangle and mark the units it covers.
+      this.boxEnd = [sx, sy];
+      if (this.dragMoved) this.boxSelecting = true;
+      this.updateBoxHover();
+      return;
+    }
     if (this.dragMoved) {
       // pan camera: convert screen delta to world delta
       const [wx0, wy0] = this.renderer.screenToWorld(this.dragStart[0], this.dragStart[1]);
@@ -920,6 +950,28 @@ class Game {
       this.renderer.hovered.clear();
     } else {
       this.updateHover(sx, sy);
+    }
+  }
+
+  // GameScreen box selection: own, mobile, deployed, non-flying units whose
+  // screen position lies inside the dragged rectangle are hovered, then
+  // committed as the selection when the finger is released.
+  updateBoxHover() {
+    const r = this.renderer;
+    r.hovered.clear();
+    if (!this.boxSelecting || !this.boxStart || !this.boxEnd) return;
+    const x0 = Math.min(this.boxStart[0], this.boxEnd[0]);
+    const x1 = Math.max(this.boxStart[0], this.boxEnd[0]);
+    const y0 = Math.min(this.boxStart[1], this.boxEnd[1]);
+    const y1 = Math.max(this.boxStart[1], this.boxEnd[1]);
+    const pl = this.world.player(0);
+    if (!pl) return;
+    for (const u of this.world.units) {
+      if (u.owner !== 0 || this.world.isDestroyed(u) || u.hostedIn !== null || u.count !== 0) continue;
+      const t = UNIT_TYPES[u.typeId];
+      if (t.speed === 0 || t.domain === Domain.Air || !this.unitVisibleToPlayer(u)) continue;
+      const [sx, sy] = r.worldToScreen(u.x, u.y);
+      if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) r.hovered.add(u.id);
     }
   }
 
@@ -935,6 +987,22 @@ class Game {
     const pressed = this._hudPress;
     this._hudPress = null;
     this.hud.pressed = null;
+    if (this.boxStart) {
+      const wasSelecting = this.boxSelecting;
+      const boxed = [...this.renderer.hovered];
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+      this.dragStart = null; this.dragMoved = false;
+      if (wasSelecting) {
+        this.renderer.selected.clear();
+        for (const id of boxed) this.renderer.selected.add(id);
+        this.renderer.targeted.clear();
+        this.notifyTutorial('SelectGround');
+        this.notifyTutorial('ClosePanel');
+        if (boxed.length > 1) this.audio && this.audio.playSquadReady && this.audio.playSquadReady();
+        return;
+      }
+      // A tap (no rectangle) still flows through to the normal pick logic.
+    }
     if (this.dragMoved) { this.dragStart = null; return; }
     this.dragStart = null;
     if (pressed) {
@@ -1092,6 +1160,7 @@ class Game {
     if (this._touches.size >= 2) {
       this._pinch = { dist: this.pinchDistance(this._touches), zoom: this.hud.zoom };
       this._hudPress = null; this.hud.pressed = null; this.dragStart = null;
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
       return;
     }
     const p = [...this._touches.values()][0];
@@ -1119,6 +1188,7 @@ class Game {
       this._pinch = null;
       const p = [...this._touches.values()][0];
       if (p) { this.dragStart = [p.x, p.y]; this.dragMoved = false; }
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
       return;
     }
     const p = (changed && changed[0]) || [...this._touches.values()][0];

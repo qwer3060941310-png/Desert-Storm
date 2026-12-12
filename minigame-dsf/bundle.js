@@ -1374,7 +1374,10 @@ const { UNIT_TYPES, Domain, HEALTH_SCALE, PRODUCTION_STEP, damageAgainst } = req
 const { commandName } = require("js/commands.js");
 
 function typeOf(unit) { return UNIT_TYPES[unit.typeId]; }
-function isFlying(unit) { return typeOf(unit).domain === Domain.Air; }
+// UnitType.isFlying(): flyHeight != 0. The Chinook (Domain.Air/Layer.Upper but
+// flyHeight 0) is a ground-hover transport: commandable while deployed, repairable
+// and never subject to the aircraft altitude clamp. Domain alone is not enough.
+function isFlying(unit) { return typeOf(unit).flyHeight !== 0; }
 function isImmobile(unit) { return typeOf(unit).speed === 0; }
 function sameTeam(world, a, b) {
   const pa = world.player(a.owner), pb = world.player(b.owner);
@@ -3276,6 +3279,7 @@ class Renderer {
     // atlas ring from drawSelectionRings() -- no extra procedural ellipse here.
     this.drawClickMarker(world);
     this.drawTargetIndicator(world);
+    this.drawSelectionBox();
 
     if (this.hud) this.hud.draw(world);
     else {
@@ -3283,6 +3287,33 @@ class Renderer {
       this.drawHud(world);
     }
     this.drawTutorial(world);
+  }
+
+  // GameScreen.render():2377-2401 - while dragging a selection rectangle the
+  // original paints a translucent fill framed by four 16x16 nine-patch edges.
+  // The GUI atlas has that frame at (304,1232)/(336,1232)/(352,1216).
+  drawSelectionBox() {
+    const g = this.game;
+    if (!g || !g.boxSelecting || !g.boxStart || !g.boxEnd) return;
+    const ctx = this.ctx;
+    const x0 = Math.min(g.boxStart[0], g.boxEnd[0]);
+    const x1 = Math.max(g.boxStart[0], g.boxEnd[0]);
+    const y0 = Math.min(g.boxStart[1], g.boxEnd[1]);
+    const y1 = Math.max(g.boxStart[1], g.boxEnd[1]);
+    const w = x1 - x0, h = y1 - y0;
+    const gui = this.hud ? this.hud.ui.gui : (this.assets && this.assets.images['texture_gui.png']);
+    if (gui) {
+      ctx.drawImage(gui, 304, 1232, 16, 16, x0, y0, w, h);
+      ctx.drawImage(gui, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
+      ctx.drawImage(gui, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
+      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
+      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
+    } else {
+      ctx.fillStyle = 'rgba(120,220,140,0.15)';
+      ctx.fillRect(x0, y0, w, h);
+      ctx.strokeStyle = '#8ef0a0';
+      ctx.strokeRect(x0, y0, w, h);
+    }
   }
 
   // IsoMathHelper: inverse projection of the four viewport corners. Drawing
@@ -6521,6 +6552,7 @@ class ManualScreen extends PanelScreen {
       '左键/轻点：选择单位或建筑',
       '右键/点地面：移动、攻击、占领',
       '拖动：平移地图；双指缩放',
+      '点编队栏左侧「框选」切换：拖动框选多个单位；再点恢复平移',
       '选中基地后可生产单位；资源随时间增长',
       '将官阵亡会导致其部队毁灭',
     ];
@@ -6662,7 +6694,7 @@ const { World, DT } = require("js/world.js");
 const { AIController } = require("js/ai.js");
 const { Renderer } = require("js/render.js");
 const { Assets, peekLoadErrors } = require("js/sprites.js");
-const { UNIT_TYPES } = require("js/data.js");
+const { UNIT_TYPES, Domain } = require("js/data.js");
 const { UI, MenuBackground } = require("js/ui.js");
 const { createScreens } = require("js/screens.js");
 const { MAPS } = require("js/maps.js");
@@ -6707,6 +6739,12 @@ class Game {
     this.running = false;
     this.dragStart = null;
     this.dragMoved = false;
+    // GameScreen box selection: a drag on empty ground draws a rectangle and
+    // selects the own mobile units inside it. touchScroll=false (the original
+    // touch default) makes drag = box-select; with it on, drag pans the map.
+    this.boxStart = null;
+    this.boxEnd = null;
+    this.boxSelecting = false;
     this.state = 'splash';
     // UserConfig equivalent, persisted across launches.
     const defaults = {
@@ -6758,6 +6796,7 @@ class Game {
     this.hud.minimapVisible = this.settings.renderDetails;
     this.hud.minimapExpanded = this.settings.renderDetails;
     this.renderer.hud = this.hud;
+    this.renderer.game = this;
     this.renderer.showAiDebug = this.settings.showAI;
     this.renderer.renderDetails = this.settings.renderDetails;
     this.safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -7208,6 +7247,12 @@ class Game {
         hud.groupExpanded = !hud.groupExpanded;
         hud.selectedGroup = -1;
         return true;
+      case 'boxModeToggle':
+        // Original UserConfig.isTouchScroll(): off => drag draws a selection
+        // box instead of panning the camera.
+        this.setSetting('touchScroll', !this.settings.touchScroll);
+        this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+        return true;
       case 'groupSelect': {
         const i = a.index;
         if (hud.selectedGroup === i && hud.groups[i].length > 0) {
@@ -7545,6 +7590,16 @@ class Game {
     const hit = this.hud.hit(sx, sy);
     this._hudPress = hit || null;
     if (hit) this.hud.pressed = { comp: hit.comp, data: hit.data };
+    // A drag from empty ground in box mode starts a selection rectangle, not
+    // a camera pan. HUD presses and pending order modes keep their behaviour.
+    if (!hit && !this.renderer.orderMode && !this.renderer.buildMode
+        && this.settings.touchScroll === false) {
+      this.boxStart = [sx, sy];
+      this.boxEnd = [sx, sy];
+      this.boxSelecting = false;
+    } else {
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+    }
   }
 
   pointerMove(sx, sy) {
@@ -7566,6 +7621,13 @@ class Game {
     const dx = sx - this.dragStart[0];
     const dy = sy - this.dragStart[1];
     if (Math.abs(dx) + Math.abs(dy) > 8) this.dragMoved = true;
+    if (this.boxStart) {
+      // Box mode: grow the selection rectangle and mark the units it covers.
+      this.boxEnd = [sx, sy];
+      if (this.dragMoved) this.boxSelecting = true;
+      this.updateBoxHover();
+      return;
+    }
     if (this.dragMoved) {
       // pan camera: convert screen delta to world delta
       const [wx0, wy0] = this.renderer.screenToWorld(this.dragStart[0], this.dragStart[1]);
@@ -7577,6 +7639,28 @@ class Game {
       this.renderer.hovered.clear();
     } else {
       this.updateHover(sx, sy);
+    }
+  }
+
+  // GameScreen box selection: own, mobile, deployed, non-flying units whose
+  // screen position lies inside the dragged rectangle are hovered, then
+  // committed as the selection when the finger is released.
+  updateBoxHover() {
+    const r = this.renderer;
+    r.hovered.clear();
+    if (!this.boxSelecting || !this.boxStart || !this.boxEnd) return;
+    const x0 = Math.min(this.boxStart[0], this.boxEnd[0]);
+    const x1 = Math.max(this.boxStart[0], this.boxEnd[0]);
+    const y0 = Math.min(this.boxStart[1], this.boxEnd[1]);
+    const y1 = Math.max(this.boxStart[1], this.boxEnd[1]);
+    const pl = this.world.player(0);
+    if (!pl) return;
+    for (const u of this.world.units) {
+      if (u.owner !== 0 || this.world.isDestroyed(u) || u.hostedIn !== null || u.count !== 0) continue;
+      const t = UNIT_TYPES[u.typeId];
+      if (t.speed === 0 || t.domain === Domain.Air || !this.unitVisibleToPlayer(u)) continue;
+      const [sx, sy] = r.worldToScreen(u.x, u.y);
+      if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) r.hovered.add(u.id);
     }
   }
 
@@ -7592,6 +7676,22 @@ class Game {
     const pressed = this._hudPress;
     this._hudPress = null;
     this.hud.pressed = null;
+    if (this.boxStart) {
+      const wasSelecting = this.boxSelecting;
+      const boxed = [...this.renderer.hovered];
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
+      this.dragStart = null; this.dragMoved = false;
+      if (wasSelecting) {
+        this.renderer.selected.clear();
+        for (const id of boxed) this.renderer.selected.add(id);
+        this.renderer.targeted.clear();
+        this.notifyTutorial('SelectGround');
+        this.notifyTutorial('ClosePanel');
+        if (boxed.length > 1) this.audio && this.audio.playSquadReady && this.audio.playSquadReady();
+        return;
+      }
+      // A tap (no rectangle) still flows through to the normal pick logic.
+    }
     if (this.dragMoved) { this.dragStart = null; return; }
     this.dragStart = null;
     if (pressed) {
@@ -7749,6 +7849,7 @@ class Game {
     if (this._touches.size >= 2) {
       this._pinch = { dist: this.pinchDistance(this._touches), zoom: this.hud.zoom };
       this._hudPress = null; this.hud.pressed = null; this.dragStart = null;
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
       return;
     }
     const p = [...this._touches.values()][0];
@@ -7776,6 +7877,7 @@ class Game {
       this._pinch = null;
       const p = [...this._touches.values()][0];
       if (p) { this.dragStart = [p.x, p.y]; this.dragMoved = false; }
+      this.boxStart = null; this.boxEnd = null; this.boxSelecting = false;
       return;
     }
     const p = (changed && changed[0]) || [...this._touches.values()][0];
@@ -8576,6 +8678,7 @@ class Hud {
     // Root container child order (GameScreen.createGlResources): last = topmost.
     this.drawTimeBar(world);
     this.drawGroupBar(world);
+    this.drawBoxModeToggle(world);
     this.drawMinimap(world);
     this.drawSelectionPanel(world);
     this.drawDialogs(world);
@@ -8605,6 +8708,18 @@ class Hud {
       x + 46, y + 62, { maxWidth: 88, color: '#a0a0a0', lineHeight: 25 });
     // InGameMenuButtonListener -> GameScene.PauseMenu.
     this.button('timeBar', 'menu', 'inGameMenu', x - 2, y - 3);
+  }
+
+  // BoxSelect mode toggle: the original switches drag between panning the
+  // camera and drawing a selection rectangle via UserConfig.touchScroll.
+  // Place it just left of the group bar so it never covers the map centre.
+  drawBoxModeToggle(world) {
+    const o = this.groupBarOrigin();
+    const boxMode = this.game && this.game.settings && this.game.settings.touchScroll === false;
+    const x = o.x - 64, y = o.y + (this.groupExpanded ? 0 : 8);
+    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '框选' : '平移',
+      { labelY: 16, size: 16, color: boxMode ? COLORS.white : COLORS.caption });
+    this.zone('boxMode', x, y, 64, 64);
   }
 
   // ---- MinimapPanel + MinimapRenderer ----
@@ -8938,7 +9053,9 @@ class Hud {
   commandButtons(world, o, count) {
     const u = this._panelUnit;
     const pl = world.player(0);
-    const flying = !!(u && UNIT_TYPES[u.typeId].domain === Domain.Air);
+    // UnitType.isFlying() == flyHeight != 0; the Chinook is Domain.Air but
+    // flyHeight 0, so it uses the Repair (not Auto) command slot like the original.
+    const flying = !!(u && UNIT_TYPES[u.typeId].flyHeight !== 0);
     const commandable = !!(u && pl && isCommandable(world, pl, u));
     const mode = u ? u.orderMode : null;
     const blink = Math.floor((this.game.renderer.gameTimeMillis || 0) / 400) % 2 === 0;
@@ -9378,6 +9495,7 @@ class Hud {
       if (data === GROUP_TOGGLE) return { type: 'groupToggle' };
       return { type: 'groupSelect', index: data };
     }
+    if (comp === 'boxMode') return { type: 'boxModeToggle' };
     if (comp === 'tutorial') return { type: 'tutorialNext' };
     if (comp === 'chat') return { type: data };
     if (comp === 'menu' || comp === 'confirm' || comp === 'score' || comp === 'briefing') {

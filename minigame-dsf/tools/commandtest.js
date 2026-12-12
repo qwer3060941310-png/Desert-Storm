@@ -1,7 +1,7 @@
 // Command gate: all 21 Retail commands dispatch and mutate the expected state.
 const assert = require('assert');
 const { World } = require('../js/world.js');
-const { ID, UNIT_TYPES, HEALTH_SCALE } = require('../js/data.js');
+const { ID, UNIT_TYPES, HEALTH_SCALE, Domain } = require('../js/data.js');
 const { COMMAND_IDS, encodeCommand, decodeCommand } = require('../js/commands.js');
 
 const NATIONS = ['USA', 'IRAQ', 'FRANCE', 'IRAN'];
@@ -54,6 +54,21 @@ function freshUnit(w, typeId, owner, x, y) {
   }));
   ok(w, { ...decoded, id: COMMAND_IDS.MoveToCommand });
   assert.deepStrictEqual([u.guardX, u.guardY], [3.5, 3.5]);
+}
+
+// Chinook: UnitType.isFlying() == flyHeight != 0. The airfield-built transport
+// has Domain.Air/Layer.Upper but flyHeight 0, so the original treats it as a
+// ground-hover unit -- deployed Chinooks must stay commandable and move at full
+// range (no aircraft altitude clamp), exactly like DsfRuleset's chinnook.
+{
+  const w = makeWorld();
+  const c = freshUnit(w, ID.CHINNOOK, 0, 1.5, 1.5);
+  assert.strictEqual(UNIT_TYPES[c.typeId].flyHeight, 0);
+  assert.strictEqual(UNIT_TYPES[c.typeId].domain, Domain.Air);
+  ok(w, { type: 'MoveToCommand', playerId: 0, unitId: c.id, targetX: 3.5, targetY: 1.5 });
+  assert.strictEqual(c.guarding, true);
+  assert.deepStrictEqual([c.guardX, c.guardY], [3.5, 1.5],
+    'Chinook moves to the exact target, not clamped to flyHeight 0');
 }
 {
   const w = makeWorld();

@@ -285,6 +285,7 @@ class Renderer {
     // atlas ring from drawSelectionRings() -- no extra procedural ellipse here.
     this.drawClickMarker(world);
     this.drawTargetIndicator(world);
+    this.drawSelectionBox();
 
     if (this.hud) this.hud.draw(world);
     else {
@@ -292,6 +293,33 @@ class Renderer {
       this.drawHud(world);
     }
     this.drawTutorial(world);
+  }
+
+  // GameScreen.render():2377-2401 - while dragging a selection rectangle the
+  // original paints a translucent fill framed by four 16x16 nine-patch edges.
+  // The GUI atlas has that frame at (304,1232)/(336,1232)/(352,1216).
+  drawSelectionBox() {
+    const g = this.game;
+    if (!g || !g.boxSelecting || !g.boxStart || !g.boxEnd) return;
+    const ctx = this.ctx;
+    const x0 = Math.min(g.boxStart[0], g.boxEnd[0]);
+    const x1 = Math.max(g.boxStart[0], g.boxEnd[0]);
+    const y0 = Math.min(g.boxStart[1], g.boxEnd[1]);
+    const y1 = Math.max(g.boxStart[1], g.boxEnd[1]);
+    const w = x1 - x0, h = y1 - y0;
+    const gui = this.hud ? this.hud.ui.gui : (this.assets && this.assets.images['texture_gui.png']);
+    if (gui) {
+      ctx.drawImage(gui, 304, 1232, 16, 16, x0, y0, w, h);
+      ctx.drawImage(gui, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
+      ctx.drawImage(gui, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
+      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
+      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
+    } else {
+      ctx.fillStyle = 'rgba(120,220,140,0.15)';
+      ctx.fillRect(x0, y0, w, h);
+      ctx.strokeStyle = '#8ef0a0';
+      ctx.strokeRect(x0, y0, w, h);
+    }
   }
 
   // IsoMathHelper: inverse projection of the four viewport corners. Drawing

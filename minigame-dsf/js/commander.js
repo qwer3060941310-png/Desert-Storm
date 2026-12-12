@@ -4,7 +4,10 @@ const { UNIT_TYPES, Domain, HEALTH_SCALE, PRODUCTION_STEP, damageAgainst } = req
 const { commandName } = require('./commands.js');
 
 function typeOf(unit) { return UNIT_TYPES[unit.typeId]; }
-function isFlying(unit) { return typeOf(unit).domain === Domain.Air; }
+// UnitType.isFlying(): flyHeight != 0. The Chinook (Domain.Air/Layer.Upper but
+// flyHeight 0) is a ground-hover transport: commandable while deployed, repairable
+// and never subject to the aircraft altitude clamp. Domain alone is not enough.
+function isFlying(unit) { return typeOf(unit).flyHeight !== 0; }
 function isImmobile(unit) { return typeOf(unit).speed === 0; }
 function sameTeam(world, a, b) {
   const pa = world.player(a.owner), pb = world.player(b.owner);

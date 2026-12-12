@@ -826,4 +826,44 @@ assert.strictEqual(base.subUnits.length, 0, 'rally deployment empties the panel 
 assert.ok(rallyUnits.every(u => Math.hypot(u.guardX - 8.5, u.guardY - 4.5) <= 1.6),
   'rally orders use the spread offsets around the flag');
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy rallyAutoDeploy');
+// --- box selection: dragging a rectangle selects own units instead of panning ---
+game.setState('playing');
+game.renderer.selected.clear();
+game.setViewport(1280, 720, 1280, 720);
+game.setSafeArea(null, 1280, 720);
+game.setSetting('touchScroll', false); // box-select mode (original touch default)
+hud.draw(game.world);
+const boxToggle = byCompData('boxMode', 'toggle');
+assert.ok(boxToggle, 'box/pan mode toggle exists in the HUD');
+assert.deepStrictEqual(hud.action(boxToggle, game.world), { type: 'boxModeToggle' });
+// Place two of the player's mobile units inside a known screen rectangle.
+const boxUnits = game.world.units.filter(u => u.owner === 0
+  && UNIT_TYPES[u.typeId].speed > 0 && UNIT_TYPES[u.typeId].domain !== Domain.Air
+  && u.hostedIn === null && !game.world.isDestroyed(u)).slice(0, 2);
+assert.ok(boxUnits.length >= 1, 'world has own mobile units to box-select');
+const centre = boxUnits.map(u => game.renderer.worldToScreen(u.x, u.y));
+const bx0 = Math.min(...centre.map(p => p[0])) - 10;
+const bx1 = Math.max(...centre.map(p => p[0])) + 10;
+const by0 = Math.min(...centre.map(p => p[1])) - 10;
+const by1 = Math.max(...centre.map(p => p[1])) + 10;
+const camBefore = game.renderer.cameraX;
+game.pointerDown(bx0, by0);
+assert.ok(game.boxStart, 'touch-scroll off starts a selection rectangle');
+game.pointerMove(bx1, by1);
+assert.strictEqual(game.boxSelecting, true, 'dragging grows the rectangle');
+assert.strictEqual(game.renderer.cameraX, camBefore, 'box drag never pans the camera');
+for (const u of boxUnits) assert.ok(game.renderer.hovered.has(u.id), 'units inside the box are hovered');
+game.pointerUp(bx1, by1);
+for (const u of boxUnits) assert.ok(game.renderer.selected.has(u.id), 'release selects the boxed units');
+assert.strictEqual(game.boxStart, null, 'box state clears after release');
+// Turning touch scrolling back on restores drag-to-pan.
+game.setSetting('touchScroll', true);
+const camPan = game.renderer.cameraX;
+game.pointerDown(400, 200);
+assert.strictEqual(game.boxStart, null, 'pan mode does not start a rectangle');
+game.pointerMove(460, 240);
+assert.notStrictEqual(game.renderer.cameraX, camPan, 'drag pans the map again in scroll mode');
+game.pointerUp(460, 240);
+game.renderer.selected.clear();
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy rallyAutoDeploy boxSelect');

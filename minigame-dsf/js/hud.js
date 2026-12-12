@@ -202,6 +202,7 @@ class Hud {
     // Root container child order (GameScreen.createGlResources): last = topmost.
     this.drawTimeBar(world);
     this.drawGroupBar(world);
+    this.drawBoxModeToggle(world);
     this.drawMinimap(world);
     this.drawSelectionPanel(world);
     this.drawDialogs(world);
@@ -231,6 +232,18 @@ class Hud {
       x + 46, y + 62, { maxWidth: 88, color: '#a0a0a0', lineHeight: 25 });
     // InGameMenuButtonListener -> GameScene.PauseMenu.
     this.button('timeBar', 'menu', 'inGameMenu', x - 2, y - 3);
+  }
+
+  // BoxSelect mode toggle: the original switches drag between panning the
+  // camera and drawing a selection rectangle via UserConfig.touchScroll.
+  // Place it just left of the group bar so it never covers the map centre.
+  drawBoxModeToggle(world) {
+    const o = this.groupBarOrigin();
+    const boxMode = this.game && this.game.settings && this.game.settings.touchScroll === false;
+    const x = o.x - 64, y = o.y + (this.groupExpanded ? 0 : 8);
+    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '框选' : '平移',
+      { labelY: 16, size: 16, color: boxMode ? COLORS.white : COLORS.caption });
+    this.zone('boxMode', x, y, 64, 64);
   }
 
   // ---- MinimapPanel + MinimapRenderer ----
@@ -564,7 +577,9 @@ class Hud {
   commandButtons(world, o, count) {
     const u = this._panelUnit;
     const pl = world.player(0);
-    const flying = !!(u && UNIT_TYPES[u.typeId].domain === Domain.Air);
+    // UnitType.isFlying() == flyHeight != 0; the Chinook is Domain.Air but
+    // flyHeight 0, so it uses the Repair (not Auto) command slot like the original.
+    const flying = !!(u && UNIT_TYPES[u.typeId].flyHeight !== 0);
     const commandable = !!(u && pl && isCommandable(world, pl, u));
     const mode = u ? u.orderMode : null;
     const blink = Math.floor((this.game.renderer.gameTimeMillis || 0) / 400) % 2 === 0;
@@ -1004,6 +1019,7 @@ class Hud {
       if (data === GROUP_TOGGLE) return { type: 'groupToggle' };
       return { type: 'groupSelect', index: data };
     }
+    if (comp === 'boxMode') return { type: 'boxModeToggle' };
     if (comp === 'tutorial') return { type: 'tutorialNext' };
     if (comp === 'chat') return { type: data };
     if (comp === 'menu' || comp === 'confirm' || comp === 'score' || comp === 'briefing') {
