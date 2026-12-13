@@ -7,7 +7,7 @@ const { Game } = require('../js/game.js');
 const { Hud, ACTION, GROUP_TOGGLE } = require('../js/hud.js');
 const { BMFont } = require('../js/ui.js');
 const { HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L } = require('../js/ui-config.js');
-const { UNIT_TYPES, Domain } = require('../js/data.js');
+const { UNIT_TYPES, Domain, ID } = require('../js/data.js');
 const messages = require('../js/i18n.js');
 
 const ctxStub = new Proxy({}, {
@@ -831,11 +831,18 @@ game.setState('playing');
 game.renderer.selected.clear();
 game.setViewport(1280, 720, 1280, 720);
 game.setSafeArea(null, 1280, 720);
-game.setSetting('touchScroll', false); // box-select mode (original touch default)
+game.setSetting('touchScroll', true); // start in pan mode, as a player would
 hud.draw(game.world);
 const boxToggle = byCompData('boxMode', 'toggle');
 assert.ok(boxToggle, 'box/pan mode toggle exists in the HUD');
 assert.deepStrictEqual(hud.action(boxToggle, game.world), { type: 'boxModeToggle' });
+// Enter box mode through the real bottom HUD button, not by mutating settings.
+const boxToggleX = boxToggle.x + boxToggle.w / 2;
+const boxToggleY = boxToggle.y + boxToggle.h / 2;
+game.pointerDown(boxToggleX, boxToggleY);
+game.pointerUp(boxToggleX, boxToggleY);
+assert.strictEqual(game.settings.touchScroll, false, 'bottom 框选 button enters box-select mode');
+hud.draw(game.world);
 // Place two of the player's mobile units inside a known screen rectangle.
 const boxUnits = game.world.units.filter(u => u.owner === 0
   && UNIT_TYPES[u.typeId].speed > 0 && UNIT_TYPES[u.typeId].domain !== Domain.Air
@@ -856,8 +863,8 @@ for (const u of boxUnits) assert.ok(game.renderer.hovered.has(u.id), 'units insi
 game.pointerUp(bx1, by1);
 for (const u of boxUnits) assert.ok(game.renderer.selected.has(u.id), 'release selects the boxed units');
 assert.strictEqual(game.boxStart, null, 'box state clears after release');
-// Turning touch scrolling back on restores drag-to-pan.
-game.setSetting('touchScroll', true);
+assert.strictEqual(game.settings.touchScroll, true, 'box completion returns to pan mode automatically');
+// The very next drag pans without another HUD toggle.
 const camPan = game.renderer.cameraX;
 game.pointerDown(400, 200);
 assert.strictEqual(game.boxStart, null, 'pan mode does not start a rectangle');
@@ -866,4 +873,67 @@ assert.notStrictEqual(game.renderer.cameraX, camPan, 'drag pans the map again in
 game.pointerUp(460, 240);
 game.renderer.selected.clear();
 
-console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy rallyAutoDeploy boxSelect');
+// The selection rectangle draws only the thin edge strips from
+// texture_units.png; the middle stays transparent and texture_gui.png's
+// opaque grey pixels at the same coordinates are never used.
+const boxDraws = [];
+const boxCtx = { drawImage(...args) { boxDraws.push(args); } };
+const oldCtx = game.renderer.ctx;
+const oldAssets = game.renderer.assets;
+const unitAtlas = { name: 'texture_units.png' };
+game.renderer.ctx = boxCtx;
+game.renderer.assets = { images: { 'texture_units.png': unitAtlas } };
+game.boxSelecting = true;
+game.boxStart = [100, 100];
+game.boxEnd = [180, 160];
+game.renderer.drawSelectionBox();
+game.renderer.ctx = oldCtx;
+game.renderer.assets = oldAssets;
+game.boxSelecting = false;
+game.boxStart = null;
+game.boxEnd = null;
+assert.strictEqual(boxDraws.length, 4, 'selection box draws only four edge strips');
+assert.ok(boxDraws.every(args => args[0] === unitAtlas), 'selection box uses texture_units.png');
+assert.ok(boxDraws.every(args => args[1] !== 304), 'selection box never stretches the fill frame');
+
+// --- Head "battery" badge (GameScreen.java:2903: canCarry() == capacity > 0) ---
+// Every capacity-bearing unit shows its loaded/queued count above the flag:
+// mobile transports (Chinook/Transport/Hovercraft/Carrier) as well as the
+// producing buildings. Previously the JS port gated on a non-existent
+// t.canCarry plus speed===0, so the Chinook never displayed its cargo.
+{
+  const w = game.world;
+  const badge = (u) => game.renderer.cargoBadge(w, u, UNIT_TYPES[u.typeId]);
+  const spawnAt = (typeId) => w.spawn(typeId, 1.5, 1.5, 0);
+
+  const humvee = spawnAt(ID.HUMVEE);
+  assert.strictEqual(badge(humvee), null, 'zero-capacity units have no cargo badge');
+
+  const chin = spawnAt(ID.CHINNOOK);
+  assert.deepStrictEqual(badge(chin), { count: 0, active: 0 }, 'empty Chinook has a zero badge');
+  const loaded = [];
+  for (let i = 0; i < 4; i++) {
+    const sub = spawnAt(ID.HUMVEE);
+    sub.hostedIn = chin.id;
+    sub.count = 0;
+    sub.health = 1000;
+    loaded.push(sub.id);
+    chin.subUnits.push(sub.id);
+  }
+  assert.deepStrictEqual(badge(chin), { count: 4, active: 0 },
+    'Chinook head badge counts its four loaded units');
+  // A still-building sub-unit (count > 0) lights the yellow active overlay.
+  w.unitById(loaded[0]).count = 200;
+  assert.deepStrictEqual(badge(chin), { count: 4, active: 1 },
+    'building sub-units light the active overlay');
+
+  // Mobile sea/air transports show the badge too; immobile producers are kept.
+  for (const typeId of [ID.TRANSPORT, ID.HOVERCRAFT, ID.CARRIER, ID.BASE_STATION]) {
+    const host = spawnAt(typeId);
+    host.subUnits = [loaded[1]];
+    assert.strictEqual(badge(host).count, 1,
+      `${UNIT_TYPES[typeId].key} must show its loaded unit count above the flag`);
+  }
+}
+
+console.log('HUD_OK frames layout widgets actions groups groupBarIcons chat touch pinch safearea inGameMenu confirm volume scoreDialog resultBanner buildProgress slotDeploy rallyAutoDeploy boxSelect cargoBadge');

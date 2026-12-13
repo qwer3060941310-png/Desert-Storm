@@ -92,7 +92,7 @@ const UNIT_TYPES = [
   { id: 10, key: 'GUNBOAT', code: 'P', name: 'Gunboat', cost: 200, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.28, moveFactor: 0.11, speed: 0.24, flyHeight: 0, requiresFacing: false, ammo: Ammo.Shell, damage: 0.2, range: 0.1, salvo: 0, reload: 1.2, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 11, key: 'SUBMARINE', code: 'Q', name: 'Submarine', cost: 400, building: false, layer: Layer.Under, domain: Domain.Water, size: 0.21, moveFactor: 0, speed: 0.2, flyHeight: 0, requiresFacing: false, ammo: Ammo.Torpedo, damage: 0.2, range: 0, salvo: 0, reload: 2.0, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 7, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
   { id: 12, key: 'CRUISER', code: 'R', name: 'Cruiser', cost: 550, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.45, moveFactor: 0.11, speed: 0.19, flyHeight: 0, requiresFacing: false, ammo: Ammo.Missile, damage: 0.3, range: 0.2, salvo: 0, reload: 1.8, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 4, sight: 9, producedBy: [], canProduce: [], capacity: 0, canCarryAircraft: false },
-  { id: 13, key: 'CHINNOOK', code: 'S', name: 'Chinnook', cost: 300, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.28, moveFactor: 1.0, speed: 0.22, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.4, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [0, 1, 2, 3, 4, 6, 7, 5], capacity: 1, canCarryAircraft: false },
+  { id: 13, key: 'CHINNOOK', code: 'S', name: 'Chinnook', cost: 300, building: false, layer: Layer.Upper, domain: Domain.Air, size: 0.28, moveFactor: 1.0, speed: 0.22, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 1.0, salvo: 0, reload: 1.4, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [0, 1, 2, 3, 4, 6, 7, 5], capacity: 4, canCarryAircraft: false },
   { id: 14, key: 'CARRIER', code: 'T', name: 'Carrier', cost: 600, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.49, moveFactor: 0.11, speed: 0.17, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.4, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 2, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [8, 9, 13], capacity: 6, canCarryAircraft: true },
   { id: 15, key: 'TRANSPORT', code: 'U', name: 'Transport Ship', cost: 200, building: false, layer: Layer.Base, domain: Domain.Water, size: 0.4, moveFactor: 0.11, speed: 0.18, flyHeight: 0, requiresFacing: false, ammo: Ammo.Bullets, damage: 0.2, range: 0.2, salvo: 0, reload: 1.6, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 1, rangeTiles: 2, sight: 4, producedBy: [], canProduce: [0, 1, 2, 3, 4, 6, 7, 5], capacity: 4, canCarryAircraft: false },
   { id: 16, key: 'HOVERCRAFT', code: 'V', name: 'Hovercraft', cost: 2000, building: false, layer: Layer.Base, domain: Domain.Amphibian, size: 0.49, moveFactor: 0.15, speed: 0.15, flyHeight: 0, requiresFacing: false, ammo: Ammo.Missile, damage: 0.2, range: 0.2, salvo: 0, reload: 0.5, isGeneral: false, canCapture: false, capturable: false, canRepair: false, truck: false, vision: 3, rangeTiles: 4, sight: 6, producedBy: [], canProduce: [0, 1, 2, 3, 4, 6, 7], capacity: 2, canCarryAircraft: false },
@@ -1841,6 +1841,88 @@ const RALLY_SPREADS = [
   [1.2, Math.PI / 4], [1.2, 5 * Math.PI / 4], [1.2, 3 * Math.PI / 4], [1.2, 7 * Math.PI / 4],
 ];
 
+// World.java setupPlayers(): campaign difficulty changes AI controllers and
+// scales every player's starting resources/income from the map-declared values.
+const DIFFICULTY_LEVELS = ['Casual', 'Normal', 'Hard', 'Extreme'];
+const OPPOSITE_DIFFICULTY = { Casual: 'Hard', Normal: 'Normal', Hard: 'Casual', Extreme: 'Casual' };
+const AI_RESOURCE_FACTOR = { Casual: 0.5, Normal: 1, Hard: 1.5, Extreme: 2 };
+function normalizeDifficulty(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return DIFFICULTY_LEVELS[Math.max(0, Math.min(DIFFICULTY_LEVELS.length - 1, Math.floor(value)))];
+  }
+  const name = DIFFICULTY_LEVELS.find(d => d.toLowerCase() === String(value || '').toLowerCase());
+  return name || 'Normal';
+}
+
+// SkirmishSetupScreen offers seven sizes (32..80, step 8) for three generated
+// scenarios. The retail generator paints template armies into a terrain grid;
+// this compact port creates a deterministic, playable all-land variant with
+// the same goal/nation/economy setup so the rest of the screen behaves alike.
+const RANDOM_MAP_SIZES = [32, 40, 48, 56, 64, 72, 80];
+const RANDOM_SCENARIOS = ['supremacy', 'flag', 'defense'];
+const RANDOM_NATIONS = ['USA', 'ENGLAND', 'FRANCE', 'ITALY', 'IRAN', 'IRAQ', 'AFGHANISTAN', 'SAUDI_ARABIA'];
+function createRandomMap(scenario, size, seed) {
+  const n = Math.max(32, Math.min(80, Math.floor(Number(size) || 32)));
+  const kind = RANDOM_SCENARIOS.indexOf(scenario) >= 0 ? scenario : 'supremacy';
+  let s = (Number(seed) || Date.now()) >>> 0;
+  const rnd = () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const names = { supremacy: 'Random Supremacy', flag: 'Random Flag Battle', defense: 'Random Defense' };
+  const lines = [
+    'DSF Map V1', '',
+    '# -- GENERATED RANDOM SKIRMISH MAP --', 'setup:', '',
+    `size = ${n}x${n}`,
+    `name = ${names[kind]} ${n}x${n}`,
+    'info = Random skirmish', '',
+    kind === 'flag' ? `goal = CAPTURE_FLAG(600, ${Math.floor(n / 2)}:${Math.floor(n / 2)})`
+      : kind === 'defense' ? 'goal = SURVIVAL(0, 1)' : 'goal = SUPREMACY(70)',
+    kind === 'defense' ? 'time_limit = 1800' : 'time_limit = ', '',
+    'units:', '', 'nations:', '',
+  ];
+  RANDOM_NATIONS.forEach((nation, i) => {
+    lines.push(`${i} = ${nation} ${i < 4 ? 'TEAM_A' : 'TEAM_B'} 5000 100 YES YES 0`);
+  });
+  lines.push('', 'map:', '');
+
+  const cornerRow = 'x---'.repeat(n) + 'x';
+  const emptyCell = '¦   ';
+  const cells = [];
+  for (let y = 0; y < n; y++) cells.push(new Array(n).fill(emptyCell));
+  const put = (x, y, code, owner) => {
+    if (x < 0 || y < 0 || x >= n || y >= n) return;
+    cells[y][x] = '¦' + code + '0' + (owner === null ? ' ' : String(owner));
+  };
+  const spots = [
+    [4, 4], [n - 5, 4], [4, n - 5], [n - 5, n - 5],
+    [Math.floor(n / 2), 4], [Math.floor(n / 2), n - 5],
+    [4, Math.floor(n / 2)], [n - 5, Math.floor(n / 2)],
+  ];
+  const shift = Math.floor(rnd() * spots.length);
+  for (let i = 0; i < RANDOM_NATIONS.length; i++) {
+    const [x, y] = spots[(i + shift) % spots.length];
+    put(x, y, 'A', i);
+    put(x + (x < n / 2 ? 1 : -1), y, 'H', i);
+    put(x, y + (y < n / 2 ? 1 : -1), 'G', i);
+    put(x + (x < n / 2 ? 2 : -2), y, 'I', i);
+    put(x, y + (y < n / 2 ? 2 : -2), 'F', i);
+  }
+  if (kind === 'flag') {
+    const cx = Math.floor(n / 2), cy = Math.floor(n / 2);
+    put(cx, cy, 'A', null);
+    put(cx + 1, cy, 'G', 0);
+  }
+  for (let y = 0; y < n; y++) {
+    lines.push(cornerRow);
+    if (y < n) lines.push(cells[y].join(''));
+  }
+  return { name: `random-${kind}-${n}`, lines };
+}
+
 // FogOfWar.java: two corner grids; tile visibility is the OR of four corners.
 class FogOfWar {
   constructor(width, height) {
@@ -1899,6 +1981,8 @@ class World {
     this.players = p.nations.map((n) => ({
       id: n.id, nation: n.nation, team: n.team,
       resources: n.money, income: n.income,
+      baseResources: n.money, baseIncome: n.income,
+      controller: null, aiDifficulty: null,
       alive: true, fog: n.fog, explore: n.explore, delay: n.delay,
       fogOfWar: new FogOfWar(p.width, p.height),
       stats: {
@@ -1940,6 +2024,143 @@ class World {
       pl.fogOfWar.setAllVisible(!pl.fog);
       this.updateFogOfWar(pl);
     }
+  }
+
+  // World.setupDefaultPlayers(Difficulty): mission maps keep their own teams,
+  // generals, resources, income, fog and time limit, so only the difficulty
+  // block of setupPlayers has to be reproduced here.
+  applyDifficulty(value, humanId = 0) {
+    const difficulty = normalizeDifficulty(value);
+    this.difficulty = difficulty;
+    for (const pl of this.players) {
+      pl.controller = pl.id === humanId ? 'Human' : null;
+      pl.aiDifficulty = null;
+    }
+    for (const pl of this.players) {
+      if (pl.controller === 'Human') continue;
+      const alliedWithHuman = pl.team != null && this.players.some(h =>
+        h.controller === 'Human' && h.team === pl.team);
+      const aiDifficulty = alliedWithHuman ? OPPOSITE_DIFFICULTY[difficulty] : difficulty;
+      pl.aiDifficulty = aiDifficulty;
+      pl.controller = 'Ai' + aiDifficulty;
+    }
+    for (const pl of this.players) {
+      const baseR = pl.baseResources === undefined ? pl.resources : pl.baseResources;
+      const baseI = pl.baseIncome === undefined ? pl.income : pl.baseIncome;
+      let factor = 1;
+      if (pl.controller === 'Human') {
+        if (difficulty === 'Casual') factor = 2;
+      } else {
+        factor = AI_RESOURCE_FACTOR[pl.aiDifficulty] || 1;
+      }
+      pl.resources = Math.round(baseR * factor);
+      pl.income = Math.round(baseI * factor);
+    }
+    return this;
+  }
+
+  // SkirmishSetupScreen -> World.setupPlayers(...). Every option is optional:
+  // null/undefined means "Default", i.e. keep the value declared by the map.
+  applySkirmishSetup(options, humanId = 0) {
+    const o = options || {};
+    this.setupOptions = { ...o };
+
+    // activateHumanPlayer(faction): keep player 0 as the human HUD target and
+    // swap nations when the chosen faction belongs to another slot.
+    if (o.nation) {
+      const human = this.player(humanId);
+      const other = this.players.find(p => p.nation === o.nation);
+      if (human && other && other !== human) {
+        const tmp = human.nation;
+        human.nation = other.nation;
+        other.nation = tmp;
+      } else if (human) {
+        human.nation = o.nation;
+      }
+    }
+
+    // setupPlayers(false, n, ...): remove players from the end of the list.
+    const wanted = Number(o.players);
+    if (Number.isFinite(wanted) && wanted >= 2 && wanted < this.players.length) {
+      const removed = this.players.slice(wanted).map(p => p.id);
+      for (const id of removed) {
+        const keep = [];
+        for (const u of this.units) {
+          if (u.owner !== id) { keep.push(u); continue; }
+          if (UNIT_TYPES[u.typeId].speed === 0) {
+            u.owner = -1;
+            u.health = 0;
+            u.subUnits = [];
+            keep.push(u);
+          }
+        }
+        this.units = keep;
+      }
+      this.players = this.players.slice(0, wanted);
+      this._pathfinderDirty = true;
+    }
+
+    // Teams: default keeps the map teams, None clears them, 2/4 cycle A..D.
+    if (o.teams !== null && o.teams !== undefined) {
+      const count = Number(o.teams) || 0;
+      this.players.forEach((pl, i) => {
+        pl.team = count === 0 ? null : 'TEAM_' + String.fromCharCode(65 + (i % count));
+      });
+    }
+
+    // View presets map directly to setupPlayers' four exploration/fog flags.
+    const VIEWS = [
+      null, { explore: true, fog: true }, { explore: true, fog: false },
+      { explore: false, fog: true }, { explore: false, fog: false },
+    ];
+    const view = VIEWS[o.view === undefined ? 0 : o.view];
+    if (view) {
+      for (const pl of this.players) { pl.explore = view.explore; pl.fog = view.fog; }
+    }
+
+    // Commando/general: 0 keeps the map setup, 1 adds one to every base,
+    // 2 removes all generals.
+    if (o.commando === 1) {
+      for (const pl of this.players) {
+        if (this.units.some(u => u.owner === pl.id && u.typeId === ID.GENERAL)) continue;
+        const base = this.units.find(u => u.owner === pl.id && u.typeId === ID.BASE_STATION);
+        if (!base) continue;
+        const spot = this.findFreeLandNear(base.x, base.y, pl.id);
+        if (spot) this.spawn(ID.GENERAL, spot[0], spot[1], pl.id, 0);
+      }
+    } else if (o.commando === 2) {
+      const generals = new Set(this.units.filter(u => u.typeId === ID.GENERAL).map(u => u.id));
+      if (generals.size) {
+        this.units = this.units.filter(u => !generals.has(u.id));
+        this._pathfinderDirty = true;
+      }
+    }
+
+    // Difficulty must run before the money/income overrides so an explicit
+    // economy option wins over the difficulty multipliers.
+    this.applyDifficulty(o.difficulty === undefined ? 'Normal' : o.difficulty, humanId);
+    if (o.money !== null && o.money !== undefined) {
+      for (const pl of this.players) pl.resources = Math.max(0, Math.floor(Number(o.money) || 0));
+    }
+    if (o.income !== null && o.income !== undefined) {
+      for (const pl of this.players) pl.income = Math.max(0, Math.floor(Number(o.income) || 0));
+    }
+
+    // Time limit: Default keeps the map value; None is 0 for normal modes but
+    // leaves Survival's 1800-second default intact, as in World.setupPlayers().
+    if (o.timeLimit !== null && o.timeLimit !== undefined) {
+      const limit = Math.max(0, Number(o.timeLimit) || 0);
+      if (this.mode && this.mode.type === 'captureFlag') this.mode.holdSeconds = limit;
+      else if (this.mode && this.mode.type === 'survival') { if (limit > 0) this.mode.timeLimit = limit; }
+      else if (this.mode) this.mode.timeLimit = limit;
+    }
+
+    for (const pl of this.players) {
+      pl.fogOfWar.setAllExplored(!pl.explore);
+      pl.fogOfWar.setAllVisible(!pl.fog);
+      this.updateFogOfWar(pl);
+    }
+    return this;
   }
 
   on(evt, fn) { if (this.listeners[evt]) this.listeners[evt].push(fn); }
@@ -2430,8 +2651,19 @@ class World {
       const ot = UNIT_TYPES[o.typeId];
       const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
       if (d2 >= bd) continue;
-      if ((ot.capturable && t.canCapture && o.owner !== u.owner)
-        || Commander.canEmbark(o, u)) {
+      const capturableHere = ot.capturable && t.canCapture && o.owner !== u.owner;
+      // Only an explicit unit order may put a unit back inside an immobile
+      // building (transport, carrier, aircraft returning to its airfield).
+      // A plain ground move that finishes near a producer must not re-dock:
+      // that cancels the order, re-occupies the build-panel slot and makes
+      // every repeat order to the same spot loop back into the base.
+      const explicitHost = u.guardUnitId === o.id || !!(u.rally && u.rally.unitId === o.id);
+      // An automatic rally order is a ground destination chosen by the player;
+      // boarding a transport that happens to sit near the route would strand
+      // the unit and leave the rally marker unattended.
+      const embarkableHere = !autoRally && Commander.canEmbark(o, u)
+        && (ot.speed > 0 || explicitHost);
+      if (capturableHere || embarkableHere) {
         target = o; bd = d2;
       }
     }
@@ -2728,10 +2960,14 @@ class World {
   // ---- commands ----
   applyCommand(frame) { return Commander.applyCommand(this, frame); }
 
-  hasPathToPosition(unit, x, y) {
+  // `start` is an optional tile coordinate pair [tx, ty] used for docked units
+  // whose inherited host tile has no render position for their domain.
+  hasPathToPosition(unit, x, y, start) {
     const domain = UNIT_TYPES[unit.typeId].domain;
+    const fx = start ? start[0] : unit.x;
+    const fy = start ? start[1] : unit.y;
     return this.pathfinder.findNeighbor(
-      domain, Math.floor(unit.x), Math.floor(unit.y), Math.floor(x), Math.floor(y)
+      domain, Math.floor(fx), Math.floor(fy), Math.floor(x), Math.floor(y)
     ).valid;
   }
 
@@ -2745,10 +2981,36 @@ class World {
     const domain = UNIT_TYPES[unit.typeId].domain;
     const clamp = (px, py) => this.grid.isCoastTile(Math.floor(px), Math.floor(py))
       ? this.grid.clampPositionToDomain(domain, px, py) : [px, py];
-    if (this.grid.inBoundsTile(Math.floor(x), Math.floor(y)) && this.hasPathToPosition(unit, x, y)) {
-      return clamp(x, y);
+    const targetInBounds = this.grid.inBoundsTile(Math.floor(x), Math.floor(y));
+    if (targetInBounds && this.hasPathToPosition(unit, x, y)) return clamp(x, y);
+
+    // A docked unit inherits its host's tile. When that tile has no usable
+    // render position for the unit's domain (e.g. ground troops inside a
+    // Chinook hovering over water), even a path to its own tile fails and the
+    // move order would be rejected. Only in that case path from the nearest
+    // passable neighbour of the host; emergeFromHost() places the unit there
+    // on the next sim step. A unit docked in a building keeps the host's
+    // approach tile via renderPositions and must keep the original fallback.
+    let start = null;
+    const selfPathOk = this.grid.inBoundsTile(Math.floor(unit.x), Math.floor(unit.y))
+      && this.hasPathToPosition(unit, unit.x, unit.y);
+    if (unit.hostedIn !== null && !selfPathOk) {
+      const host = this.unitById(unit.hostedIn);
+      if (host) {
+        const hx = Math.floor(host.x), hy = Math.floor(host.y);
+        let bestD = Infinity;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = hx + dx, ny = hy + dy;
+          if (!this.grid.inBoundsTile(nx, ny) || !this.grid.canDomainEnter(domain, nx, ny)) continue;
+          const d = (nx - x) ** 2 + (ny - y) ** 2;
+          if (d < bestD) { bestD = d; start = [nx, ny]; }
+        }
+      }
     }
-    const sx = unit.x, sy = unit.y;
+    if (start && targetInBounds && this.hasPathToPosition(unit, x, y, start)) return clamp(x, y);
+
+    const sx = start ? start[0] + 0.5 : unit.x;
+    const sy = start ? start[1] + 0.5 : unit.y;
     const vx = x - sx, vy = y - sy;
     const dist = Math.hypot(vx, vy);
     if (dist === 0) return [sx, sy];
@@ -2757,7 +3019,7 @@ class World {
       const px = sx + d * vx / dist, py = sy + d * vy / dist;
       if (!this.grid.inBoundsTile(Math.floor(px), Math.floor(py))) continue;
       if (!this.grid.canDomainEnter(domain, Math.floor(px), Math.floor(py))) continue;
-      if (!this.hasPathToPosition(unit, px, py)) continue;
+      if (!this.hasPathToPosition(unit, px, py, start)) continue;
       const diff = Math.abs(d - dist);
       if (diff < bestDiff) { bestDiff = diff; bestX = px; bestY = py; }
     }
@@ -2903,7 +3165,10 @@ const TerrainNeighbors = [
   [-1, 1], [0, 1], [1, 1],
 ];
 
-module.exports = { World, DT, TICK_RATE, TerrainNeighbors };
+module.exports = {
+  World, DT, TICK_RATE, TerrainNeighbors, DIFFICULTY_LEVELS, normalizeDifficulty,
+  RANDOM_MAP_SIZES, RANDOM_SCENARIOS, RANDOM_NATIONS, createRandomMap,
+};
 
 };
 __m["js/ai.js"]=function(module,require){
@@ -2911,10 +3176,17 @@ __m["js/ai.js"]=function(module,require){
 // expansion + attack loop suitable for a playable vertical slice).
 const { ID, UNIT_TYPES } = require("js/data.js");
 
+// The retail AI planners are difficulty-dependent; this compact controller
+// expresses the same ordering (Extreme acts most often, Casual least).
+const DECISION_INTERVAL = { Casual: 3, Normal: 2, Hard: 1.5, Extreme: 1 };
+
 class AIController {
   constructor(world, playerId) {
     this.world = world;
     this.playerId = playerId;
+    const player = world.player(playerId);
+    this.difficulty = (player && player.aiDifficulty) || world.difficulty || 'Normal';
+    this.interval = DECISION_INTERVAL[this.difficulty] || DECISION_INTERVAL.Normal;
     this.nextDecision = 0;
   }
 
@@ -2925,7 +3197,7 @@ class AIController {
     if (!pl || !pl.alive) return;
     if (w.time < pl.delay) return; // AI activation delay from nation data
     if (w.time < this.nextDecision) return;
-    this.nextDecision = w.time + 1.5;
+    this.nextDecision = w.time + this.interval;
 
     const mine = w.units.filter(u => u.owner === this.playerId && u.count === 0 && u.hostedIn === null && !w.isDestroyed(u));
     const combat = mine.filter(u => {
@@ -3289,9 +3561,12 @@ class Renderer {
     this.drawTutorial(world);
   }
 
-  // GameScreen.render():2377-2401 - while dragging a selection rectangle the
-  // original paints a translucent fill framed by four 16x16 nine-patch edges.
-  // The GUI atlas has that frame at (304,1232)/(336,1232)/(352,1216).
+  // GameScreen.render():2377-2401 takes the selection box from
+  // texture_units.png: (336,1232) is a thin white vertical line and
+  // (352,1216) a thin white horizontal line. The original also stretches a
+  // 10% white fill frame (304,1232) over the middle; skip it so the box only
+  // shows its edges and the map stays fully visible underneath. The same
+  // coordinates in texture_gui.png are opaque grey - never use that atlas here.
   drawSelectionBox() {
     const g = this.game;
     if (!g || !g.boxSelecting || !g.boxStart || !g.boxEnd) return;
@@ -3301,17 +3576,15 @@ class Renderer {
     const y0 = Math.min(g.boxStart[1], g.boxEnd[1]);
     const y1 = Math.max(g.boxStart[1], g.boxEnd[1]);
     const w = x1 - x0, h = y1 - y0;
-    const gui = this.hud ? this.hud.ui.gui : (this.assets && this.assets.images['texture_gui.png']);
-    if (gui) {
-      ctx.drawImage(gui, 304, 1232, 16, 16, x0, y0, w, h);
-      ctx.drawImage(gui, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
-      ctx.drawImage(gui, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
-      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
-      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    if (atlas) {
+      ctx.drawImage(atlas, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
+      ctx.drawImage(atlas, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
+      ctx.drawImage(atlas, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
+      ctx.drawImage(atlas, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
     } else {
-      ctx.fillStyle = 'rgba(120,220,140,0.15)';
-      ctx.fillRect(x0, y0, w, h);
-      ctx.strokeStyle = '#8ef0a0';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
       ctx.strokeRect(x0, y0, w, h);
     }
   }
@@ -3765,23 +4038,33 @@ class Renderer {
         ctx.fillText(String(u.groupId), bx + 4 * z, by + 13 * z);
       }
     }
-    // The "battery" grid beside the flag is the docked/queued unit count:
-    // grey cells at 1280, the yellow active-count overlay at 1264. Buildings
-    // queue units in subUnits exactly like carriers do, so show it for them too
-    // (the reference game shows it on a producing base).
-    if (t.canCarry || (t.speed === 0 && (u.subUnits || []).length > 0)) {
-      const count = Math.min(9, (u.subUnits || []).length);
-      put(16 * count, 1280, 16, 32, n - 23 * z, i13 - 19 * z);
-      const active = (u.subUnits || []).filter(id => {
-        const su = world.unitById(id);
-        if (!su || su.health <= 0) return false;
-        // A building counts its queue down to zero; once a unit is finished
-        // (count == 0) its cell stops being yellow and shows the white cell of
-        // the 1280 row underneath. Carriers keep counting every loaded unit.
-        return t.canCarry || su.count > 0;
-      }).length;
-      if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
+    // GameScreen.java:2903-2910 draws the "battery" grid beside the flag for
+    // every unitType.canCarry() -- i.e. capacity > 0 -- which covers mobile
+    // transports (Chinook, Transport, Hovercraft, Carrier) as well as the
+    // producing buildings. Grey cells at 1280 = loaded/queued count, yellow
+    // overlay at 1264 = active count.
+    const badge = this.cargoBadge(world, u, t);
+    if (badge) {
+      put(16 * Math.min(9, badge.count), 1280, 16, 32, n - 23 * z, i13 - 19 * z);
+      if (badge.active > 0) put(176 + 16 * Math.min(9, badge.active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
     }
+  }
+
+  // UnitType.canCarry() == capacity > 0, and UnitList.getActiveCount() counts
+  // sub-units that are still building (count > 0) or not yet deployed. Kept as
+  // a pure helper so the head badge can be regression-tested without a canvas.
+  cargoBadge(world, u, t) {
+    if (!t || !(t.capacity > 0)) return null;
+    const subs = u.subUnits || [];
+    const active = subs.filter((id) => {
+      const su = world.unitById(id);
+      if (!su || su.health <= 0) return false;
+      const st = UNIT_TYPES[su.typeId];
+      const deployed = su.hostedIn === null
+        || (su.health >= HEALTH_SCALE && (st.flyHeight === 0 || su.progress >= st.flyHeight));
+      return su.count > 0 || !deployed;
+    }).length;
+    return { count: subs.length, active };
   }
 
   // GameScreen.drawUnitSelectionAndOrders():2607-2619 - the selection ring is
@@ -5600,7 +5883,12 @@ __m["js/screens.js"]=function(module,require){
 const { UIButton } = require("js/ui.js");
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
 const msg = require("js/i18n.js");
-const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require("js/content.js");
+const { MISSIONS, CAMPAIGN_STORY, CAMPAIGN_COMPLETE_TEXT, DIFFICULTIES, SKIRMISH_MAPS, CAMPAIGN_MAPS } = require("js/content.js");
+const { MAPS } = require("js/maps.js");
+const { parseWorld } = require("js/parser.js");
+const {
+  RANDOM_MAP_SIZES, RANDOM_SCENARIOS, RANDOM_NATIONS, createRandomMap,
+} = require("js/world.js");
 
 function tr(key, fallback) {
   return msg[key] || fallback || key;
@@ -5612,6 +5900,23 @@ const QUALITY_LABELS = { auto: '自动', high: '高清', balanced: '均衡', smo
 function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
 }
+
+function localizedMapName(name) {
+  let text = parseWorld(MAPS[name]).name || name;
+  text = text.replace('Map-', '');
+  text = text.replace('Supremacy', tr('Supremacy', '权力之争'));
+  text = text.replace('Flag Battle', tr('FlagBattle', '夺旗战'));
+  return text;
+}
+const SKIRMISH_MAP_OPTIONS = [
+  ...SKIRMISH_MAPS.map(name => ({ kind: 'file', name, label: localizedMapName(name) })),
+  ...RANDOM_SCENARIOS.flatMap((scenario) => RANDOM_MAP_SIZES.map((size) => {
+    const kind = scenario === 'flag' ? tr('FlagBattle', '夺旗战')
+      : scenario === 'defense' ? tr('Survival', '防守') : tr('Supremacy', '权力之争');
+    return { kind: 'random', scenario, size, label: `随机 ${kind} ${size}x${size}` };
+  })),
+  ...CAMPAIGN_MAPS.map(name => ({ kind: 'file', name, label: localizedMapName(name) })),
+];
 
 function menuMetrics(w, h) {
   const i4 = w < 800 ? 0 : Math.floor((w - 800) / 16);
@@ -5691,6 +5996,10 @@ class ScreenBase {
       this.suppressClick = false;
       return null;
     }
+    // MenuActionListener/MenuDialogListener: every menu button click makes a
+    // sound, including actions that only change local UI state (e.g. hosting
+    // a room returns no state change at all).
+    if (clicked && this.game && this.game.audio) this.game.audio.playClick();
     return clicked ? this.onButton(clicked) : null;
   }
 
@@ -5824,12 +6133,15 @@ class MainMenuScreen extends ScreenBase {
     // One row per statistic: caption on the left, value(s) on the same line on
     // the right, divider below. Rows are kept bottom-up so the panel reads
     // top-down (high score first) like the original.
+    const career = (this.game && this.game.campaign && this.game.campaign.getCareerStats())
+      || { basesCaptured: 0, basesLost: 0, damageInflicted: 0, damageReceived: 0, destroyedUnits: 0, lostUnits: 0 };
+    const highScore = this.game && this.game.campaign ? this.game.campaign.getHighScore() : 0;
     const rows = [
-      [tr('BasesCapturedLost', '失守的基地数'), '0', '0', COLORS.green],
-      [tr('DamageInflicedSustained', '所遭受的损坏'), '0.0', '0.0', COLORS.green],
-      [tr('UnitsDestroyedLost', '损毁数量'), '0', '0', COLORS.green],
+      [tr('BasesCapturedLost', '失守的基地数'), String(career.basesCaptured), String(career.basesLost), COLORS.green],
+      [tr('DamageInflicedSustained', '所遭受的损坏'), String(career.damageInflicted), String(career.damageReceived), COLORS.green],
+      [tr('UnitsDestroyedLost', '损毁数量'), String(career.destroyedUnits), String(career.lostUnits), COLORS.green],
       [tr('HoursPlayed', '已玩时间（小时)'), null, '0', COLORS.white],
-      [tr('CampaignHighScore', '最高得分'), null, '0', COLORS.white],
+      [tr('CampaignHighScore', '最高得分'), null, String(highScore), COLORS.white],
     ];
     const rowGap = (this.stats.h - 110) / rows.length;
     const baseY = this.stats.y + 45;
@@ -6008,7 +6320,26 @@ class LobbyScreen extends ScreenBase {
 }
 
 class CampaignScreen extends ScreenBase {
-  constructor(ui, background, game) { super(ui, background, game); }
+  constructor(ui, background, game) {
+    super(ui, background, game);
+    const p = game && game.campaign;
+    this.step = p && p.isComplete() ? 3 : (p && p.isStarted() ? 2 : 0);
+    this.difficulty = p && p.isStarted() ? p.getDifficulty() : 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+  }
+
+  // BaseMenuScreen rebuilds the widget tree every time the campaign screen is
+  // entered, so progress made in a previous mission is reflected immediately.
+  enter() {
+    const p = this.game && this.game.campaign;
+    this.step = p && p.isComplete() ? 3 : (p && p.isStarted() ? 2 : 0);
+    this.difficulty = p && p.isStarted() ? p.getDifficulty() : 0;
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+    if (this.metrics) this.buildStepButtons();
+  }
 
   layout(w, h) {
     const m = menuMetrics(w, h);
@@ -6035,10 +6366,44 @@ class CampaignScreen extends ScreenBase {
       { x: this.panel.x + 25, y: scoreY, w: panelW, h: scoreH },
       { x: this.panel.x + 25 + panelW + 25, y: scoreY, w: panelW, h: scoreH },
     ];
-    this.step = 0;
-    this.difficulty = 0;
-    this.difficultyNames = ['Casual', 'Normal', 'Hard', 'Extreme'].map((k) => tr(k));
+    if (this.step === undefined || this.step === null) this.step = 0;
+    if (this.difficulty === undefined || this.difficulty === null) this.difficulty = 0;
+    this.difficultyNames = DIFFICULTIES.map((k) => tr(k));
     this.buildStepButtons();
+    this.buildDialogButtons();
+  }
+
+  showDialog(title, text, choices, onSelect) {
+    this.dialog = { title, text, choices, onSelect };
+    this.dragStartY = null;
+    this.dragMoved = false;
+    this.buildDialogButtons();
+  }
+
+  buildDialogButtons() {
+    if (!this.dialog || !this.ui) { this.dialogButtons = []; return; }
+    const ui = this.ui;
+    const dw = Math.min(620, ui.w - 50), dh = Math.min(270, ui.h - 50);
+    this.dialogBox = { x: (ui.w - dw) / 2, y: (ui.h - dh) / 2, w: dw, h: dh };
+    const bw = FRAMES.menuButton.w;
+    const gap = 18;
+    const total = this.dialog.choices.length * bw + (this.dialog.choices.length - 1) * gap;
+    const bx = this.dialogBox.x + (dw - total) / 2;
+    const by = this.dialogBox.y + 24;
+    this.dialogButtons = this.dialog.choices.map((label, i) =>
+      new UIButton(bx + i * (bw + gap), by, FRAMES.menuButton, label, { kind: 'dialog', choice: i }));
+  }
+
+  drawDialog() {
+    if (!this.dialog || !this.dialogBox) return;
+    const ui = this.ui, b = this.dialogBox;
+    ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    const lines = ui.wrap(this.dialog.text, b.w - 48);
+    lines.forEach((line, i) => {
+      ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
+    });
+    for (const button of this.dialogButtons) ui.drawButton(button);
   }
 
   buildStepButtons() {
@@ -6072,6 +6437,16 @@ class CampaignScreen extends ScreenBase {
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
       this.actionRow = { x: this.inner.x, y: this.storyY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Start', '开始'), { kind: 'start' }));
+      this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
+    } else if (this.step === 3) {
+      const progress = this.game && this.game.campaign;
+      const complete = progress ? progress.getCampaignCompleteText() : CAMPAIGN_COMPLETE_TEXT;
+      const completeLines = ui.wrap(complete, this.inner.w - LAYOUT.scrollBarW - 10);
+      this.completeText = complete;
+      this.completeY = innerTop - completeLines.length * ui.lineHeight();
+      const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
+      this.actionRow = { x: this.inner.x, y: this.completeY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Restart', '重新开始'), { kind: 'restartCampaign' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else {
       this.missions = [];
@@ -6113,15 +6488,16 @@ class CampaignScreen extends ScreenBase {
       else if (d.kind === 'diffPrev' || d.kind === 'diffNext' || d.kind === 'reset') {
         const base = d.kind === 'reset' ? this.resetY : this.difficultyY;
         b.y = base + (d.kind === 'reset' ? 4 : 0) + this.scrollOffset;
-      } else if (d.kind === 'create' || d.kind === 'start') {
+      } else if (d.kind === 'create' || d.kind === 'start' || d.kind === 'restartCampaign') {
         b.y = this.actionRow.y + 2 + this.scrollOffset;
       }
     }
   }
 
   allButtons() {
+    if (this.dialog) return this.dialogButtons;
     return viewportButtons(this.buttons, this.inner, {
-      mission: 1, diffPrev: 1, diffNext: 1, create: 1, start: 1, reset: 1,
+      mission: 1, diffPrev: 1, diffNext: 1, create: 1, start: 1, reset: 1, restartCampaign: 1,
     });
   }
 
@@ -6131,6 +6507,7 @@ class CampaignScreen extends ScreenBase {
   }
 
   pointerDown(x, y) {
+    if (this.dialog) return super.pointerDown(x, y);
     if (super.pointerDown(x, y)) return true;
     if (this.inList(x, y)) { this.dragStartY = y; this.dragMoved = false; return true; }
     return false;
@@ -6213,6 +6590,13 @@ class CampaignScreen extends ScreenBase {
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
+      } else if (this.step === 3) {
+        const completeH = ui.wrap(this.completeText, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeY - 5 + offsetY, this.inner.w, completeH + 10);
+        ui.text(this.completeText, this.inner.x + 5, this.completeY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
+        const actionY = this.actionRow.y + offsetY;
+        ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
+        ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else {
         for (const mission of this.missions) {
           const y = this.missionY - mission.index * 84 + this.scrollOffset;
@@ -6239,42 +6623,96 @@ class CampaignScreen extends ScreenBase {
       }
 
       for (const b of this.buttons) {
-        if (b.data.kind !== 'create' && b.data.kind !== 'start' && b.data.kind !== 'reset') continue;
+        if (b.data.kind !== 'create' && b.data.kind !== 'start' && b.data.kind !== 'reset'
+          && b.data.kind !== 'restartCampaign') continue;
         ui.drawButton(b);
       }
     });
+    this.drawDialog();
+  }
+
+  startMission(number) {
+    const game = this.game;
+    if (!game) return null;
+    const progress = game.campaign;
+    const mapName = progress ? progress.selectMission(number) : (MISSIONS[number - 1] || {}).map;
+    if (!mapName) return null;
+    if (game.startSession) return game.startSession('campaign', mapName) ? 'playing' : null;
+    if (game.loadMap) return game.loadMap(mapName) ? 'playing' : null;
+    return null;
+  }
+
+  resumeMission() {
+    return this.game && this.game.loadSavedWorld('campaign') ? 'playing' : null;
+  }
+
+  resetCampaign() {
+    if (this.game && this.game.campaign) this.game.campaign.resetCampaign();
+    // CampaignGameMode.resetCampaign() deletes the campaign world save too;
+    // the mini game keeps that slot under the session SaveStore key.
+    if (this.game && this.game.saveStore) this.game.saveStore.deleteSavedWorld('campaign');
+    this.step = 0; this.difficulty = 0; this.scrollOffset = 0;
+    this.buildStepButtons();
   }
 
   onButton(button) {
     const d = button.data;
+    if (d.kind === 'dialog') {
+      const action = this.dialog && this.dialog.onSelect ? this.dialog.onSelect(d.choice) : null;
+      this.dialog = null;
+      this.dialogButtons = [];
+      return action || null;
+    }
     if (d.kind === 'back') return 'menu';
     if (d.kind === 'create') {
-      if (this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
+      // CampaignScreen -2: first press only reveals the story confirmation.
       this.step = 1; this.scrollOffset = 0; this.buildStepButtons(); return null;
     }
-    if (d.kind === 'start') { this.step = 2; this.scrollOffset = 0; this.buildStepButtons(); return null; }
-    if (d.kind === 'diffPrev') {
-      this.difficulty = Math.max(0, this.difficulty - 1);
-      this.buildStepButtons();
-      return null;
+    if (d.kind === 'start') {
+      if (this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
+      this.step = 2; this.scrollOffset = 0; this.buildStepButtons(); return null;
     }
-    if (d.kind === 'diffNext') {
-      this.difficulty = Math.min(this.difficultyNames.length - 1, this.difficulty + 1);
+    if (d.kind === 'diffPrev' || d.kind === 'diffNext') {
+      const next = d.kind === 'diffPrev'
+        ? Math.max(0, this.difficulty - 1)
+        : Math.min(this.difficultyNames.length - 1, this.difficulty + 1);
+      if (next === this.difficulty) return null;
+      this.difficulty = next;
+      // The started campaign's difficulty list calls startCampaign immediately.
+      if (this.step === 2 && this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
       this.buildStepButtons();
       return null;
     }
     if (d.kind === 'reset') {
-      if (this.game && this.game.campaign) this.game.campaign.resetCampaign();
-      this.step = 0; this.scrollOffset = 0; this.buildStepButtons(); return null;
+      this.showDialog(tr('CampaignReset', '重置战役'), tr('CampaignResetETC', '确定要重置战役并从头开始吗？'),
+        [tr('Reset', '重置'), tr('Cancel', '取消')], (choice) => {
+          if (choice !== 0) return null;
+          this.resetCampaign();
+          return null;
+        });
+      return null;
+    }
+    if (d.kind === 'restartCampaign') {
+      this.resetCampaign();
+      return null;
     }
     if (d.kind === 'mission') {
       this.selectedMission = d.row;
-      if (this.game && this.game.campaign) {
-        const mapName = this.game.campaign.selectMission(d.row + 1);
-        if (mapName && this.game.startSession) this.game.startSession('campaign', mapName);
-        else if (mapName && this.game.loadMap) this.game.loadMap(mapName);
+      const number = d.row + 1;
+      const progress = this.game && this.game.campaign;
+      const hasSave = !!(this.game && this.game.saveStore && this.game.saveStore.hasSavedWorld('campaign'));
+      if (!progress || !hasSave) return this.startMission(number);
+      if (progress.getSelectedMission() === number) {
+        this.showDialog(tr('ContinueGame', '继续游戏'), tr('ContinueGameETC', '要继续当前的游戏吗？'),
+          [tr('Continue', '继续'), tr('NewGame', '新游戏')], (choice) =>
+            choice === 0 ? this.resumeMission() : this.startMission(number));
+        return null;
       }
-      return 'playing';
+      this.showDialog(tr('ExistingGame', '当前的游戏'),
+        format('ExistingGameCampaignXETC', progress.getSelectedMission(), '任务 {0} 已有存档；继续新游戏会删除它。'),
+        [tr('Cancel', '取消'), tr('NewGame', '新游戏')], (choice) =>
+          choice === 1 ? this.startMission(number) : null);
+      return null;
     }
     return null;
   }
@@ -6322,72 +6760,288 @@ class PanelScreen extends ScreenBase {
 class SkirmishSetupScreen extends PanelScreen {
   constructor(ui, background, game) {
     super(ui, background, game, tr('Skirmish', '遭遇战'));
-    this.setup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
+    this.setup = {
+      map: SKIRMISH_MAP_OPTIONS[0], nation: null, players: null, teams: null,
+      view: 0, commando: 0, money: null, income: null, timeLimit: null,
+      difficulty: DIFFICULTIES[1],
+    };
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+  }
+
+  // SkirmishGameMode counters and the "existing game" row are rebuilt on entry.
+  enter() {
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+    if (this.metrics) this.layout(this.ui.w, this.ui.h);
+  }
+
+  hasSavedGame() {
+    return !!(this.game && this.game.saveStore && this.game.saveStore.hasSavedWorld('skirmish'));
+  }
+
+  duration(seconds) {
+    if (!Number.isFinite(seconds)) return '';
+    const total = Math.floor(seconds);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  layout(w, h) {
+    const m = menuMetrics(w, h);
+    const s = scrollRect(m, h, 70);
+    this.metrics = m;
+    this.panel = s.panel;
+    this.inner = s.inner;
+    this.back = new UIButton(m.leftX + 19, 30, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    this.buttons = [this.back];
+    this.buildRows();
+    this.buildDialogButtons();
   }
 
   buildRows() {
-    const top = this.inner.y + this.inner.h - 70;
-    const choices = [
-      { key: 'map', values: SKIRMISH_MAPS, label: '地图' },
-      { key: 'players', values: [2, 4, 6, 8], label: '玩家数' },
-      { key: 'difficulty', values: DIFFICULTIES, label: '难度' },
+    this.rows = [];
+    if (this.hasSavedGame() && !this.dialog) {
+      const y = this.inner.y + this.inner.h - 70;
+      this.existing = [
+        new UIButton(this.inner.x + 5, y, FRAMES.menuButton, tr('Continue', '继续'), { kind: 'continue' }),
+        new UIButton(this.inner.x + this.inner.w - FRAMES.menuButton.w - 5, y, FRAMES.menuButton, tr('Delete', '删除'), { kind: 'delete' }),
+      ];
+      this.buttons.push(...this.existing);
+      this.scrollMax = 0;
+      return;
+    }
+    this.existing = null;
+    const def = [
+      { key: 'map', label: tr('Map', '地图'), values: SKIRMISH_MAP_OPTIONS, display: v => v.label },
+      { key: 'nation', label: tr('NationX', '选择国家'), values: [null, ...RANDOM_NATIONS], display: v => v || tr('Default', '默认') },
+      { key: 'players', label: tr('PlayersX', '玩家'), values: [null, 2, 3, 4, 5, 6, 7, 8], display: v => v || tr('Default', '默认') },
+      { key: 'teams', label: tr('TeamsX', '队伍'), values: [null, 0, 2, 3, 4], display: v => v === null ? tr('Default', '默认') : (v === 0 ? tr('None', '无') : String(v)) },
+      { key: 'view', label: tr('ViewDefault', '视图'), values: [0, 1, 2, 3, 4], display: v => ['默认', '探索+迷雾', '仅探索', '仅迷雾', '无探索/迷雾'][v] },
+      { key: 'commando', label: tr('CommandoUnitX', '战斗单元'), values: [0, 1, 2], display: v => [tr('Default', '默认'), tr('Enabled', '有效'), tr('Disabled', '无效')][v] },
+      { key: 'money', label: tr('MoneyX', '余额'), values: [null, 0, 2500, 5000, 7500, 10000, 12500, 15000, 17500, 20000, 22500, 25000, 27500, 30000], display: v => v === null ? tr('Default', '默认') : String(v) },
+      { key: 'income', label: tr('IncomeX', '奖励'), values: [null, 0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500], display: v => v === null ? tr('Default', '默认') : `${v}/t` },
+      { key: 'timeLimit', label: tr('TimeLimitX', '时间限制'), values: [null, 0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600], display: v => v === null ? tr('Default', '默认') : (v === 0 ? tr('None', '无') : this.duration(v)) },
+      { key: 'difficulty', label: tr('DifficultyX', '难度'), values: DIFFICULTIES, display: v => tr(v) },
     ];
-    this.rows = choices.map((def, i) => ({
-      ...def,
-      y: top - i * 58,
-      prev: new UIButton(this.inner.x + 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'prev', key: def.key }),
-      next: new UIButton(this.inner.x + this.inner.w - FRAMES.listBoxSelection.w - 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'next', key: def.key }),
+    const top = this.inner.y + this.inner.h - 70;
+    this.rows = def.map((row, i) => ({
+      ...row,
+      baseY: top - i * 58,
+      prev: new UIButton(this.inner.x + 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'prev', key: row.key }),
+      next: new UIButton(this.inner.x + this.inner.w - FRAMES.listBoxSelection.w - 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'next', key: row.key }),
     }));
     for (const row of this.rows) this.buttons.push(row.prev, row.next);
-    this.start = new UIButton(
-      this.inner.x + (this.inner.w - FRAMES.menuButton.w) / 2,
-      this.inner.y + 18,
-      FRAMES.menuButton,
-      tr('Start', '开始'),
-      { kind: 'start' },
-    );
-    this.buttons.push(this.start);
+    const bw = FRAMES.menuButton.w;
+    const gap = 14;
+    const cx = this.inner.x + (this.inner.w - bw * 2 - gap) / 2;
+    this.actionY = top - this.rows.length * 58 - 18;
+    this.playButton = new UIButton(cx, this.actionY, FRAMES.menuButton, tr('Play', '开始'), { kind: 'start' });
+    this.randomButton = new UIButton(cx + bw + gap, this.actionY, FRAMES.menuButton, tr('Randomize', '随机选择'), { kind: 'randomize' });
+    this.buttons.push(this.playButton, this.randomButton);
+    this.scrollMax = Math.max(0, top - (this.actionY - 55) - this.inner.y);
     this.syncButtons();
   }
 
   syncButtons() {
     for (const row of this.rows) {
-      row.prev.y = row.y;
-      row.next.y = row.y;
+      row.prev.y = row.baseY + this.scrollOffset;
+      row.next.y = row.baseY + this.scrollOffset;
+    }
+    if (this.playButton) this.playButton.y = this.actionY + this.scrollOffset;
+    if (this.randomButton) this.randomButton.y = this.actionY + this.scrollOffset;
+  }
+
+  allButtons() {
+    if (this.dialog) return this.dialogButtons;
+    const inside = (b) => b.y + b.h > this.inner.y && b.y < this.inner.y + this.inner.h;
+    return this.buttons.filter(b => b === this.back || inside(b));
+  }
+
+  inList(x, y) {
+    const by = this.ui.h - y;
+    return x >= this.inner.x && x < this.inner.x + this.inner.w && by >= this.inner.y && by < this.inner.y + this.inner.h;
+  }
+
+  pointerDown(x, y) {
+    if (this.dialog) return super.pointerDown(x, y);
+    if (super.pointerDown(x, y)) return true;
+    if (this.inList(x, y)) { this.dragStartY = y; this.dragMoved = false; return true; }
+    return false;
+  }
+
+  pointerMove(x, y) {
+    const over = super.pointerMove(x, y);
+    if (this.dragStartY !== null) {
+      const dy = this.dragStartY - y;
+      if (Math.abs(dy) > 4) this.dragMoved = true;
+      if (this.dragMoved) {
+        this.scrollOffset = Math.max(0, Math.min(this.scrollMax, this.scrollOffset + dy));
+        this.dragStartY = y;
+        this.syncButtons();
+        return true;
+      }
+    }
+    return over;
+  }
+
+  pointerUp(x, y) {
+    if (this.dragStartY !== null && this.dragMoved) {
+      this.dragStartY = null;
+      this.dragMoved = false;
+      this.suppressClick = true;
+    } else {
+      this.dragStartY = null;
+      this.dragMoved = false;
+    }
+    return super.pointerUp(x, y);
+  }
+
+  showDialog(title, text, choices, onSelect) {
+    this.dialog = { title, text, choices, onSelect };
+    this.dragStartY = null;
+    this.dragMoved = false;
+    this.buildRows();
+    this.buildDialogButtons();
+  }
+
+  buildDialogButtons() {
+    if (!this.dialog) { this.dialogButtons = []; return; }
+    const ui = this.ui;
+    const dw = Math.min(560, ui.w - 50), dh = Math.min(240, ui.h - 50);
+    this.dialogBox = { x: (ui.w - dw) / 2, y: (ui.h - dh) / 2, w: dw, h: dh };
+    const bw = FRAMES.menuButton.w, gap = 18;
+    const total = this.dialog.choices.length * bw + (this.dialog.choices.length - 1) * gap;
+    const bx = this.dialogBox.x + (dw - total) / 2;
+    this.dialogButtons = this.dialog.choices.map((label, i) =>
+      new UIButton(bx + i * (bw + gap), this.dialogBox.y + 24, FRAMES.menuButton, label, { kind: 'dialogChoice', choice: i }));
+  }
+
+  drawDialog() {
+    if (!this.dialog || !this.dialogBox) return;
+    const ui = this.ui, b = this.dialogBox;
+    ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.wrap(this.dialog.text, b.w - 48).forEach((line, i) => {
+      ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
+    });
+    for (const button of this.dialogButtons) ui.drawButton(button);
+  }
+
+  drawCounters() {
+    const ui = this.ui;
+    const y = ui.h - 70;
+    const gap = 20;
+    const w = (this.panel.w - gap) / 2;
+    const panels = [
+      { x: this.panel.x, label: tr('GamesWon', '获胜次数'), value: this.game && this.game.skirmish ? this.game.skirmish.getWins() : 0 },
+      { x: this.panel.x + w + gap, label: tr('GamesPlayed', '已玩次数'), value: this.game && this.game.skirmish ? this.game.skirmish.getGamesPlayed() : 0 },
+    ];
+    for (const p of panels) {
+      ui.ninePatch(FRAMES.menuPanel, p.x, y, w, 58);
+      ui.text(p.label, p.x + 24, y + 18, { color: COLORS.caption });
+      ui.text(String(p.value), p.x, y + 6, { maxWidth: w - 24, align: 'right', color: COLORS.red });
     }
   }
 
-  drawRows() {
+  draw(deltaMs) {
     const ui = this.ui;
-    for (const row of this.rows) {
-      const idx = row.values.indexOf(this.setup[row.key]);
-      const value = row.values[idx < 0 ? 0 : idx];
-      ui.text(row.label + ': ' + value, row.prev.x + row.prev.w, row.y + 14, {
-        maxWidth: row.next.x - row.prev.x - row.prev.w,
-        align: 'center', color: COLORS.listText,
-      });
+    this.drawBackground(deltaMs);
+    ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
+    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
+    ui.drawButton(this.back);
+    this.drawCounters();
+    this.syncButtons();
+
+    ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h, () => {
+      if (this.existing) {
+        ui.text(tr('ExistingGameETC', '已有一场进行中的游戏，可继续或删除后新建。'),
+          this.inner.x + 12, this.inner.y + this.inner.h - 24,
+          { maxWidth: this.inner.w - 24, color: COLORS.white });
+        for (const b of this.existing) ui.drawButton(b);
+        return;
+      }
+      for (const row of this.rows) {
+        const y = row.baseY + this.scrollOffset;
+        if (y + FRAMES.listBoxSelection.h < this.inner.y || y > this.inner.y + this.inner.h) continue;
+        ui.drawButton(row.prev);
+        ui.drawButton(row.next);
+        const idx = row.values.indexOf(this.setup[row.key]);
+        const value = row.values[idx < 0 ? 0 : idx];
+        ui.text(row.label + ': ' + row.display(value), row.prev.x + row.prev.w, y + 14, {
+          maxWidth: row.next.x - row.prev.x - row.prev.w,
+          align: 'center', color: COLORS.listText,
+        });
+      }
+      if (this.playButton) {
+        ui.drawButton(this.playButton);
+        ui.drawButton(this.randomButton);
+      }
+    });
+    this.drawDialog();
+  }
+
+  startMission() {
+    const game = this.game;
+    if (!game) return null;
+    const option = this.setup.map;
+    let mapName = option.name;
+    if (option.kind === 'random') {
+      mapName = `random-${option.scenario}-${option.size}-${Date.now()}`;
+      MAPS[mapName] = createRandomMap(option.scenario, option.size, Date.now());
     }
+    const settings = {
+      map: mapName,
+      nation: this.setup.nation, players: this.setup.players, teams: this.setup.teams,
+      view: this.setup.view, commando: this.setup.commando,
+      money: this.setup.money, income: this.setup.income,
+      timeLimit: this.setup.timeLimit, difficulty: this.setup.difficulty,
+    };
+    game.skirmishSetup = settings;
+    if (game.startSession) return game.startSession('skirmish', mapName) ? 'playing' : null;
+    if (game.loadMap) return game.loadMap(mapName, settings) ? 'playing' : null;
+    return null;
   }
 
   onButton(button) {
     const d = button.data;
+    if (d.kind === 'dialogChoice') {
+      const action = this.dialog && this.dialog.onSelect ? this.dialog.onSelect(d.choice) : null;
+      this.dialog = null;
+      this.dialogButtons = [];
+      this.buildRows();
+      return action || null;
+    }
     if (d.kind === 'back') return 'menu';
-    if (d.kind === 'start') {
-      if (this.game) {
-        this.game.skirmishSetup = { ...this.setup };
-        if (this.game.startSession) this.game.startSession('skirmish', this.setup.map);
-        else if (this.game.loadMap) this.game.loadMap(this.setup.map);
+    if (d.kind === 'start') return this.startMission();
+    if (d.kind === 'randomize') {
+      for (const row of this.rows) {
+        // The retail Randomize button leaves time limit and difficulty alone.
+        if (row.key === 'timeLimit' || row.key === 'difficulty') continue;
+        this.setup[row.key] = row.values[Math.floor(Math.random() * row.values.length)];
       }
-      return 'playing';
+      return null;
+    }
+    if (d.kind === 'continue') {
+      return this.game && this.game.loadSavedWorld('skirmish') ? 'playing' : null;
+    }
+    if (d.kind === 'delete') {
+      this.showDialog(tr('DeleteGame', '删除游戏'), tr('DeleteGameETC', '确定要删除当前存档吗？'),
+        [tr('Delete', '删除'), tr('Cancel', '取消')], (choice) => {
+          if (choice !== 0) return null;
+          if (this.game && this.game.saveStore) this.game.saveStore.deleteSavedWorld('skirmish');
+          this.buildRows();
+          return null;
+        });
+      return null;
     }
     if (d.kind === 'prev' || d.kind === 'next') {
       const row = this.rows.find(r => r.key === d.key);
       if (!row) return null;
       let i = row.values.indexOf(this.setup[d.key]);
       if (i < 0) i = 0;
-      i = d.kind === 'next'
-        ? Math.min(row.values.length - 1, i + 1)
-        : Math.max(0, i - 1);
+      i = d.kind === 'next' ? Math.min(row.values.length - 1, i + 1) : Math.max(0, i - 1);
       this.setup[d.key] = row.values[i];
       return null;
     }
@@ -6552,7 +7206,7 @@ class ManualScreen extends PanelScreen {
       '左键/轻点：选择单位或建筑',
       '右键/点地面：移动、攻击、占领',
       '拖动：平移地图；双指缩放',
-      '点编队栏左侧「框选」切换：拖动框选多个单位；再点恢复平移',
+      '点编队栏左侧「框选」：拖动框选多个单位，完成后自动恢复平移',
       '选中基地后可生产单位；资源随时间增长',
       '将官阵亡会导致其部队毁灭',
     ];
@@ -6690,7 +7344,7 @@ __m["js/game.js"]=function(module,require){
 // Main game orchestrator: UI state machine, fixed-timestep loop, input, AI, rendering.
 // Platform-agnostic: requires a canvas-like object with addEventListener or
 // lets the entry point call the pointer handlers directly (WeChat mini game).
-const { World, DT } = require("js/world.js");
+const { World, DT, normalizeDifficulty } = require("js/world.js");
 const { AIController } = require("js/ai.js");
 const { Renderer } = require("js/render.js");
 const { Assets, peekLoadErrors } = require("js/sprites.js");
@@ -6698,7 +7352,7 @@ const { UNIT_TYPES, Domain } = require("js/data.js");
 const { UI, MenuBackground } = require("js/ui.js");
 const { createScreens } = require("js/screens.js");
 const { MAPS } = require("js/maps.js");
-const { CampaignProgress } = require("js/progress.js");
+const { CampaignProgress, SkirmishProgress } = require("js/progress.js");
 const { SaveStore, platformStorage } = require("js/save.js");
 const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require("js/content.js");
 const { TutorialHintBox } = require("js/tutorial.js");
@@ -6711,6 +7365,10 @@ const msg = require("js/i18n.js");
 
 const HUMAN_ID = 0;
 const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+// BaseMenuScreen subclasses keep a looping menu theme alive while navigating
+// between them. "splash" is the LogoScreen (short intro jingle) and "playing"
+// is the GameScreen (battle playlist), so neither belongs here.
+const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
 // The sound bank used to ship without any audio source, so every saved
@@ -6781,6 +7439,7 @@ class Game {
     });
     this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
     this.campaign = new CampaignProgress(store);
+    this.skirmish = new SkirmishProgress(store);
     this.saveStore = new SaveStore(store);
     this.session = null;
     this._sessionResolved = false;
@@ -6992,11 +7651,15 @@ class Game {
   uiPoint(x, y) { return this.ui.toLogical(x, y); }
 
   // SessionMode.loadWorld(): swap in the selected official map and rebind AI.
-  loadMap(name) {
+  loadMap(name, options) {
     const map = MAPS[name];
     if (!map) return false;
     this.mapName = name;
     this.world = new World(map);
+    if (options !== undefined && options !== null) {
+      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, HUMAN_ID);
+      else this.world.applySkirmishSetup(options, HUMAN_ID);
+    }
     this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
@@ -7008,7 +7671,12 @@ class Game {
 
   // SessionMode.startSession(): bind a session and write its start save.
   startSession(kind, mapName) {
-    if (!this.loadMap(mapName)) return false;
+    // CampaignGameMode.createMissionWorld(): WorldSerializer.load() followed by
+    // world.setupDefaultPlayers(campaign difficulty). Skirmish uses its setup
+    // value; the tutorial always runs at Normal.
+    const options = kind === 'campaign' ? this.campaign.getDifficulty()
+      : kind === 'skirmish' ? this.skirmishSetup : 'Normal';
+    if (!this.loadMap(mapName, options)) return false;
     this.session = kind;
     this._sessionResolved = false;
     this.sessionMessage = null;
@@ -7018,6 +7686,7 @@ class Game {
     this.renderer.sessionMessage = null;
     this.bindWorldEvents();
     this.saveStore.saveWorld(this.world, mapName, kind);
+    if (kind === 'skirmish') this.skirmish.recordStart();
     if (this.tutorial) {
       // Step 0 (welcome) is confirmed by [Next], then the mission briefing's
       // BriefingAcceptListener fires AcceptMission; InitComplete is emitted
@@ -7101,13 +7770,16 @@ class Game {
       return arg === undefined ? s : s.replace(/\{0\}/g, String(arg));
     };
     if (this.session === 'campaign') {
-      const stats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      // GameScreen adds the mission player's statistics to UserConfig's career
+      // totals before calling CampaignGameMode.getVictoryMessage().
+      const missionStats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      const stats = this.campaign.addMissionStats(missionStats);
       const points = won ? this.campaign.victory(stats) : (this.campaign.defeat(), 0);
       this.sessionMessage = won
-        ? (this.campaign.isComplete() ? text('CampaignStoreEndedTropicalStormfrontV01ETC', 'All missions completed! Points: {0}', points)
-          : text('CampaignSuccessETC', 'You have successfully completed the mission! Points awarded: {0}.', points))
+        ? text('CampaignSuccessETC', 'You have successfully completed the mission! Points awarded: {0}.', points)
         : text('CampaignFailureETC', 'You have failed the mission! Try again...');
     } else if (this.session === 'skirmish') {
+      if (won) this.skirmish.recordVictory();
       this.sessionMessage = won ? text('SkirmishSuccessETC', 'You have successfully completed the objective.')
         : text('SkirmishFailureETC', 'You have been defeated!');
     } else if (this.session === 'tutorial') {
@@ -7161,9 +7833,17 @@ class Game {
       this.renderer.targeted.clear();
       this.renderer.hovered.clear();
       // GameAudio.playMusic(): the mission runs with a shuffled battle track.
-      if (this.audio) this.audio.playMusic();
+      // The menu theme is paused first so the two never overlap.
+      if (this.audio) {
+        this.audio.pauseMenuMusic();
+        this.audio.playMusic();
+      }
       // GameScreen Loading -> Default: background map init is complete.
       this.notifyTutorial('InitComplete');
+    } else if (MENU_STATES.indexOf(next) >= 0 && this.audio) {
+      // BaseMenuScreen: its theme keeps playing while moving between menus,
+      // and resumes when a mission ends and returns to the lobby/menu.
+      this.audio.playMenuMusic();
     }
     if (next === 'load' && this.screens.load.refreshSlots) this.screens.load.refreshSlots();
     if (next === 'lobby' && this.screens.lobby.refresh) this.screens.lobby.refresh();
@@ -7171,6 +7851,8 @@ class Game {
     this.hud.confirm = null;
     this.hud.scoreOpen = false;
     this.state = next;
+    if (next === 'campaign') this.screens.campaign.enter();
+    if (next === 'skirmish') this.screens.skirmish.enter();
     for (const key of Object.keys(this.screens)) this.screens[key].resetButtons();
   }
 
@@ -7688,6 +8370,9 @@ class Game {
         this.notifyTutorial('SelectGround');
         this.notifyTutorial('ClosePanel');
         if (boxed.length > 1) this.audio && this.audio.playSquadReady && this.audio.playSquadReady();
+        // A completed box selection is a one-shot action: restore drag-to-pan
+        // so the next drag never starts another rectangle by surprise.
+        this.setSetting('touchScroll', true);
         return;
       }
       // A tap (no rectangle) still flows through to the normal pick logic.
@@ -8098,7 +8783,18 @@ const { MISSIONS, DIFFICULTIES, CAMPAIGN_STORY, CAMPAIGN_COMPLETE_TEXT } = requi
 
 const PROGRESS_KEY = 'campaign.data';
 const SAVE_KEY = 'campaign.world';
+// UserConfig.getStatistics() lives outside campaign.data in the retail build:
+// campaign reset clears progress but never erases the career statistics.
+const STATS_KEY = 'campaign.statistics';
 const FORMAT_VERSION = 2;
+
+function emptyStats() {
+  return {
+    destroyedUnits: 0, lostUnits: 0,
+    damageInflicted: 0, damageReceived: 0,
+    basesCaptured: 0, basesLost: 0,
+  };
+}
 
 function unitsRating(st) {
   if (!st || st.lostUnits === 0) return 3;
@@ -8138,6 +8834,7 @@ class CampaignProgress {
   constructor(storage) {
     this.storage = storage || platformStorage();
     this.load();
+    this.statistics = this.loadCareerStats();
   }
 
   defaults() {
@@ -8179,6 +8876,38 @@ class CampaignProgress {
     const p = { version: FORMAT_VERSION };
     for (const k of Object.keys(this.defaults())) p[k] = this[k];
     try { this.storage.setItem(PROGRESS_KEY, JSON.stringify(p)); } catch (e) { /* quota */ }
+  }
+
+  // UserConfig.getStatistics(): career totals accumulated by GameScreen after
+  // every mission, whether it was won or lost.
+  loadCareerStats() {
+    const d = emptyStats();
+    try {
+      const raw = this.storage.getItem(STATS_KEY);
+      const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (s && typeof s === 'object') {
+        for (const k of Object.keys(d)) d[k] = clampInt(s[k], 0, 1e9, 0);
+      }
+    } catch (e) {
+      // A corrupt statistics blob is replaced by an empty career.
+    }
+    return d;
+  }
+
+  saveCareerStats(stats) {
+    this.statistics = stats;
+    try { this.storage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) { /* quota */ }
+  }
+
+  getCareerStats() { return { ...this.statistics }; }
+
+  addMissionStats(stats) {
+    const out = { ...this.statistics };
+    for (const k of Object.keys(out)) {
+      out[k] = clampInt(out[k] + (Number(stats && stats[k]) || 0), 0, 1e9, out[k]);
+    }
+    this.saveCareerStats(out);
+    return { ...out };
   }
 
   hasSavedWorld() { return this.storage.getItem(SAVE_KEY) !== null; }
@@ -8261,7 +8990,46 @@ function clampInt(v, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, Math.floor(n)));
 }
 
-module.exports = { CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };
+// SkirmishGameMode's separate counter file: version, gamesPlayed, wins.
+const SKIRMISH_KEY = 'skirmish.counters';
+class SkirmishProgress {
+  constructor(storage) {
+    this.storage = storage || platformStorage();
+    this.load();
+  }
+
+  load() {
+    this.gamesPlayed = 0;
+    this.wins = 0;
+    try {
+      const raw = this.storage.getItem(SKIRMISH_KEY);
+      const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (p && typeof p === 'object') {
+        this.gamesPlayed = clampInt(p.gamesPlayed, 0, 1e9, 0);
+        this.wins = clampInt(p.wins, 0, 1e9, 0);
+      }
+    } catch (e) {
+      // Corrupt counters fall back to zero, like the Java DataReader catch.
+    }
+    return this;
+  }
+
+  save() {
+    try {
+      this.storage.setItem(SKIRMISH_KEY, JSON.stringify({ version: 1, gamesPlayed: this.gamesPlayed, wins: this.wins }));
+    } catch (e) { /* quota */ }
+  }
+
+  getGamesPlayed() { return this.gamesPlayed; }
+  getWins() { return this.wins; }
+  recordStart() { this.gamesPlayed++; this.save(); }
+  recordVictory() { this.wins++; this.save(); }
+}
+
+module.exports = {
+  CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage,
+  PROGRESS_KEY, SAVE_KEY, STATS_KEY, SKIRMISH_KEY, emptyStats, SkirmishProgress,
+};
 
 };
 __m["js/save.js"]=function(module,require){
@@ -8327,7 +9095,7 @@ class SaveStore {
       const raw = this.storage.getItem(keyFor(kind));
       if (raw == null) return null;
       const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      return s && s.version === VERSION && MAPS[s.mapName] ? s : null;
+      return s && s.version === VERSION && (MAPS[s.mapName] || s.mapModule) ? s : null;
     } catch (e) { return null; }
   }
 
@@ -8336,13 +9104,19 @@ class SaveStore {
     return {
       version: VERSION,
       mapName,
+      // Generated skirmish maps live only in memory; persist their text so a
+      // saved game can be resumed after the mini game is restarted.
+      mapModule: String(mapName).startsWith('random-') ? MAPS[mapName] : null,
       session: session || null,
       time: world.time, tick: world.tick, turn: world.turn,
       nextId: world.nextId,
+      difficulty: world.difficulty || null,
+      setupOptions: world.setupOptions || null,
       mode: { type: world.mode ? world.mode.type : null },
       players: world.players.map(p => ({
         id: p.id, nation: p.nation, team: p.team, resources: p.resources,
         income: p.income, alive: p.alive, fog: p.fog, explore: p.explore, delay: p.delay,
+        controller: p.controller || null, aiDifficulty: p.aiDifficulty || null,
         fogExplored: Array.from(p.fogOfWar.explored),
         fogVisible: Array.from(p.fogOfWar.visible),
         stats: { ...p.stats },
@@ -8357,21 +9131,24 @@ class SaveStore {
   }
 
   inflate(s) {
-    if (!s || s.version !== VERSION || !MAPS[s.mapName]) return null;
+    if (!s || s.version !== VERSION || (!MAPS[s.mapName] && !s.mapModule)) return null;
     return this.inflateUnchecked(s);
   }
 
   inflateUnchecked(s) {
+    if (!MAPS[s.mapName] && s.mapModule) MAPS[s.mapName] = s.mapModule;
     const world = new World(MAPS[s.mapName]);
     world.time = s.time || 0;
     world.tick = s.tick || 0;
     world.turn = s.turn || 0;
     world.nextId = s.nextId || world.nextId;
+    world.difficulty = s.difficulty || null;
+    world.setupOptions = s.setupOptions || null;
     world.units = (s.units || []).map(u => ({ ...u }));
     for (const ps of s.players || []) {
       const p = world.player(ps.id);
       if (!p) continue;
-      for (const k of ['nation', 'team', 'resources', 'income', 'alive', 'fog', 'explore', 'delay']) {
+      for (const k of ['nation', 'team', 'resources', 'income', 'alive', 'fog', 'explore', 'delay', 'controller', 'aiDifficulty']) {
         if (ps[k] !== undefined) p[k] = ps[k];
       }
       p.stats = { ...p.stats, ...(ps.stats || {}) };
@@ -8717,7 +9494,9 @@ class Hud {
     const o = this.groupBarOrigin();
     const boxMode = this.game && this.game.settings && this.game.settings.touchScroll === false;
     const x = o.x - 64, y = o.y + (this.groupExpanded ? 0 : 8);
-    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '框选' : '平移',
+    // The label names the NEXT action, like the manual: pan mode shows
+    // "框选" to enter box selection, box mode shows "平移" to go back.
+    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '平移' : '框选',
       { labelY: 16, size: 16, color: boxMode ? COLORS.white : COLORS.caption });
     this.zone('boxMode', x, y, 64, 64);
   }
@@ -10408,6 +11187,10 @@ const MUSIC_FILES = Object.freeze([
   'music_ingame_spirit_of_light.mp3', 'music_ingame_vast_lands.mp3',
 ]);
 
+// BaseMenuScreen plays one looping theme on every menu/lobby screen; battle
+// music is a separate shuffled playlist owned by GameScreen.
+const MENU_MUSIC = 'music_inmenu.mp3';
+
 const SFX = Object.freeze({
   time: 'audio_time.wav', click: 'audio_click.wav',
   unitReady: 'audio_unit_ready.wav', constructing: 'audio_constructing.wav',
@@ -10489,6 +11272,8 @@ class GameAudio {
     this.music = null;
     this.musicEnded = false;
     this.musicPlaying = false;
+    this.menuMusic = null;
+    this.menuMusicPlaying = false;
     this.timeWarningPlayed = false;
     this.lastUnderAttackAt = -1e9;
     this.lastImpactAt = -1e9;
@@ -10576,6 +11361,8 @@ class GameAudio {
     this.clips.clear();
     this.music = null;
     this.musicEnded = false;
+    this.menuMusic = null;
+    this.menuMusicPlaying = false;
     this.buildPlaylist();
     return this.base;
   }
@@ -10675,6 +11462,33 @@ class GameAudio {
     this.musicPlaying = false;
     if (this.music && this.music.audio) { try { this.music.audio.pause && this.music.audio.pause(); } catch (e) { /* ignore */ } }
   }
+  // BaseMenuScreen: one looping menu theme shared by every menu screen. It
+  // owns its own context so the battle playlist keeps a separate state; an
+  // already-playing theme is not restarted when moving between menus.
+  playMenuMusic() {
+    if (!this.base) return null;
+    const avail = this.availableFiles();
+    if (avail && !avail.has(MENU_MUSIC)) return null;
+    if (this.menuMusicPlaying) return MENU_MUSIC;
+    this.menuMusicPlaying = true;
+    if (!this.menuMusic) this.menuMusic = this.clip(MENU_MUSIC, true);
+    if (this.menuMusic.audio) {
+      try {
+        this.menuMusic.audio.loop = true;
+        this.menuMusic.audio.volume = this.settings.musicVolume || 0;
+        const p = this.menuMusic.audio.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    this.played.push({ file: MENU_MUSIC, music: true, at: this.now() });
+    return MENU_MUSIC;
+  }
+  pauseMenuMusic() {
+    this.menuMusicPlaying = false;
+    if (this.menuMusic && this.menuMusic.audio) {
+      try { this.menuMusic.audio.pause && this.menuMusic.audio.pause(); } catch (e) { /* ignore */ }
+    }
+  }
   // MusicPlaylist.update(): switch to the next shuffled track when one ends.
   // The context reports the end through onEnded, so the track is not skipped
   // on every frame of the game loop.
@@ -10745,15 +11559,15 @@ class GameAudio {
 }
 
 module.exports = {
-  GameAudio, MUSIC_FILES, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME,
+  GameAudio, MUSIC_FILES, MENU_MUSIC, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME,
   defaultAudioFactory, normalizeBase, isPackageBase, PACKAGE_AUDIO_BASE,
 };
 
 };
 __m["js/audio-manifest.js"]=function(module,require){
 // Generated by tools/pack-audio.js - do not edit by hand.
-const AUDIO_FILES = ["audio_time.wav","audio_click.wav","audio_unit_ready.wav","audio_constructing.wav","audio_unit_constructed.wav","audio_structure_ready.wav","audio_squad_ready.wav","audio_invalid.wav","audio_structure_lost.wav","audio_impact.wav","audio_explosion.wav","audio_structure_captured.wav","audio_flag_lost.wav","audio_flag_taken.wav","audio_under_attack.wav","audio_player_eliminated.wav","audio_unit_lost.wav","audio_income.wav","audio_mission_terminated.wav","audio_ok_0.wav","audio_ok_1.wav","audio_ok_2.wav","audio_ok_3.wav","audio_ok_4.wav","audio_ok_5.wav","audio_projectile_bullets.wav","audio_projectile_shell.wav","audio_projectile_missile.wav","audio_projectile_cannonball.wav","audio_projectile_torpedo.wav","music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
-const AUDIO_MUSIC = ["music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
+const AUDIO_FILES = ["audio_time.wav","audio_click.wav","audio_unit_ready.wav","audio_constructing.wav","audio_unit_constructed.wav","audio_structure_ready.wav","audio_squad_ready.wav","audio_invalid.wav","audio_structure_lost.wav","audio_impact.wav","audio_explosion.wav","audio_structure_captured.wav","audio_flag_lost.wav","audio_flag_taken.wav","audio_under_attack.wav","audio_player_eliminated.wav","audio_unit_lost.wav","audio_income.wav","audio_mission_terminated.wav","audio_ok_0.wav","audio_ok_1.wav","audio_ok_2.wav","audio_ok_3.wav","audio_ok_4.wav","audio_ok_5.wav","audio_projectile_bullets.wav","audio_projectile_shell.wav","audio_projectile_missile.wav","audio_projectile_cannonball.wav","audio_projectile_torpedo.wav","music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_inmenu.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
+const AUDIO_MUSIC = ["music_ingame_dark_lords.mp3","music_ingame_vast_lands.mp3","music_ingame_glory_hunters.mp3","music_ingame_into_the_fray.mp3","music_intro.mp3","music_inmenu.mp3","music_success_song.mp3","music_success_text.mp3","music_failure_song.mp3","music_failure_text.mp3"];
 module.exports = { AUDIO_FILES, AUDIO_MUSIC };
 
 };

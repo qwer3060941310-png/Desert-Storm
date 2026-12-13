@@ -2,10 +2,17 @@
 // expansion + attack loop suitable for a playable vertical slice).
 const { ID, UNIT_TYPES } = require('./data.js');
 
+// The retail AI planners are difficulty-dependent; this compact controller
+// expresses the same ordering (Extreme acts most often, Casual least).
+const DECISION_INTERVAL = { Casual: 3, Normal: 2, Hard: 1.5, Extreme: 1 };
+
 class AIController {
   constructor(world, playerId) {
     this.world = world;
     this.playerId = playerId;
+    const player = world.player(playerId);
+    this.difficulty = (player && player.aiDifficulty) || world.difficulty || 'Normal';
+    this.interval = DECISION_INTERVAL[this.difficulty] || DECISION_INTERVAL.Normal;
     this.nextDecision = 0;
   }
 
@@ -16,7 +23,7 @@ class AIController {
     if (!pl || !pl.alive) return;
     if (w.time < pl.delay) return; // AI activation delay from nation data
     if (w.time < this.nextDecision) return;
-    this.nextDecision = w.time + 1.5;
+    this.nextDecision = w.time + this.interval;
 
     const mine = w.units.filter(u => u.owner === this.playerId && u.count === 0 && u.hostedIn === null && !w.isDestroyed(u));
     const combat = mine.filter(u => {

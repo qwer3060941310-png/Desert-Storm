@@ -241,7 +241,9 @@ class Hud {
     const o = this.groupBarOrigin();
     const boxMode = this.game && this.game.settings && this.game.settings.touchScroll === false;
     const x = o.x - 64, y = o.y + (this.groupExpanded ? 0 : 8);
-    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '框选' : '平移',
+    // The label names the NEXT action, like the manual: pan mode shows
+    // "框选" to enter box selection, box mode shows "平移" to go back.
+    this.button('boxMode', 'toggle', 'groupToggle', x, y, boxMode ? '平移' : '框选',
       { labelY: 16, size: 16, color: boxMode ? COLORS.white : COLORS.caption });
     this.zone('boxMode', x, y, 64, 64);
   }

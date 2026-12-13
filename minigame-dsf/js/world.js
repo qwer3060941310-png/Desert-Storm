@@ -28,6 +28,88 @@ const RALLY_SPREADS = [
   [1.2, Math.PI / 4], [1.2, 5 * Math.PI / 4], [1.2, 3 * Math.PI / 4], [1.2, 7 * Math.PI / 4],
 ];
 
+// World.java setupPlayers(): campaign difficulty changes AI controllers and
+// scales every player's starting resources/income from the map-declared values.
+const DIFFICULTY_LEVELS = ['Casual', 'Normal', 'Hard', 'Extreme'];
+const OPPOSITE_DIFFICULTY = { Casual: 'Hard', Normal: 'Normal', Hard: 'Casual', Extreme: 'Casual' };
+const AI_RESOURCE_FACTOR = { Casual: 0.5, Normal: 1, Hard: 1.5, Extreme: 2 };
+function normalizeDifficulty(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return DIFFICULTY_LEVELS[Math.max(0, Math.min(DIFFICULTY_LEVELS.length - 1, Math.floor(value)))];
+  }
+  const name = DIFFICULTY_LEVELS.find(d => d.toLowerCase() === String(value || '').toLowerCase());
+  return name || 'Normal';
+}
+
+// SkirmishSetupScreen offers seven sizes (32..80, step 8) for three generated
+// scenarios. The retail generator paints template armies into a terrain grid;
+// this compact port creates a deterministic, playable all-land variant with
+// the same goal/nation/economy setup so the rest of the screen behaves alike.
+const RANDOM_MAP_SIZES = [32, 40, 48, 56, 64, 72, 80];
+const RANDOM_SCENARIOS = ['supremacy', 'flag', 'defense'];
+const RANDOM_NATIONS = ['USA', 'ENGLAND', 'FRANCE', 'ITALY', 'IRAN', 'IRAQ', 'AFGHANISTAN', 'SAUDI_ARABIA'];
+function createRandomMap(scenario, size, seed) {
+  const n = Math.max(32, Math.min(80, Math.floor(Number(size) || 32)));
+  const kind = RANDOM_SCENARIOS.indexOf(scenario) >= 0 ? scenario : 'supremacy';
+  let s = (Number(seed) || Date.now()) >>> 0;
+  const rnd = () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const names = { supremacy: 'Random Supremacy', flag: 'Random Flag Battle', defense: 'Random Defense' };
+  const lines = [
+    'DSF Map V1', '',
+    '# -- GENERATED RANDOM SKIRMISH MAP --', 'setup:', '',
+    `size = ${n}x${n}`,
+    `name = ${names[kind]} ${n}x${n}`,
+    'info = Random skirmish', '',
+    kind === 'flag' ? `goal = CAPTURE_FLAG(600, ${Math.floor(n / 2)}:${Math.floor(n / 2)})`
+      : kind === 'defense' ? 'goal = SURVIVAL(0, 1)' : 'goal = SUPREMACY(70)',
+    kind === 'defense' ? 'time_limit = 1800' : 'time_limit = ', '',
+    'units:', '', 'nations:', '',
+  ];
+  RANDOM_NATIONS.forEach((nation, i) => {
+    lines.push(`${i} = ${nation} ${i < 4 ? 'TEAM_A' : 'TEAM_B'} 5000 100 YES YES 0`);
+  });
+  lines.push('', 'map:', '');
+
+  const cornerRow = 'x---'.repeat(n) + 'x';
+  const emptyCell = '¦   ';
+  const cells = [];
+  for (let y = 0; y < n; y++) cells.push(new Array(n).fill(emptyCell));
+  const put = (x, y, code, owner) => {
+    if (x < 0 || y < 0 || x >= n || y >= n) return;
+    cells[y][x] = '¦' + code + '0' + (owner === null ? ' ' : String(owner));
+  };
+  const spots = [
+    [4, 4], [n - 5, 4], [4, n - 5], [n - 5, n - 5],
+    [Math.floor(n / 2), 4], [Math.floor(n / 2), n - 5],
+    [4, Math.floor(n / 2)], [n - 5, Math.floor(n / 2)],
+  ];
+  const shift = Math.floor(rnd() * spots.length);
+  for (let i = 0; i < RANDOM_NATIONS.length; i++) {
+    const [x, y] = spots[(i + shift) % spots.length];
+    put(x, y, 'A', i);
+    put(x + (x < n / 2 ? 1 : -1), y, 'H', i);
+    put(x, y + (y < n / 2 ? 1 : -1), 'G', i);
+    put(x + (x < n / 2 ? 2 : -2), y, 'I', i);
+    put(x, y + (y < n / 2 ? 2 : -2), 'F', i);
+  }
+  if (kind === 'flag') {
+    const cx = Math.floor(n / 2), cy = Math.floor(n / 2);
+    put(cx, cy, 'A', null);
+    put(cx + 1, cy, 'G', 0);
+  }
+  for (let y = 0; y < n; y++) {
+    lines.push(cornerRow);
+    if (y < n) lines.push(cells[y].join(''));
+  }
+  return { name: `random-${kind}-${n}`, lines };
+}
+
 // FogOfWar.java: two corner grids; tile visibility is the OR of four corners.
 class FogOfWar {
   constructor(width, height) {
@@ -86,6 +168,8 @@ class World {
     this.players = p.nations.map((n) => ({
       id: n.id, nation: n.nation, team: n.team,
       resources: n.money, income: n.income,
+      baseResources: n.money, baseIncome: n.income,
+      controller: null, aiDifficulty: null,
       alive: true, fog: n.fog, explore: n.explore, delay: n.delay,
       fogOfWar: new FogOfWar(p.width, p.height),
       stats: {
@@ -127,6 +211,143 @@ class World {
       pl.fogOfWar.setAllVisible(!pl.fog);
       this.updateFogOfWar(pl);
     }
+  }
+
+  // World.setupDefaultPlayers(Difficulty): mission maps keep their own teams,
+  // generals, resources, income, fog and time limit, so only the difficulty
+  // block of setupPlayers has to be reproduced here.
+  applyDifficulty(value, humanId = 0) {
+    const difficulty = normalizeDifficulty(value);
+    this.difficulty = difficulty;
+    for (const pl of this.players) {
+      pl.controller = pl.id === humanId ? 'Human' : null;
+      pl.aiDifficulty = null;
+    }
+    for (const pl of this.players) {
+      if (pl.controller === 'Human') continue;
+      const alliedWithHuman = pl.team != null && this.players.some(h =>
+        h.controller === 'Human' && h.team === pl.team);
+      const aiDifficulty = alliedWithHuman ? OPPOSITE_DIFFICULTY[difficulty] : difficulty;
+      pl.aiDifficulty = aiDifficulty;
+      pl.controller = 'Ai' + aiDifficulty;
+    }
+    for (const pl of this.players) {
+      const baseR = pl.baseResources === undefined ? pl.resources : pl.baseResources;
+      const baseI = pl.baseIncome === undefined ? pl.income : pl.baseIncome;
+      let factor = 1;
+      if (pl.controller === 'Human') {
+        if (difficulty === 'Casual') factor = 2;
+      } else {
+        factor = AI_RESOURCE_FACTOR[pl.aiDifficulty] || 1;
+      }
+      pl.resources = Math.round(baseR * factor);
+      pl.income = Math.round(baseI * factor);
+    }
+    return this;
+  }
+
+  // SkirmishSetupScreen -> World.setupPlayers(...). Every option is optional:
+  // null/undefined means "Default", i.e. keep the value declared by the map.
+  applySkirmishSetup(options, humanId = 0) {
+    const o = options || {};
+    this.setupOptions = { ...o };
+
+    // activateHumanPlayer(faction): keep player 0 as the human HUD target and
+    // swap nations when the chosen faction belongs to another slot.
+    if (o.nation) {
+      const human = this.player(humanId);
+      const other = this.players.find(p => p.nation === o.nation);
+      if (human && other && other !== human) {
+        const tmp = human.nation;
+        human.nation = other.nation;
+        other.nation = tmp;
+      } else if (human) {
+        human.nation = o.nation;
+      }
+    }
+
+    // setupPlayers(false, n, ...): remove players from the end of the list.
+    const wanted = Number(o.players);
+    if (Number.isFinite(wanted) && wanted >= 2 && wanted < this.players.length) {
+      const removed = this.players.slice(wanted).map(p => p.id);
+      for (const id of removed) {
+        const keep = [];
+        for (const u of this.units) {
+          if (u.owner !== id) { keep.push(u); continue; }
+          if (UNIT_TYPES[u.typeId].speed === 0) {
+            u.owner = -1;
+            u.health = 0;
+            u.subUnits = [];
+            keep.push(u);
+          }
+        }
+        this.units = keep;
+      }
+      this.players = this.players.slice(0, wanted);
+      this._pathfinderDirty = true;
+    }
+
+    // Teams: default keeps the map teams, None clears them, 2/4 cycle A..D.
+    if (o.teams !== null && o.teams !== undefined) {
+      const count = Number(o.teams) || 0;
+      this.players.forEach((pl, i) => {
+        pl.team = count === 0 ? null : 'TEAM_' + String.fromCharCode(65 + (i % count));
+      });
+    }
+
+    // View presets map directly to setupPlayers' four exploration/fog flags.
+    const VIEWS = [
+      null, { explore: true, fog: true }, { explore: true, fog: false },
+      { explore: false, fog: true }, { explore: false, fog: false },
+    ];
+    const view = VIEWS[o.view === undefined ? 0 : o.view];
+    if (view) {
+      for (const pl of this.players) { pl.explore = view.explore; pl.fog = view.fog; }
+    }
+
+    // Commando/general: 0 keeps the map setup, 1 adds one to every base,
+    // 2 removes all generals.
+    if (o.commando === 1) {
+      for (const pl of this.players) {
+        if (this.units.some(u => u.owner === pl.id && u.typeId === ID.GENERAL)) continue;
+        const base = this.units.find(u => u.owner === pl.id && u.typeId === ID.BASE_STATION);
+        if (!base) continue;
+        const spot = this.findFreeLandNear(base.x, base.y, pl.id);
+        if (spot) this.spawn(ID.GENERAL, spot[0], spot[1], pl.id, 0);
+      }
+    } else if (o.commando === 2) {
+      const generals = new Set(this.units.filter(u => u.typeId === ID.GENERAL).map(u => u.id));
+      if (generals.size) {
+        this.units = this.units.filter(u => !generals.has(u.id));
+        this._pathfinderDirty = true;
+      }
+    }
+
+    // Difficulty must run before the money/income overrides so an explicit
+    // economy option wins over the difficulty multipliers.
+    this.applyDifficulty(o.difficulty === undefined ? 'Normal' : o.difficulty, humanId);
+    if (o.money !== null && o.money !== undefined) {
+      for (const pl of this.players) pl.resources = Math.max(0, Math.floor(Number(o.money) || 0));
+    }
+    if (o.income !== null && o.income !== undefined) {
+      for (const pl of this.players) pl.income = Math.max(0, Math.floor(Number(o.income) || 0));
+    }
+
+    // Time limit: Default keeps the map value; None is 0 for normal modes but
+    // leaves Survival's 1800-second default intact, as in World.setupPlayers().
+    if (o.timeLimit !== null && o.timeLimit !== undefined) {
+      const limit = Math.max(0, Number(o.timeLimit) || 0);
+      if (this.mode && this.mode.type === 'captureFlag') this.mode.holdSeconds = limit;
+      else if (this.mode && this.mode.type === 'survival') { if (limit > 0) this.mode.timeLimit = limit; }
+      else if (this.mode) this.mode.timeLimit = limit;
+    }
+
+    for (const pl of this.players) {
+      pl.fogOfWar.setAllExplored(!pl.explore);
+      pl.fogOfWar.setAllVisible(!pl.fog);
+      this.updateFogOfWar(pl);
+    }
+    return this;
   }
 
   on(evt, fn) { if (this.listeners[evt]) this.listeners[evt].push(fn); }
@@ -617,8 +838,19 @@ class World {
       const ot = UNIT_TYPES[o.typeId];
       const d2 = (o.x - u.x) ** 2 + (o.y - u.y) ** 2;
       if (d2 >= bd) continue;
-      if ((ot.capturable && t.canCapture && o.owner !== u.owner)
-        || Commander.canEmbark(o, u)) {
+      const capturableHere = ot.capturable && t.canCapture && o.owner !== u.owner;
+      // Only an explicit unit order may put a unit back inside an immobile
+      // building (transport, carrier, aircraft returning to its airfield).
+      // A plain ground move that finishes near a producer must not re-dock:
+      // that cancels the order, re-occupies the build-panel slot and makes
+      // every repeat order to the same spot loop back into the base.
+      const explicitHost = u.guardUnitId === o.id || !!(u.rally && u.rally.unitId === o.id);
+      // An automatic rally order is a ground destination chosen by the player;
+      // boarding a transport that happens to sit near the route would strand
+      // the unit and leave the rally marker unattended.
+      const embarkableHere = !autoRally && Commander.canEmbark(o, u)
+        && (ot.speed > 0 || explicitHost);
+      if (capturableHere || embarkableHere) {
         target = o; bd = d2;
       }
     }
@@ -915,10 +1147,14 @@ class World {
   // ---- commands ----
   applyCommand(frame) { return Commander.applyCommand(this, frame); }
 
-  hasPathToPosition(unit, x, y) {
+  // `start` is an optional tile coordinate pair [tx, ty] used for docked units
+  // whose inherited host tile has no render position for their domain.
+  hasPathToPosition(unit, x, y, start) {
     const domain = UNIT_TYPES[unit.typeId].domain;
+    const fx = start ? start[0] : unit.x;
+    const fy = start ? start[1] : unit.y;
     return this.pathfinder.findNeighbor(
-      domain, Math.floor(unit.x), Math.floor(unit.y), Math.floor(x), Math.floor(y)
+      domain, Math.floor(fx), Math.floor(fy), Math.floor(x), Math.floor(y)
     ).valid;
   }
 
@@ -932,10 +1168,36 @@ class World {
     const domain = UNIT_TYPES[unit.typeId].domain;
     const clamp = (px, py) => this.grid.isCoastTile(Math.floor(px), Math.floor(py))
       ? this.grid.clampPositionToDomain(domain, px, py) : [px, py];
-    if (this.grid.inBoundsTile(Math.floor(x), Math.floor(y)) && this.hasPathToPosition(unit, x, y)) {
-      return clamp(x, y);
+    const targetInBounds = this.grid.inBoundsTile(Math.floor(x), Math.floor(y));
+    if (targetInBounds && this.hasPathToPosition(unit, x, y)) return clamp(x, y);
+
+    // A docked unit inherits its host's tile. When that tile has no usable
+    // render position for the unit's domain (e.g. ground troops inside a
+    // Chinook hovering over water), even a path to its own tile fails and the
+    // move order would be rejected. Only in that case path from the nearest
+    // passable neighbour of the host; emergeFromHost() places the unit there
+    // on the next sim step. A unit docked in a building keeps the host's
+    // approach tile via renderPositions and must keep the original fallback.
+    let start = null;
+    const selfPathOk = this.grid.inBoundsTile(Math.floor(unit.x), Math.floor(unit.y))
+      && this.hasPathToPosition(unit, unit.x, unit.y);
+    if (unit.hostedIn !== null && !selfPathOk) {
+      const host = this.unitById(unit.hostedIn);
+      if (host) {
+        const hx = Math.floor(host.x), hy = Math.floor(host.y);
+        let bestD = Infinity;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = hx + dx, ny = hy + dy;
+          if (!this.grid.inBoundsTile(nx, ny) || !this.grid.canDomainEnter(domain, nx, ny)) continue;
+          const d = (nx - x) ** 2 + (ny - y) ** 2;
+          if (d < bestD) { bestD = d; start = [nx, ny]; }
+        }
+      }
     }
-    const sx = unit.x, sy = unit.y;
+    if (start && targetInBounds && this.hasPathToPosition(unit, x, y, start)) return clamp(x, y);
+
+    const sx = start ? start[0] + 0.5 : unit.x;
+    const sy = start ? start[1] + 0.5 : unit.y;
     const vx = x - sx, vy = y - sy;
     const dist = Math.hypot(vx, vy);
     if (dist === 0) return [sx, sy];
@@ -944,7 +1206,7 @@ class World {
       const px = sx + d * vx / dist, py = sy + d * vy / dist;
       if (!this.grid.inBoundsTile(Math.floor(px), Math.floor(py))) continue;
       if (!this.grid.canDomainEnter(domain, Math.floor(px), Math.floor(py))) continue;
-      if (!this.hasPathToPosition(unit, px, py)) continue;
+      if (!this.hasPathToPosition(unit, px, py, start)) continue;
       const diff = Math.abs(d - dist);
       if (diff < bestDiff) { bestDiff = diff; bestX = px; bestY = py; }
     }
@@ -1090,4 +1352,7 @@ const TerrainNeighbors = [
   [-1, 1], [0, 1], [1, 1],
 ];
 
-module.exports = { World, DT, TICK_RATE, TerrainNeighbors };
+module.exports = {
+  World, DT, TICK_RATE, TerrainNeighbors, DIFFICULTY_LEVELS, normalizeDifficulty,
+  RANDOM_MAP_SIZES, RANDOM_SCENARIOS, RANDOM_NATIONS, createRandomMap,
+};

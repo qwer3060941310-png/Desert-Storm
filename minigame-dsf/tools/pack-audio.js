@@ -18,15 +18,18 @@ const srcRoot = srcArg >= 0 ? process.argv[srcArg + 1] : path.join(root, '..', '
 const dest = path.join(root, 'audio');
 
 // Music budget: WeChat allows 30MB for the whole game and the UI subpackage
-// already uses ~13.3MB, so the audio subpackage may hold ~11MB. The full
+// already uses ~13.3MB, so the audio subpackage may hold ~13MB. The full
 // music bank is ~26MB, so only a handful of battle tracks travel with the
 // package; the rest stay reachable through a CDN base in the options screen.
+// music_inmenu.mp3 is the BaseMenuScreen theme played on every menu/lobby
+// screen (149s loop), so it ships alongside the intro jingle.
 const MUSIC_BUDGET = [
   'music_ingame_dark_lords.mp3',
   'music_ingame_vast_lands.mp3',
   'music_ingame_glory_hunters.mp3',
   'music_ingame_into_the_fray.mp3',
   'music_intro.mp3',
+  'music_inmenu.mp3',
   'music_success_song.mp3',
   'music_success_text.mp3',
   'music_failure_song.mp3',

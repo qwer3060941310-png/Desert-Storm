@@ -1,7 +1,7 @@
 // Main game orchestrator: UI state machine, fixed-timestep loop, input, AI, rendering.
 // Platform-agnostic: requires a canvas-like object with addEventListener or
 // lets the entry point call the pointer handlers directly (WeChat mini game).
-const { World, DT } = require('./world.js');
+const { World, DT, normalizeDifficulty } = require('./world.js');
 const { AIController } = require('./ai.js');
 const { Renderer } = require('./render.js');
 const { Assets, peekLoadErrors } = require('./sprites.js');
@@ -9,7 +9,7 @@ const { UNIT_TYPES, Domain } = require('./data.js');
 const { UI, MenuBackground } = require('./ui.js');
 const { createScreens } = require('./screens.js');
 const { MAPS } = require('./maps.js');
-const { CampaignProgress } = require('./progress.js');
+const { CampaignProgress, SkirmishProgress } = require('./progress.js');
 const { SaveStore, platformStorage } = require('./save.js');
 const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require('./content.js');
 const { TutorialHintBox } = require('./tutorial.js');
@@ -22,6 +22,10 @@ const msg = require('./i18n.js');
 
 const HUMAN_ID = 0;
 const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+// BaseMenuScreen subclasses keep a looping menu theme alive while navigating
+// between them. "splash" is the LogoScreen (short intro jingle) and "playing"
+// is the GameScreen (battle playlist), so neither belongs here.
+const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
 // The sound bank used to ship without any audio source, so every saved
@@ -92,6 +96,7 @@ class Game {
     });
     this.skirmishSetup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
     this.campaign = new CampaignProgress(store);
+    this.skirmish = new SkirmishProgress(store);
     this.saveStore = new SaveStore(store);
     this.session = null;
     this._sessionResolved = false;
@@ -303,11 +308,15 @@ class Game {
   uiPoint(x, y) { return this.ui.toLogical(x, y); }
 
   // SessionMode.loadWorld(): swap in the selected official map and rebind AI.
-  loadMap(name) {
+  loadMap(name, options) {
     const map = MAPS[name];
     if (!map) return false;
     this.mapName = name;
     this.world = new World(map);
+    if (options !== undefined && options !== null) {
+      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, HUMAN_ID);
+      else this.world.applySkirmishSetup(options, HUMAN_ID);
+    }
     this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
@@ -319,7 +328,12 @@ class Game {
 
   // SessionMode.startSession(): bind a session and write its start save.
   startSession(kind, mapName) {
-    if (!this.loadMap(mapName)) return false;
+    // CampaignGameMode.createMissionWorld(): WorldSerializer.load() followed by
+    // world.setupDefaultPlayers(campaign difficulty). Skirmish uses its setup
+    // value; the tutorial always runs at Normal.
+    const options = kind === 'campaign' ? this.campaign.getDifficulty()
+      : kind === 'skirmish' ? this.skirmishSetup : 'Normal';
+    if (!this.loadMap(mapName, options)) return false;
     this.session = kind;
     this._sessionResolved = false;
     this.sessionMessage = null;
@@ -329,6 +343,7 @@ class Game {
     this.renderer.sessionMessage = null;
     this.bindWorldEvents();
     this.saveStore.saveWorld(this.world, mapName, kind);
+    if (kind === 'skirmish') this.skirmish.recordStart();
     if (this.tutorial) {
       // Step 0 (welcome) is confirmed by [Next], then the mission briefing's
       // BriefingAcceptListener fires AcceptMission; InitComplete is emitted
@@ -412,13 +427,16 @@ class Game {
       return arg === undefined ? s : s.replace(/\{0\}/g, String(arg));
     };
     if (this.session === 'campaign') {
-      const stats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      // GameScreen adds the mission player's statistics to UserConfig's career
+      // totals before calling CampaignGameMode.getVictoryMessage().
+      const missionStats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      const stats = this.campaign.addMissionStats(missionStats);
       const points = won ? this.campaign.victory(stats) : (this.campaign.defeat(), 0);
       this.sessionMessage = won
-        ? (this.campaign.isComplete() ? text('CampaignStoreEndedTropicalStormfrontV01ETC', 'All missions completed! Points: {0}', points)
-          : text('CampaignSuccessETC', 'You have successfully completed the mission! Points awarded: {0}.', points))
+        ? text('CampaignSuccessETC', 'You have successfully completed the mission! Points awarded: {0}.', points)
         : text('CampaignFailureETC', 'You have failed the mission! Try again...');
     } else if (this.session === 'skirmish') {
+      if (won) this.skirmish.recordVictory();
       this.sessionMessage = won ? text('SkirmishSuccessETC', 'You have successfully completed the objective.')
         : text('SkirmishFailureETC', 'You have been defeated!');
     } else if (this.session === 'tutorial') {
@@ -472,9 +490,17 @@ class Game {
       this.renderer.targeted.clear();
       this.renderer.hovered.clear();
       // GameAudio.playMusic(): the mission runs with a shuffled battle track.
-      if (this.audio) this.audio.playMusic();
+      // The menu theme is paused first so the two never overlap.
+      if (this.audio) {
+        this.audio.pauseMenuMusic();
+        this.audio.playMusic();
+      }
       // GameScreen Loading -> Default: background map init is complete.
       this.notifyTutorial('InitComplete');
+    } else if (MENU_STATES.indexOf(next) >= 0 && this.audio) {
+      // BaseMenuScreen: its theme keeps playing while moving between menus,
+      // and resumes when a mission ends and returns to the lobby/menu.
+      this.audio.playMenuMusic();
     }
     if (next === 'load' && this.screens.load.refreshSlots) this.screens.load.refreshSlots();
     if (next === 'lobby' && this.screens.lobby.refresh) this.screens.lobby.refresh();
@@ -482,6 +508,8 @@ class Game {
     this.hud.confirm = null;
     this.hud.scoreOpen = false;
     this.state = next;
+    if (next === 'campaign') this.screens.campaign.enter();
+    if (next === 'skirmish') this.screens.skirmish.enter();
     for (const key of Object.keys(this.screens)) this.screens[key].resetButtons();
   }
 
@@ -999,6 +1027,9 @@ class Game {
         this.notifyTutorial('SelectGround');
         this.notifyTutorial('ClosePanel');
         if (boxed.length > 1) this.audio && this.audio.playSquadReady && this.audio.playSquadReady();
+        // A completed box selection is a one-shot action: restore drag-to-pan
+        // so the next drag never starts another rectangle by surprise.
+        this.setSetting('touchScroll', true);
         return;
       }
       // A tap (no rectangle) still flows through to the normal pick logic.

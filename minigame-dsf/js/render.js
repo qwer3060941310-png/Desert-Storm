@@ -295,9 +295,12 @@ class Renderer {
     this.drawTutorial(world);
   }
 
-  // GameScreen.render():2377-2401 - while dragging a selection rectangle the
-  // original paints a translucent fill framed by four 16x16 nine-patch edges.
-  // The GUI atlas has that frame at (304,1232)/(336,1232)/(352,1216).
+  // GameScreen.render():2377-2401 takes the selection box from
+  // texture_units.png: (336,1232) is a thin white vertical line and
+  // (352,1216) a thin white horizontal line. The original also stretches a
+  // 10% white fill frame (304,1232) over the middle; skip it so the box only
+  // shows its edges and the map stays fully visible underneath. The same
+  // coordinates in texture_gui.png are opaque grey - never use that atlas here.
   drawSelectionBox() {
     const g = this.game;
     if (!g || !g.boxSelecting || !g.boxStart || !g.boxEnd) return;
@@ -307,17 +310,15 @@ class Renderer {
     const y0 = Math.min(g.boxStart[1], g.boxEnd[1]);
     const y1 = Math.max(g.boxStart[1], g.boxEnd[1]);
     const w = x1 - x0, h = y1 - y0;
-    const gui = this.hud ? this.hud.ui.gui : (this.assets && this.assets.images['texture_gui.png']);
-    if (gui) {
-      ctx.drawImage(gui, 304, 1232, 16, 16, x0, y0, w, h);
-      ctx.drawImage(gui, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
-      ctx.drawImage(gui, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
-      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
-      ctx.drawImage(gui, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
+    const atlas = this.assets && this.assets.images['texture_units.png'];
+    if (atlas) {
+      ctx.drawImage(atlas, 336, 1232, 16, 16, x0 - 8, y0, 16, h);
+      ctx.drawImage(atlas, 336, 1232, 16, 16, x0 + w - 8, y0, 16, h);
+      ctx.drawImage(atlas, 352, 1216, 16, 16, x0, y0 - 8, w, 16);
+      ctx.drawImage(atlas, 352, 1216, 16, 16, x0, y0 + h - 8, w, 16);
     } else {
-      ctx.fillStyle = 'rgba(120,220,140,0.15)';
-      ctx.fillRect(x0, y0, w, h);
-      ctx.strokeStyle = '#8ef0a0';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
       ctx.strokeRect(x0, y0, w, h);
     }
   }
@@ -771,23 +772,33 @@ class Renderer {
         ctx.fillText(String(u.groupId), bx + 4 * z, by + 13 * z);
       }
     }
-    // The "battery" grid beside the flag is the docked/queued unit count:
-    // grey cells at 1280, the yellow active-count overlay at 1264. Buildings
-    // queue units in subUnits exactly like carriers do, so show it for them too
-    // (the reference game shows it on a producing base).
-    if (t.canCarry || (t.speed === 0 && (u.subUnits || []).length > 0)) {
-      const count = Math.min(9, (u.subUnits || []).length);
-      put(16 * count, 1280, 16, 32, n - 23 * z, i13 - 19 * z);
-      const active = (u.subUnits || []).filter(id => {
-        const su = world.unitById(id);
-        if (!su || su.health <= 0) return false;
-        // A building counts its queue down to zero; once a unit is finished
-        // (count == 0) its cell stops being yellow and shows the white cell of
-        // the 1280 row underneath. Carriers keep counting every loaded unit.
-        return t.canCarry || su.count > 0;
-      }).length;
-      if (active > 0) put(176 + 16 * Math.min(9, active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
+    // GameScreen.java:2903-2910 draws the "battery" grid beside the flag for
+    // every unitType.canCarry() -- i.e. capacity > 0 -- which covers mobile
+    // transports (Chinook, Transport, Hovercraft, Carrier) as well as the
+    // producing buildings. Grey cells at 1280 = loaded/queued count, yellow
+    // overlay at 1264 = active count.
+    const badge = this.cargoBadge(world, u, t);
+    if (badge) {
+      put(16 * Math.min(9, badge.count), 1280, 16, 32, n - 23 * z, i13 - 19 * z);
+      if (badge.active > 0) put(176 + 16 * Math.min(9, badge.active), 1264, 16, 32, n - 23 * z, i13 - 19 * z);
     }
+  }
+
+  // UnitType.canCarry() == capacity > 0, and UnitList.getActiveCount() counts
+  // sub-units that are still building (count > 0) or not yet deployed. Kept as
+  // a pure helper so the head badge can be regression-tested without a canvas.
+  cargoBadge(world, u, t) {
+    if (!t || !(t.capacity > 0)) return null;
+    const subs = u.subUnits || [];
+    const active = subs.filter((id) => {
+      const su = world.unitById(id);
+      if (!su || su.health <= 0) return false;
+      const st = UNIT_TYPES[su.typeId];
+      const deployed = su.hostedIn === null
+        || (su.health >= HEALTH_SCALE && (st.flyHeight === 0 || su.progress >= st.flyHeight));
+      return su.count > 0 || !deployed;
+    }).length;
+    return { count: subs.length, active };
   }
 
   // GameScreen.drawUnitSelectionAndOrders():2607-2619 - the selection ring is

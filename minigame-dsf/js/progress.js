@@ -4,7 +4,18 @@ const { MISSIONS, DIFFICULTIES, CAMPAIGN_STORY, CAMPAIGN_COMPLETE_TEXT } = requi
 
 const PROGRESS_KEY = 'campaign.data';
 const SAVE_KEY = 'campaign.world';
+// UserConfig.getStatistics() lives outside campaign.data in the retail build:
+// campaign reset clears progress but never erases the career statistics.
+const STATS_KEY = 'campaign.statistics';
 const FORMAT_VERSION = 2;
+
+function emptyStats() {
+  return {
+    destroyedUnits: 0, lostUnits: 0,
+    damageInflicted: 0, damageReceived: 0,
+    basesCaptured: 0, basesLost: 0,
+  };
+}
 
 function unitsRating(st) {
   if (!st || st.lostUnits === 0) return 3;
@@ -44,6 +55,7 @@ class CampaignProgress {
   constructor(storage) {
     this.storage = storage || platformStorage();
     this.load();
+    this.statistics = this.loadCareerStats();
   }
 
   defaults() {
@@ -85,6 +97,38 @@ class CampaignProgress {
     const p = { version: FORMAT_VERSION };
     for (const k of Object.keys(this.defaults())) p[k] = this[k];
     try { this.storage.setItem(PROGRESS_KEY, JSON.stringify(p)); } catch (e) { /* quota */ }
+  }
+
+  // UserConfig.getStatistics(): career totals accumulated by GameScreen after
+  // every mission, whether it was won or lost.
+  loadCareerStats() {
+    const d = emptyStats();
+    try {
+      const raw = this.storage.getItem(STATS_KEY);
+      const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (s && typeof s === 'object') {
+        for (const k of Object.keys(d)) d[k] = clampInt(s[k], 0, 1e9, 0);
+      }
+    } catch (e) {
+      // A corrupt statistics blob is replaced by an empty career.
+    }
+    return d;
+  }
+
+  saveCareerStats(stats) {
+    this.statistics = stats;
+    try { this.storage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) { /* quota */ }
+  }
+
+  getCareerStats() { return { ...this.statistics }; }
+
+  addMissionStats(stats) {
+    const out = { ...this.statistics };
+    for (const k of Object.keys(out)) {
+      out[k] = clampInt(out[k] + (Number(stats && stats[k]) || 0), 0, 1e9, out[k]);
+    }
+    this.saveCareerStats(out);
+    return { ...out };
   }
 
   hasSavedWorld() { return this.storage.getItem(SAVE_KEY) !== null; }
@@ -167,4 +211,43 @@ function clampInt(v, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, Math.floor(n)));
 }
 
-module.exports = { CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage, PROGRESS_KEY, SAVE_KEY };
+// SkirmishGameMode's separate counter file: version, gamesPlayed, wins.
+const SKIRMISH_KEY = 'skirmish.counters';
+class SkirmishProgress {
+  constructor(storage) {
+    this.storage = storage || platformStorage();
+    this.load();
+  }
+
+  load() {
+    this.gamesPlayed = 0;
+    this.wins = 0;
+    try {
+      const raw = this.storage.getItem(SKIRMISH_KEY);
+      const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (p && typeof p === 'object') {
+        this.gamesPlayed = clampInt(p.gamesPlayed, 0, 1e9, 0);
+        this.wins = clampInt(p.wins, 0, 1e9, 0);
+      }
+    } catch (e) {
+      // Corrupt counters fall back to zero, like the Java DataReader catch.
+    }
+    return this;
+  }
+
+  save() {
+    try {
+      this.storage.setItem(SKIRMISH_KEY, JSON.stringify({ version: 1, gamesPlayed: this.gamesPlayed, wins: this.wins }));
+    } catch (e) { /* quota */ }
+  }
+
+  getGamesPlayed() { return this.gamesPlayed; }
+  getWins() { return this.wins; }
+  recordStart() { this.gamesPlayed++; this.save(); }
+  recordVictory() { this.wins++; this.save(); }
+}
+
+module.exports = {
+  CampaignProgress, unitsRating, damageRating, basesRating, memoryStorage,
+  PROGRESS_KEY, SAVE_KEY, STATS_KEY, SKIRMISH_KEY, emptyStats, SkirmishProgress,
+};

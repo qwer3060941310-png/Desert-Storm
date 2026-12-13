@@ -4,7 +4,12 @@
 const { UIButton } = require('./ui.js');
 const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
 const msg = require('./i18n.js');
-const { MISSIONS, CAMPAIGN_STORY, DIFFICULTIES, SKIRMISH_MAPS } = require('./content.js');
+const { MISSIONS, CAMPAIGN_STORY, CAMPAIGN_COMPLETE_TEXT, DIFFICULTIES, SKIRMISH_MAPS, CAMPAIGN_MAPS } = require('./content.js');
+const { MAPS } = require('./maps.js');
+const { parseWorld } = require('./parser.js');
+const {
+  RANDOM_MAP_SIZES, RANDOM_SCENARIOS, RANDOM_NATIONS, createRandomMap,
+} = require('./world.js');
 
 function tr(key, fallback) {
   return msg[key] || fallback || key;
@@ -16,6 +21,23 @@ const QUALITY_LABELS = { auto: '自动', high: '高清', balanced: '均衡', smo
 function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
 }
+
+function localizedMapName(name) {
+  let text = parseWorld(MAPS[name]).name || name;
+  text = text.replace('Map-', '');
+  text = text.replace('Supremacy', tr('Supremacy', '权力之争'));
+  text = text.replace('Flag Battle', tr('FlagBattle', '夺旗战'));
+  return text;
+}
+const SKIRMISH_MAP_OPTIONS = [
+  ...SKIRMISH_MAPS.map(name => ({ kind: 'file', name, label: localizedMapName(name) })),
+  ...RANDOM_SCENARIOS.flatMap((scenario) => RANDOM_MAP_SIZES.map((size) => {
+    const kind = scenario === 'flag' ? tr('FlagBattle', '夺旗战')
+      : scenario === 'defense' ? tr('Survival', '防守') : tr('Supremacy', '权力之争');
+    return { kind: 'random', scenario, size, label: `随机 ${kind} ${size}x${size}` };
+  })),
+  ...CAMPAIGN_MAPS.map(name => ({ kind: 'file', name, label: localizedMapName(name) })),
+];
 
 function menuMetrics(w, h) {
   const i4 = w < 800 ? 0 : Math.floor((w - 800) / 16);
@@ -95,6 +117,10 @@ class ScreenBase {
       this.suppressClick = false;
       return null;
     }
+    // MenuActionListener/MenuDialogListener: every menu button click makes a
+    // sound, including actions that only change local UI state (e.g. hosting
+    // a room returns no state change at all).
+    if (clicked && this.game && this.game.audio) this.game.audio.playClick();
     return clicked ? this.onButton(clicked) : null;
   }
 
@@ -228,12 +254,15 @@ class MainMenuScreen extends ScreenBase {
     // One row per statistic: caption on the left, value(s) on the same line on
     // the right, divider below. Rows are kept bottom-up so the panel reads
     // top-down (high score first) like the original.
+    const career = (this.game && this.game.campaign && this.game.campaign.getCareerStats())
+      || { basesCaptured: 0, basesLost: 0, damageInflicted: 0, damageReceived: 0, destroyedUnits: 0, lostUnits: 0 };
+    const highScore = this.game && this.game.campaign ? this.game.campaign.getHighScore() : 0;
     const rows = [
-      [tr('BasesCapturedLost', '失守的基地数'), '0', '0', COLORS.green],
-      [tr('DamageInflicedSustained', '所遭受的损坏'), '0.0', '0.0', COLORS.green],
-      [tr('UnitsDestroyedLost', '损毁数量'), '0', '0', COLORS.green],
+      [tr('BasesCapturedLost', '失守的基地数'), String(career.basesCaptured), String(career.basesLost), COLORS.green],
+      [tr('DamageInflicedSustained', '所遭受的损坏'), String(career.damageInflicted), String(career.damageReceived), COLORS.green],
+      [tr('UnitsDestroyedLost', '损毁数量'), String(career.destroyedUnits), String(career.lostUnits), COLORS.green],
       [tr('HoursPlayed', '已玩时间（小时)'), null, '0', COLORS.white],
-      [tr('CampaignHighScore', '最高得分'), null, '0', COLORS.white],
+      [tr('CampaignHighScore', '最高得分'), null, String(highScore), COLORS.white],
     ];
     const rowGap = (this.stats.h - 110) / rows.length;
     const baseY = this.stats.y + 45;
@@ -412,7 +441,26 @@ class LobbyScreen extends ScreenBase {
 }
 
 class CampaignScreen extends ScreenBase {
-  constructor(ui, background, game) { super(ui, background, game); }
+  constructor(ui, background, game) {
+    super(ui, background, game);
+    const p = game && game.campaign;
+    this.step = p && p.isComplete() ? 3 : (p && p.isStarted() ? 2 : 0);
+    this.difficulty = p && p.isStarted() ? p.getDifficulty() : 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+  }
+
+  // BaseMenuScreen rebuilds the widget tree every time the campaign screen is
+  // entered, so progress made in a previous mission is reflected immediately.
+  enter() {
+    const p = this.game && this.game.campaign;
+    this.step = p && p.isComplete() ? 3 : (p && p.isStarted() ? 2 : 0);
+    this.difficulty = p && p.isStarted() ? p.getDifficulty() : 0;
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+    if (this.metrics) this.buildStepButtons();
+  }
 
   layout(w, h) {
     const m = menuMetrics(w, h);
@@ -439,10 +487,44 @@ class CampaignScreen extends ScreenBase {
       { x: this.panel.x + 25, y: scoreY, w: panelW, h: scoreH },
       { x: this.panel.x + 25 + panelW + 25, y: scoreY, w: panelW, h: scoreH },
     ];
-    this.step = 0;
-    this.difficulty = 0;
-    this.difficultyNames = ['Casual', 'Normal', 'Hard', 'Extreme'].map((k) => tr(k));
+    if (this.step === undefined || this.step === null) this.step = 0;
+    if (this.difficulty === undefined || this.difficulty === null) this.difficulty = 0;
+    this.difficultyNames = DIFFICULTIES.map((k) => tr(k));
     this.buildStepButtons();
+    this.buildDialogButtons();
+  }
+
+  showDialog(title, text, choices, onSelect) {
+    this.dialog = { title, text, choices, onSelect };
+    this.dragStartY = null;
+    this.dragMoved = false;
+    this.buildDialogButtons();
+  }
+
+  buildDialogButtons() {
+    if (!this.dialog || !this.ui) { this.dialogButtons = []; return; }
+    const ui = this.ui;
+    const dw = Math.min(620, ui.w - 50), dh = Math.min(270, ui.h - 50);
+    this.dialogBox = { x: (ui.w - dw) / 2, y: (ui.h - dh) / 2, w: dw, h: dh };
+    const bw = FRAMES.menuButton.w;
+    const gap = 18;
+    const total = this.dialog.choices.length * bw + (this.dialog.choices.length - 1) * gap;
+    const bx = this.dialogBox.x + (dw - total) / 2;
+    const by = this.dialogBox.y + 24;
+    this.dialogButtons = this.dialog.choices.map((label, i) =>
+      new UIButton(bx + i * (bw + gap), by, FRAMES.menuButton, label, { kind: 'dialog', choice: i }));
+  }
+
+  drawDialog() {
+    if (!this.dialog || !this.dialogBox) return;
+    const ui = this.ui, b = this.dialogBox;
+    ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    const lines = ui.wrap(this.dialog.text, b.w - 48);
+    lines.forEach((line, i) => {
+      ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
+    });
+    for (const button of this.dialogButtons) ui.drawButton(button);
   }
 
   buildStepButtons() {
@@ -476,6 +558,16 @@ class CampaignScreen extends ScreenBase {
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
       this.actionRow = { x: this.inner.x, y: this.storyY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Start', '开始'), { kind: 'start' }));
+      this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
+    } else if (this.step === 3) {
+      const progress = this.game && this.game.campaign;
+      const complete = progress ? progress.getCampaignCompleteText() : CAMPAIGN_COMPLETE_TEXT;
+      const completeLines = ui.wrap(complete, this.inner.w - LAYOUT.scrollBarW - 10);
+      this.completeText = complete;
+      this.completeY = innerTop - completeLines.length * ui.lineHeight();
+      const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
+      this.actionRow = { x: this.inner.x, y: this.completeY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Restart', '重新开始'), { kind: 'restartCampaign' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else {
       this.missions = [];
@@ -517,15 +609,16 @@ class CampaignScreen extends ScreenBase {
       else if (d.kind === 'diffPrev' || d.kind === 'diffNext' || d.kind === 'reset') {
         const base = d.kind === 'reset' ? this.resetY : this.difficultyY;
         b.y = base + (d.kind === 'reset' ? 4 : 0) + this.scrollOffset;
-      } else if (d.kind === 'create' || d.kind === 'start') {
+      } else if (d.kind === 'create' || d.kind === 'start' || d.kind === 'restartCampaign') {
         b.y = this.actionRow.y + 2 + this.scrollOffset;
       }
     }
   }
 
   allButtons() {
+    if (this.dialog) return this.dialogButtons;
     return viewportButtons(this.buttons, this.inner, {
-      mission: 1, diffPrev: 1, diffNext: 1, create: 1, start: 1, reset: 1,
+      mission: 1, diffPrev: 1, diffNext: 1, create: 1, start: 1, reset: 1, restartCampaign: 1,
     });
   }
 
@@ -535,6 +628,7 @@ class CampaignScreen extends ScreenBase {
   }
 
   pointerDown(x, y) {
+    if (this.dialog) return super.pointerDown(x, y);
     if (super.pointerDown(x, y)) return true;
     if (this.inList(x, y)) { this.dragStartY = y; this.dragMoved = false; return true; }
     return false;
@@ -617,6 +711,13 @@ class CampaignScreen extends ScreenBase {
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
+      } else if (this.step === 3) {
+        const completeH = ui.wrap(this.completeText, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeY - 5 + offsetY, this.inner.w, completeH + 10);
+        ui.text(this.completeText, this.inner.x + 5, this.completeY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
+        const actionY = this.actionRow.y + offsetY;
+        ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
+        ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else {
         for (const mission of this.missions) {
           const y = this.missionY - mission.index * 84 + this.scrollOffset;
@@ -643,42 +744,96 @@ class CampaignScreen extends ScreenBase {
       }
 
       for (const b of this.buttons) {
-        if (b.data.kind !== 'create' && b.data.kind !== 'start' && b.data.kind !== 'reset') continue;
+        if (b.data.kind !== 'create' && b.data.kind !== 'start' && b.data.kind !== 'reset'
+          && b.data.kind !== 'restartCampaign') continue;
         ui.drawButton(b);
       }
     });
+    this.drawDialog();
+  }
+
+  startMission(number) {
+    const game = this.game;
+    if (!game) return null;
+    const progress = game.campaign;
+    const mapName = progress ? progress.selectMission(number) : (MISSIONS[number - 1] || {}).map;
+    if (!mapName) return null;
+    if (game.startSession) return game.startSession('campaign', mapName) ? 'playing' : null;
+    if (game.loadMap) return game.loadMap(mapName) ? 'playing' : null;
+    return null;
+  }
+
+  resumeMission() {
+    return this.game && this.game.loadSavedWorld('campaign') ? 'playing' : null;
+  }
+
+  resetCampaign() {
+    if (this.game && this.game.campaign) this.game.campaign.resetCampaign();
+    // CampaignGameMode.resetCampaign() deletes the campaign world save too;
+    // the mini game keeps that slot under the session SaveStore key.
+    if (this.game && this.game.saveStore) this.game.saveStore.deleteSavedWorld('campaign');
+    this.step = 0; this.difficulty = 0; this.scrollOffset = 0;
+    this.buildStepButtons();
   }
 
   onButton(button) {
     const d = button.data;
+    if (d.kind === 'dialog') {
+      const action = this.dialog && this.dialog.onSelect ? this.dialog.onSelect(d.choice) : null;
+      this.dialog = null;
+      this.dialogButtons = [];
+      return action || null;
+    }
     if (d.kind === 'back') return 'menu';
     if (d.kind === 'create') {
-      if (this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
+      // CampaignScreen -2: first press only reveals the story confirmation.
       this.step = 1; this.scrollOffset = 0; this.buildStepButtons(); return null;
     }
-    if (d.kind === 'start') { this.step = 2; this.scrollOffset = 0; this.buildStepButtons(); return null; }
-    if (d.kind === 'diffPrev') {
-      this.difficulty = Math.max(0, this.difficulty - 1);
-      this.buildStepButtons();
-      return null;
+    if (d.kind === 'start') {
+      if (this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
+      this.step = 2; this.scrollOffset = 0; this.buildStepButtons(); return null;
     }
-    if (d.kind === 'diffNext') {
-      this.difficulty = Math.min(this.difficultyNames.length - 1, this.difficulty + 1);
+    if (d.kind === 'diffPrev' || d.kind === 'diffNext') {
+      const next = d.kind === 'diffPrev'
+        ? Math.max(0, this.difficulty - 1)
+        : Math.min(this.difficultyNames.length - 1, this.difficulty + 1);
+      if (next === this.difficulty) return null;
+      this.difficulty = next;
+      // The started campaign's difficulty list calls startCampaign immediately.
+      if (this.step === 2 && this.game && this.game.campaign) this.game.campaign.startCampaign(this.difficulty);
       this.buildStepButtons();
       return null;
     }
     if (d.kind === 'reset') {
-      if (this.game && this.game.campaign) this.game.campaign.resetCampaign();
-      this.step = 0; this.scrollOffset = 0; this.buildStepButtons(); return null;
+      this.showDialog(tr('CampaignReset', '重置战役'), tr('CampaignResetETC', '确定要重置战役并从头开始吗？'),
+        [tr('Reset', '重置'), tr('Cancel', '取消')], (choice) => {
+          if (choice !== 0) return null;
+          this.resetCampaign();
+          return null;
+        });
+      return null;
+    }
+    if (d.kind === 'restartCampaign') {
+      this.resetCampaign();
+      return null;
     }
     if (d.kind === 'mission') {
       this.selectedMission = d.row;
-      if (this.game && this.game.campaign) {
-        const mapName = this.game.campaign.selectMission(d.row + 1);
-        if (mapName && this.game.startSession) this.game.startSession('campaign', mapName);
-        else if (mapName && this.game.loadMap) this.game.loadMap(mapName);
+      const number = d.row + 1;
+      const progress = this.game && this.game.campaign;
+      const hasSave = !!(this.game && this.game.saveStore && this.game.saveStore.hasSavedWorld('campaign'));
+      if (!progress || !hasSave) return this.startMission(number);
+      if (progress.getSelectedMission() === number) {
+        this.showDialog(tr('ContinueGame', '继续游戏'), tr('ContinueGameETC', '要继续当前的游戏吗？'),
+          [tr('Continue', '继续'), tr('NewGame', '新游戏')], (choice) =>
+            choice === 0 ? this.resumeMission() : this.startMission(number));
+        return null;
       }
-      return 'playing';
+      this.showDialog(tr('ExistingGame', '当前的游戏'),
+        format('ExistingGameCampaignXETC', progress.getSelectedMission(), '任务 {0} 已有存档；继续新游戏会删除它。'),
+        [tr('Cancel', '取消'), tr('NewGame', '新游戏')], (choice) =>
+          choice === 1 ? this.startMission(number) : null);
+      return null;
     }
     return null;
   }
@@ -726,72 +881,288 @@ class PanelScreen extends ScreenBase {
 class SkirmishSetupScreen extends PanelScreen {
   constructor(ui, background, game) {
     super(ui, background, game, tr('Skirmish', '遭遇战'));
-    this.setup = { map: SKIRMISH_MAPS[0], players: 2, difficulty: DIFFICULTIES[0] };
+    this.setup = {
+      map: SKIRMISH_MAP_OPTIONS[0], nation: null, players: null, teams: null,
+      view: 0, commando: 0, money: null, income: null, timeLimit: null,
+      difficulty: DIFFICULTIES[1],
+    };
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+  }
+
+  // SkirmishGameMode counters and the "existing game" row are rebuilt on entry.
+  enter() {
+    this.scrollOffset = 0;
+    this.dialog = null;
+    this.dialogButtons = [];
+    if (this.metrics) this.layout(this.ui.w, this.ui.h);
+  }
+
+  hasSavedGame() {
+    return !!(this.game && this.game.saveStore && this.game.saveStore.hasSavedWorld('skirmish'));
+  }
+
+  duration(seconds) {
+    if (!Number.isFinite(seconds)) return '';
+    const total = Math.floor(seconds);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  layout(w, h) {
+    const m = menuMetrics(w, h);
+    const s = scrollRect(m, h, 70);
+    this.metrics = m;
+    this.panel = s.panel;
+    this.inner = s.inner;
+    this.back = new UIButton(m.leftX + 19, 30, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    this.buttons = [this.back];
+    this.buildRows();
+    this.buildDialogButtons();
   }
 
   buildRows() {
-    const top = this.inner.y + this.inner.h - 70;
-    const choices = [
-      { key: 'map', values: SKIRMISH_MAPS, label: '地图' },
-      { key: 'players', values: [2, 4, 6, 8], label: '玩家数' },
-      { key: 'difficulty', values: DIFFICULTIES, label: '难度' },
+    this.rows = [];
+    if (this.hasSavedGame() && !this.dialog) {
+      const y = this.inner.y + this.inner.h - 70;
+      this.existing = [
+        new UIButton(this.inner.x + 5, y, FRAMES.menuButton, tr('Continue', '继续'), { kind: 'continue' }),
+        new UIButton(this.inner.x + this.inner.w - FRAMES.menuButton.w - 5, y, FRAMES.menuButton, tr('Delete', '删除'), { kind: 'delete' }),
+      ];
+      this.buttons.push(...this.existing);
+      this.scrollMax = 0;
+      return;
+    }
+    this.existing = null;
+    const def = [
+      { key: 'map', label: tr('Map', '地图'), values: SKIRMISH_MAP_OPTIONS, display: v => v.label },
+      { key: 'nation', label: tr('NationX', '选择国家'), values: [null, ...RANDOM_NATIONS], display: v => v || tr('Default', '默认') },
+      { key: 'players', label: tr('PlayersX', '玩家'), values: [null, 2, 3, 4, 5, 6, 7, 8], display: v => v || tr('Default', '默认') },
+      { key: 'teams', label: tr('TeamsX', '队伍'), values: [null, 0, 2, 3, 4], display: v => v === null ? tr('Default', '默认') : (v === 0 ? tr('None', '无') : String(v)) },
+      { key: 'view', label: tr('ViewDefault', '视图'), values: [0, 1, 2, 3, 4], display: v => ['默认', '探索+迷雾', '仅探索', '仅迷雾', '无探索/迷雾'][v] },
+      { key: 'commando', label: tr('CommandoUnitX', '战斗单元'), values: [0, 1, 2], display: v => [tr('Default', '默认'), tr('Enabled', '有效'), tr('Disabled', '无效')][v] },
+      { key: 'money', label: tr('MoneyX', '余额'), values: [null, 0, 2500, 5000, 7500, 10000, 12500, 15000, 17500, 20000, 22500, 25000, 27500, 30000], display: v => v === null ? tr('Default', '默认') : String(v) },
+      { key: 'income', label: tr('IncomeX', '奖励'), values: [null, 0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500], display: v => v === null ? tr('Default', '默认') : `${v}/t` },
+      { key: 'timeLimit', label: tr('TimeLimitX', '时间限制'), values: [null, 0, 300, 600, 900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600], display: v => v === null ? tr('Default', '默认') : (v === 0 ? tr('None', '无') : this.duration(v)) },
+      { key: 'difficulty', label: tr('DifficultyX', '难度'), values: DIFFICULTIES, display: v => tr(v) },
     ];
-    this.rows = choices.map((def, i) => ({
-      ...def,
-      y: top - i * 58,
-      prev: new UIButton(this.inner.x + 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'prev', key: def.key }),
-      next: new UIButton(this.inner.x + this.inner.w - FRAMES.listBoxSelection.w - 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'next', key: def.key }),
+    const top = this.inner.y + this.inner.h - 70;
+    this.rows = def.map((row, i) => ({
+      ...row,
+      baseY: top - i * 58,
+      prev: new UIButton(this.inner.x + 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'prev', key: row.key }),
+      next: new UIButton(this.inner.x + this.inner.w - FRAMES.listBoxSelection.w - 5, top - i * 58, FRAMES.listBoxSelection, '', { kind: 'next', key: row.key }),
     }));
     for (const row of this.rows) this.buttons.push(row.prev, row.next);
-    this.start = new UIButton(
-      this.inner.x + (this.inner.w - FRAMES.menuButton.w) / 2,
-      this.inner.y + 18,
-      FRAMES.menuButton,
-      tr('Start', '开始'),
-      { kind: 'start' },
-    );
-    this.buttons.push(this.start);
+    const bw = FRAMES.menuButton.w;
+    const gap = 14;
+    const cx = this.inner.x + (this.inner.w - bw * 2 - gap) / 2;
+    this.actionY = top - this.rows.length * 58 - 18;
+    this.playButton = new UIButton(cx, this.actionY, FRAMES.menuButton, tr('Play', '开始'), { kind: 'start' });
+    this.randomButton = new UIButton(cx + bw + gap, this.actionY, FRAMES.menuButton, tr('Randomize', '随机选择'), { kind: 'randomize' });
+    this.buttons.push(this.playButton, this.randomButton);
+    this.scrollMax = Math.max(0, top - (this.actionY - 55) - this.inner.y);
     this.syncButtons();
   }
 
   syncButtons() {
     for (const row of this.rows) {
-      row.prev.y = row.y;
-      row.next.y = row.y;
+      row.prev.y = row.baseY + this.scrollOffset;
+      row.next.y = row.baseY + this.scrollOffset;
+    }
+    if (this.playButton) this.playButton.y = this.actionY + this.scrollOffset;
+    if (this.randomButton) this.randomButton.y = this.actionY + this.scrollOffset;
+  }
+
+  allButtons() {
+    if (this.dialog) return this.dialogButtons;
+    const inside = (b) => b.y + b.h > this.inner.y && b.y < this.inner.y + this.inner.h;
+    return this.buttons.filter(b => b === this.back || inside(b));
+  }
+
+  inList(x, y) {
+    const by = this.ui.h - y;
+    return x >= this.inner.x && x < this.inner.x + this.inner.w && by >= this.inner.y && by < this.inner.y + this.inner.h;
+  }
+
+  pointerDown(x, y) {
+    if (this.dialog) return super.pointerDown(x, y);
+    if (super.pointerDown(x, y)) return true;
+    if (this.inList(x, y)) { this.dragStartY = y; this.dragMoved = false; return true; }
+    return false;
+  }
+
+  pointerMove(x, y) {
+    const over = super.pointerMove(x, y);
+    if (this.dragStartY !== null) {
+      const dy = this.dragStartY - y;
+      if (Math.abs(dy) > 4) this.dragMoved = true;
+      if (this.dragMoved) {
+        this.scrollOffset = Math.max(0, Math.min(this.scrollMax, this.scrollOffset + dy));
+        this.dragStartY = y;
+        this.syncButtons();
+        return true;
+      }
+    }
+    return over;
+  }
+
+  pointerUp(x, y) {
+    if (this.dragStartY !== null && this.dragMoved) {
+      this.dragStartY = null;
+      this.dragMoved = false;
+      this.suppressClick = true;
+    } else {
+      this.dragStartY = null;
+      this.dragMoved = false;
+    }
+    return super.pointerUp(x, y);
+  }
+
+  showDialog(title, text, choices, onSelect) {
+    this.dialog = { title, text, choices, onSelect };
+    this.dragStartY = null;
+    this.dragMoved = false;
+    this.buildRows();
+    this.buildDialogButtons();
+  }
+
+  buildDialogButtons() {
+    if (!this.dialog) { this.dialogButtons = []; return; }
+    const ui = this.ui;
+    const dw = Math.min(560, ui.w - 50), dh = Math.min(240, ui.h - 50);
+    this.dialogBox = { x: (ui.w - dw) / 2, y: (ui.h - dh) / 2, w: dw, h: dh };
+    const bw = FRAMES.menuButton.w, gap = 18;
+    const total = this.dialog.choices.length * bw + (this.dialog.choices.length - 1) * gap;
+    const bx = this.dialogBox.x + (dw - total) / 2;
+    this.dialogButtons = this.dialog.choices.map((label, i) =>
+      new UIButton(bx + i * (bw + gap), this.dialogBox.y + 24, FRAMES.menuButton, label, { kind: 'dialogChoice', choice: i }));
+  }
+
+  drawDialog() {
+    if (!this.dialog || !this.dialogBox) return;
+    const ui = this.ui, b = this.dialogBox;
+    ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.wrap(this.dialog.text, b.w - 48).forEach((line, i) => {
+      ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
+    });
+    for (const button of this.dialogButtons) ui.drawButton(button);
+  }
+
+  drawCounters() {
+    const ui = this.ui;
+    const y = ui.h - 70;
+    const gap = 20;
+    const w = (this.panel.w - gap) / 2;
+    const panels = [
+      { x: this.panel.x, label: tr('GamesWon', '获胜次数'), value: this.game && this.game.skirmish ? this.game.skirmish.getWins() : 0 },
+      { x: this.panel.x + w + gap, label: tr('GamesPlayed', '已玩次数'), value: this.game && this.game.skirmish ? this.game.skirmish.getGamesPlayed() : 0 },
+    ];
+    for (const p of panels) {
+      ui.ninePatch(FRAMES.menuPanel, p.x, y, w, 58);
+      ui.text(p.label, p.x + 24, y + 18, { color: COLORS.caption });
+      ui.text(String(p.value), p.x, y + 6, { maxWidth: w - 24, align: 'right', color: COLORS.red });
     }
   }
 
-  drawRows() {
+  draw(deltaMs) {
     const ui = this.ui;
-    for (const row of this.rows) {
-      const idx = row.values.indexOf(this.setup[row.key]);
-      const value = row.values[idx < 0 ? 0 : idx];
-      ui.text(row.label + ': ' + value, row.prev.x + row.prev.w, row.y + 14, {
-        maxWidth: row.next.x - row.prev.x - row.prev.w,
-        align: 'center', color: COLORS.listText,
-      });
+    this.drawBackground(deltaMs);
+    ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
+    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
+    ui.drawButton(this.back);
+    this.drawCounters();
+    this.syncButtons();
+
+    ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h, () => {
+      if (this.existing) {
+        ui.text(tr('ExistingGameETC', '已有一场进行中的游戏，可继续或删除后新建。'),
+          this.inner.x + 12, this.inner.y + this.inner.h - 24,
+          { maxWidth: this.inner.w - 24, color: COLORS.white });
+        for (const b of this.existing) ui.drawButton(b);
+        return;
+      }
+      for (const row of this.rows) {
+        const y = row.baseY + this.scrollOffset;
+        if (y + FRAMES.listBoxSelection.h < this.inner.y || y > this.inner.y + this.inner.h) continue;
+        ui.drawButton(row.prev);
+        ui.drawButton(row.next);
+        const idx = row.values.indexOf(this.setup[row.key]);
+        const value = row.values[idx < 0 ? 0 : idx];
+        ui.text(row.label + ': ' + row.display(value), row.prev.x + row.prev.w, y + 14, {
+          maxWidth: row.next.x - row.prev.x - row.prev.w,
+          align: 'center', color: COLORS.listText,
+        });
+      }
+      if (this.playButton) {
+        ui.drawButton(this.playButton);
+        ui.drawButton(this.randomButton);
+      }
+    });
+    this.drawDialog();
+  }
+
+  startMission() {
+    const game = this.game;
+    if (!game) return null;
+    const option = this.setup.map;
+    let mapName = option.name;
+    if (option.kind === 'random') {
+      mapName = `random-${option.scenario}-${option.size}-${Date.now()}`;
+      MAPS[mapName] = createRandomMap(option.scenario, option.size, Date.now());
     }
+    const settings = {
+      map: mapName,
+      nation: this.setup.nation, players: this.setup.players, teams: this.setup.teams,
+      view: this.setup.view, commando: this.setup.commando,
+      money: this.setup.money, income: this.setup.income,
+      timeLimit: this.setup.timeLimit, difficulty: this.setup.difficulty,
+    };
+    game.skirmishSetup = settings;
+    if (game.startSession) return game.startSession('skirmish', mapName) ? 'playing' : null;
+    if (game.loadMap) return game.loadMap(mapName, settings) ? 'playing' : null;
+    return null;
   }
 
   onButton(button) {
     const d = button.data;
+    if (d.kind === 'dialogChoice') {
+      const action = this.dialog && this.dialog.onSelect ? this.dialog.onSelect(d.choice) : null;
+      this.dialog = null;
+      this.dialogButtons = [];
+      this.buildRows();
+      return action || null;
+    }
     if (d.kind === 'back') return 'menu';
-    if (d.kind === 'start') {
-      if (this.game) {
-        this.game.skirmishSetup = { ...this.setup };
-        if (this.game.startSession) this.game.startSession('skirmish', this.setup.map);
-        else if (this.game.loadMap) this.game.loadMap(this.setup.map);
+    if (d.kind === 'start') return this.startMission();
+    if (d.kind === 'randomize') {
+      for (const row of this.rows) {
+        // The retail Randomize button leaves time limit and difficulty alone.
+        if (row.key === 'timeLimit' || row.key === 'difficulty') continue;
+        this.setup[row.key] = row.values[Math.floor(Math.random() * row.values.length)];
       }
-      return 'playing';
+      return null;
+    }
+    if (d.kind === 'continue') {
+      return this.game && this.game.loadSavedWorld('skirmish') ? 'playing' : null;
+    }
+    if (d.kind === 'delete') {
+      this.showDialog(tr('DeleteGame', '删除游戏'), tr('DeleteGameETC', '确定要删除当前存档吗？'),
+        [tr('Delete', '删除'), tr('Cancel', '取消')], (choice) => {
+          if (choice !== 0) return null;
+          if (this.game && this.game.saveStore) this.game.saveStore.deleteSavedWorld('skirmish');
+          this.buildRows();
+          return null;
+        });
+      return null;
     }
     if (d.kind === 'prev' || d.kind === 'next') {
       const row = this.rows.find(r => r.key === d.key);
       if (!row) return null;
       let i = row.values.indexOf(this.setup[d.key]);
       if (i < 0) i = 0;
-      i = d.kind === 'next'
-        ? Math.min(row.values.length - 1, i + 1)
-        : Math.max(0, i - 1);
+      i = d.kind === 'next' ? Math.min(row.values.length - 1, i + 1) : Math.max(0, i - 1);
       this.setup[d.key] = row.values[i];
       return null;
     }
@@ -956,7 +1327,7 @@ class ManualScreen extends PanelScreen {
       '左键/轻点：选择单位或建筑',
       '右键/点地面：移动、攻击、占领',
       '拖动：平移地图；双指缩放',
-      '点编队栏左侧「框选」切换：拖动框选多个单位；再点恢复平移',
+      '点编队栏左侧「框选」：拖动框选多个单位，完成后自动恢复平移',
       '选中基地后可生产单位；资源随时间增长',
       '将官阵亡会导致其部队毁灭',
     ];

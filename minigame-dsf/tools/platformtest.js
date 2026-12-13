@@ -3,8 +3,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const {
-  GameAudio, MUSIC_FILES, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, SFX,
+  GameAudio, MUSIC_FILES, MENU_MUSIC, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, SFX,
 } = require('../js/audio.js');
+const { LobbyScreen } = require('../js/screens.js');
 const {
   Assets, SUBPKG_IMAGES, loadSubpackage, clearSubpackageCache, parseUnitCfg, progressFrame, timedFrame,
   resourcePathCandidates,
@@ -275,6 +276,30 @@ assert.ok(g5.audio.played.some(p => p.music), 'a battle track is played');
 g5.setState('menu');
 assert.strictEqual(g5.audio.musicPlaying, false, 'leaving the battle stops the music');
 
+// BaseMenuScreen: the menu/lobby theme loops across menu navigation and comes
+// back after a mission, while the battle playlist stays silent.
+assert.ok(g5.audio.played.some(p => p.file === MENU_MUSIC),
+  'returning to the menu starts the packaged menu theme');
+assert.strictEqual(g5.audio.menuMusicPlaying, true, 'the menu theme is active on the menu');
+g5.setState('lobby');
+assert.strictEqual(g5.audio.menuMusicPlaying, true, 'menu navigation keeps the theme active');
+
+// MenuActionListener: even a lobby action that returns no state change
+// (hosting a room) must still make the click cue.
+let lobbyClicks = 0;
+const lobby = new LobbyScreen({ h: 720 }, null, {
+  audio: { playClick() { lobbyClicks++; } },
+});
+lobby.buttons = [{
+  down() { return true; }, move() { return false; },
+  up() { return true; }, data: { kind: 'host' },
+}];
+assert.strictEqual(lobby.pointerUp(10, 10), null, 'hosting a room changes no screen state');
+assert.strictEqual(lobbyClicks, 1, 'a lobby button tap makes the click cue');
+lobby.buttons[0].data.kind = 'back';
+assert.strictEqual(lobby.pointerUp(10, 10), 'menu');
+assert.strictEqual(lobbyClicks, 2, 'the back button makes the click cue too');
+
 // OptionsScreen: every UserConfig equivalent row, no demo behaviour.
 const opts = g2.screens.options;
 const keys = opts.rows.map(r => r.key);
@@ -426,10 +451,12 @@ const mainSize = files.filter(f => !f.rel.startsWith('subpkg/') && !f.rel.starts
 const subSize = files.filter(f => f.rel.startsWith('subpkg/')).reduce((n, f) => n + f.size, 0);
 const audioSize = files.filter(f => f.rel.startsWith('audio/')).reduce((n, f) => n + f.size, 0);
 assert.ok(mainSize < 4 * 1024 * 1024, `main package ${mainSize} must be < 4MB`);
-// WeChat allows 4MB for the main package and 30MB for the whole game; keep
-// some room below the hard limit for the next asset drop.
-assert.ok(mainSize + subSize + audioSize < 28 * 1024 * 1024,
-  `total ${mainSize + subSize + audioSize} must be < 28MB`);
+// WeChat allows 4MB for the main package and 30MB for the whole game. The
+// original BaseMenuScreen theme (music_inmenu.mp3, 149s) ships so the lobby
+// and every menu have background music; that uses most of the remaining
+// headroom, so the guard sits just below the hard 30MB limit.
+assert.ok(mainSize + subSize + audioSize < 29.8 * 1024 * 1024,
+  `total ${mainSize + subSize + audioSize} must be < 29.8MB`);
 assert.ok(audioSize > 1024 * 1024, 'the sound bank must really be packaged');
 // Every clip the manifest declares has to exist inside the subpackage.
 for (const f of AUDIO_FILES) {
@@ -508,7 +535,13 @@ async function wxBoot() {
     getMenuButtonBoundingClientRect: () => ({ left: 1180, right: 1270, top: 8, bottom: 40 }),
     createInnerAudioContext: () => {
       audioContexts++;
-      const ctx = { src: '', volume: 1, play() {}, stop() {}, pause() {}, destroy() {} };
+      const ctx = {
+        src: '', volume: 1, loop: false, paused: true,
+        play() { this.paused = false; },
+        stop() { this.paused = true; },
+        pause() { this.paused = true; },
+        destroy() {},
+      };
       audioSrcs.push(ctx);
       return ctx;
     },
@@ -549,7 +582,14 @@ async function wxBoot() {
     assert.strictEqual(g.loadingOverlay, null, 'the artwork is gone after the fade');
     for (const k of ['start', 'move', 'end', 'cancel']) assert.strictEqual(typeof touches[k], 'function');
     g.setState('menu');
+    // BaseMenuScreen: the lobby/menu opens one looping theme from the bank.
+    assert.strictEqual(audioContexts, 1, 'the menu starts the menu theme');
+    assert.strictEqual(audioSrcs[0].src, 'audio/music_inmenu.mp3',
+      'the menu theme comes from the packaged sound bank');
+    assert.strictEqual(audioSrcs[0].loop, true, 'the menu theme loops');
+    g.setState('lobby');
     g.setState('options');
+    assert.strictEqual(audioContexts, 1, 'menu navigation reuses one theme context');
     assert.strictEqual(g.screens.options.rows.length, 12);
     g.setSetting('musicVolume', 0.25);
     assert.ok(storeData['user.config'] && JSON.parse(storeData['user.config']).musicVolume === 0.25,
@@ -559,16 +599,17 @@ async function wxBoot() {
     g.audio.playClick();
     assert.strictEqual(g.settings.audioEnabled, true);
     assert.strictEqual(g.settings.audioBase, 'audio/');
-    assert.strictEqual(audioContexts, 1, 'a cue must open an audio context');
-    assert.strictEqual(audioSrcs[0].src, 'audio/audio_click.wav',
-      'the clip is addressed against the code package root');
-    assert.strictEqual(audioSrcs[0].obeyMuteSwitch, false,
+    assert.strictEqual(audioContexts, 2, 'a cue opens one audio context');
+    const clickCtx = audioSrcs.find(c => c.src === 'audio/audio_click.wav');
+    assert.ok(clickCtx, 'the clip is addressed against the code package root');
+    assert.strictEqual(clickCtx.obeyMuteSwitch, false,
       'the iOS mute switch must not silence the game');
     assert.ok(audioOptions.length === 1 && audioOptions[0].obeyMuteSwitch === false,
       'the global audio option must ignore the mute switch');
-    // Entering a battle must open a music context from the packaged bank.
+    // Entering a battle pauses the menu theme and opens a battle track.
     g.setState('playing');
-    const musicCtx = audioSrcs.find(c => /\.mp3$/.test(c.src));
+    assert.strictEqual(audioSrcs[0].paused, true, 'the menu theme pauses for battle');
+    const musicCtx = audioSrcs.find(c => c.src.indexOf('audio/music_ingame_') === 0);
     assert.ok(musicCtx, 'the battle music must open an audio context');
     assert.strictEqual(musicCtx.src.indexOf('audio/music_ingame_'), 0,
       'the battle track comes from the packaged sound bank: ' + musicCtx.src);

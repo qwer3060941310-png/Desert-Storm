@@ -60,7 +60,7 @@ class SaveStore {
       const raw = this.storage.getItem(keyFor(kind));
       if (raw == null) return null;
       const s = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      return s && s.version === VERSION && MAPS[s.mapName] ? s : null;
+      return s && s.version === VERSION && (MAPS[s.mapName] || s.mapModule) ? s : null;
     } catch (e) { return null; }
   }
 
@@ -69,13 +69,19 @@ class SaveStore {
     return {
       version: VERSION,
       mapName,
+      // Generated skirmish maps live only in memory; persist their text so a
+      // saved game can be resumed after the mini game is restarted.
+      mapModule: String(mapName).startsWith('random-') ? MAPS[mapName] : null,
       session: session || null,
       time: world.time, tick: world.tick, turn: world.turn,
       nextId: world.nextId,
+      difficulty: world.difficulty || null,
+      setupOptions: world.setupOptions || null,
       mode: { type: world.mode ? world.mode.type : null },
       players: world.players.map(p => ({
         id: p.id, nation: p.nation, team: p.team, resources: p.resources,
         income: p.income, alive: p.alive, fog: p.fog, explore: p.explore, delay: p.delay,
+        controller: p.controller || null, aiDifficulty: p.aiDifficulty || null,
         fogExplored: Array.from(p.fogOfWar.explored),
         fogVisible: Array.from(p.fogOfWar.visible),
         stats: { ...p.stats },
@@ -90,21 +96,24 @@ class SaveStore {
   }
 
   inflate(s) {
-    if (!s || s.version !== VERSION || !MAPS[s.mapName]) return null;
+    if (!s || s.version !== VERSION || (!MAPS[s.mapName] && !s.mapModule)) return null;
     return this.inflateUnchecked(s);
   }
 
   inflateUnchecked(s) {
+    if (!MAPS[s.mapName] && s.mapModule) MAPS[s.mapName] = s.mapModule;
     const world = new World(MAPS[s.mapName]);
     world.time = s.time || 0;
     world.tick = s.tick || 0;
     world.turn = s.turn || 0;
     world.nextId = s.nextId || world.nextId;
+    world.difficulty = s.difficulty || null;
+    world.setupOptions = s.setupOptions || null;
     world.units = (s.units || []).map(u => ({ ...u }));
     for (const ps of s.players || []) {
       const p = world.player(ps.id);
       if (!p) continue;
-      for (const k of ['nation', 'team', 'resources', 'income', 'alive', 'fog', 'explore', 'delay']) {
+      for (const k of ['nation', 'team', 'resources', 'income', 'alive', 'fog', 'explore', 'delay', 'controller', 'aiDifficulty']) {
         if (ps[k] !== undefined) p[k] = ps[k];
       }
       p.stats = { ...p.stats, ...(ps.stats || {}) };

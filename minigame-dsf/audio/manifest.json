@@ -35,6 +35,7 @@
     "music_ingame_glory_hunters.mp3",
     "music_ingame_into_the_fray.mp3",
     "music_intro.mp3",
+    "music_inmenu.mp3",
     "music_success_song.mp3",
     "music_success_text.mp3",
     "music_failure_song.mp3",
@@ -46,10 +47,11 @@
     "music_ingame_glory_hunters.mp3",
     "music_ingame_into_the_fray.mp3",
     "music_intro.mp3",
+    "music_inmenu.mp3",
     "music_success_song.mp3",
     "music_success_text.mp3",
     "music_failure_song.mp3",
     "music_failure_text.mp3"
   ],
-  "bytes": 10561641
+  "bytes": 13547540
 }

@@ -3,6 +3,8 @@ const assert = require('assert');
 const { World } = require('../js/world.js');
 const { ID, UNIT_TYPES, HEALTH_SCALE, Domain } = require('../js/data.js');
 const { COMMAND_IDS, encodeCommand, decodeCommand } = require('../js/commands.js');
+const Commander = require('../js/commander.js');
+const { canEmbark } = Commander;
 
 const NATIONS = ['USA', 'IRAQ', 'FRANCE', 'IRAN'];
 const OVERRIDES = { A0: 'BASE_STATION', G0: 'HUMVEE', F0: 'TRUCK', C0: 'AIRFIELD', M0: 'FIGHTER_PLANE' };
@@ -211,4 +213,74 @@ function freshUnit(w, typeId, owner, x, y) {
   assert.ok(squad.every(u => u.groupId === null));
 }
 
-console.log('COMMAND_OK 21 dispatch move formation target attack stop auto build cancel rally repair squad');
+// Chinook transport capacity: four ground units fit, a fifth is refused.
+{
+  const w = makeWorld();
+  const c = freshUnit(w, ID.CHINNOOK, 0, 2.5, 2.5);
+  assert.strictEqual(UNIT_TYPES[c.typeId].capacity, 4, 'Chinook must carry four units');
+  for (let i = 0; i < 5; i++) {
+    const u = freshUnit(w, ID.HUMVEE, 0, 1.5 + i * 0.2, 1.5);
+    assert.strictEqual(canEmbark(c, u), i < 4, `embark slot ${i}`);
+    if (i < 4) { u.hostedIn = c.id; u.x = c.x; u.y = c.y; c.subUnits.push(u.id); }
+  }
+  assert.strictEqual(c.subUnits.length, 4);
+}
+
+// A transported unit selected from the carrier slot must accept a map move
+// order even when its host tile has no ground render position (Chinook over
+// water), then undock and head toward the destination.
+{
+  const w = makeWorld();
+  const c = freshUnit(w, ID.CHINNOOK, 0, 2.5, 1.5);
+  const h = freshUnit(w, ID.HUMVEE, 0, 2.5, 1.5);
+  h.hostedIn = c.id;
+  h.health = HEALTH_SCALE;
+  c.subUnits.push(h.id);
+  w.pathfinder.renderPositions[w.pathfinder.idx(2, 1)] = null; // no ground render at host tile
+  assert.strictEqual(w.hasPathToPosition(h, 3.5, 3.5), false);
+  const initialDist = Math.hypot(h.x - 3.5, h.y - 3.5);
+  ok(w, { type: 'MoveToCommand', playerId: 0, unitId: h.id, targetX: 3.5, targetY: 3.5 });
+  assert.deepStrictEqual([h.guardX, h.guardY], [3.5, 3.5]);
+  for (let i = 0; i < 120; i++) w.step();
+  assert.strictEqual(h.hostedIn, null, 'transported unit must leave the Chinook');
+  assert.strictEqual(c.subUnits.length, 0);
+  assert.ok(Math.hypot(h.x - 3.5, h.y - 3.5) < initialDist - 0.5,
+    'transported unit must move toward the ordered destination');
+}
+
+// A finished unit deployed from a base and ordered to a nearby ground point
+// must stay out of the base. Arrival used to re-embark into ANY friendly host in
+// range, so a destination within ~2 tiles of the producer snapped the unit back
+// into its build slot and every repeat order to that spot looped for ever.
+{
+  const w = makeWorld();
+  const base = freshUnit(w, ID.BASE_STATION, 0, 1.5, 1.5);
+  const h = freshUnit(w, ID.HUMVEE, 0, base.x, base.y);
+  h.hostedIn = base.id;
+  h.count = 0;
+  base.subUnits.push(h.id);
+  ok(w, { type: 'MoveToCommand', playerId: 0, unitId: h.id, targetX: 2.6, targetY: 2.6 });
+  for (let i = 0; i < 90; i++) w.step();
+  const deployed = w.unitById(h.id);
+  assert.strictEqual(deployed.hostedIn, null,
+    'a ground move near the producer must not snap the unit back into the base');
+  assert.strictEqual(base.subUnits.includes(h.id), false,
+    'the build-panel slot must stay free after deployment');
+  assert.ok(Math.hypot(deployed.x - base.x, deployed.y - base.y) > 0.5,
+    'the deployed unit must remain on the map');
+}
+
+// Explicit unit orders may still dock into immobile hosts: aircraft returning
+// to their airfield rely on the return rally target to land again.
+{
+  const w = makeWorld();
+  const field = freshUnit(w, ID.AIRFIELD, 0, 1.5, 1.5);
+  const plane = freshUnit(w, ID.FIGHTER_PLANE, 0, 2.5, 2.5);
+  Commander.setRallyToUnit(plane, field);
+  Commander.guardUnit(plane, field);
+  for (let i = 0; i < 120; i++) w.step();
+  assert.strictEqual(plane.hostedIn, field.id,
+    'an aircraft with an explicit return rally must land back in its airfield');
+}
+
+console.log('COMMAND_OK 21 dispatch move formation target attack stop auto build cancel rally repair squad chinook4 docked-move no-redock airfield-return');

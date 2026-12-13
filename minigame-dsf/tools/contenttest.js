@@ -8,6 +8,7 @@ const {
 } = require('../js/content.js');
 const { MAPS } = require('../js/maps.js');
 const { parseWorld } = require('../js/parser.js');
+const { ID } = require('../js/data.js');
 const { CampaignProgress, memoryStorage, PROGRESS_KEY } = require('../js/progress.js');
 
 assert.strictEqual(MISSIONS.length, 30, 'Retail DSF campaign has 30 missions');
@@ -120,9 +121,19 @@ storage.setItem(PROGRESS_KEY, '{broken json');
 const p3 = new CampaignProgress(storage);
 assert.strictEqual(p3.getMissionNumber(), 1, 'corrupt save falls back to defaults');
 
+// GameScreen accumulates career statistics before calling getVictoryMessage();
+// a campaign reset must keep them, like UserConfig.setStatistics().
+const careerStorage = memoryStorage();
+const cp = new CampaignProgress(careerStorage);
+const career = cp.addMissionStats({ destroyedUnits: 4, lostUnits: 1, damageInflicted: 600, damageReceived: 200, basesCaptured: 2, basesLost: 0 });
+assert.deepStrictEqual(career, { destroyedUnits: 4, lostUnits: 1, damageInflicted: 600, damageReceived: 200, basesCaptured: 2, basesLost: 0 });
+assert.deepStrictEqual(new CampaignProgress(careerStorage).getCareerStats(), career, 'career stats survive reload');
+cp.resetCampaign();
+assert.deepStrictEqual(new CampaignProgress(careerStorage).getCareerStats(), career, 'reset keeps career stats');
+
 // --- WorldSerializer-equivalent save / load --------------------------------
 const { SaveStore } = require('../js/save.js');
-const { World } = require('../js/world.js');
+const { World, createRandomMap } = require('../js/world.js');
 const { Game } = require('../js/game.js');
 
 const sessionStorage = memoryStorage();
@@ -185,6 +196,51 @@ assert.strictEqual(g2.screens.load.onButton({ data: { kind: 'load' } }), 'playin
 gStorage.setItem('session.world.campaign', '{broken');
 assert.strictEqual(g2.saveStore.info('campaign'), null);
 assert.strictEqual(g2.loadSavedWorld('campaign'), false);
+
+// World.setupDefaultPlayers(difficulty): Casual doubles the human economy,
+// enemies get 0.5x/1x/1.5x/2x, and an AI allied with the human gets the
+// opposite difficulty. The assigned controllers must survive a save/load.
+const diffWorld = new World(MAPS.campaign002);
+diffWorld.applyDifficulty('Casual', 0);
+assert.strictEqual(diffWorld.player(0).resources, diffWorld.player(0).baseResources * 2);
+assert.strictEqual(diffWorld.player(0).income, diffWorld.player(0).baseIncome * 2);
+assert.strictEqual(diffWorld.player(1).aiDifficulty, 'Casual');
+assert.strictEqual(diffWorld.player(1).resources, diffWorld.player(1).baseResources / 2);
+assert.strictEqual(diffWorld.player(2).aiDifficulty, 'Hard', 'human ally uses opposite difficulty');
+const diffStore = new SaveStore(memoryStorage());
+assert.strictEqual(diffStore.saveWorld(diffWorld, 'campaign002', 'campaign'), true);
+const diffLoaded = diffStore.loadWorld('campaign');
+assert.strictEqual(diffLoaded.world.difficulty, 'Casual');
+assert.strictEqual(diffLoaded.world.player(2).aiDifficulty, 'Hard');
+
+// SkirmishSetupScreen options: every retail field reaches the world.
+const setupWorld = new World(MAPS.skirmish001);
+setupWorld.applySkirmishSetup({
+  players: 4, teams: 2, view: 1, commando: 1,
+  money: 7500, income: 250, timeLimit: 600, difficulty: 'Hard',
+}, 0);
+assert.strictEqual(setupWorld.players.length, 4);
+assert.ok(setupWorld.players.every(p => p.team === 'TEAM_A' || p.team === 'TEAM_B'));
+assert.ok(setupWorld.players.every(p => p.explore && p.fog));
+assert.ok(setupWorld.players.every(p => p.resources === 7500 && p.income === 250));
+assert.strictEqual(setupWorld.mode.timeLimit, 600);
+assert.ok(setupWorld.units.some(u => u.typeId === ID.GENERAL), 'commando enabled adds generals');
+for (const scenario of ['supremacy', 'flag', 'defense']) {
+  const generated = createRandomMap(scenario, 32, 42);
+  const parsed = parseWorld(generated);
+  assert.strictEqual(parsed.width, 32);
+  assert.ok(parsed.units.length > 20, `${scenario} random map must have armies`);
+  const w = new World(generated);
+  w.applySkirmishSetup({ difficulty: 'Normal' }, 0);
+  assert.ok(w.players.length === 8);
+}
+const rndName = 'random-supremacy-32-test';
+MAPS[rndName] = createRandomMap('supremacy', 32, 99);
+const rndStore = new SaveStore(memoryStorage());
+assert.strictEqual(rndStore.saveWorld(new World(MAPS[rndName]), rndName, 'skirmish'), true);
+delete MAPS[rndName];
+assert.ok(rndStore.loadWorld('skirmish'), 'generated map text must survive a save/load cycle');
+assert.ok(MAPS[rndName], 'loading must restore the generated map registry entry');
 
 // --- StepSequencePlayer tutorial state machine -----------------------------
 const { TutorialHintBox } = require('../js/tutorial.js');

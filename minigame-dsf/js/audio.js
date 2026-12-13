@@ -23,6 +23,10 @@ const MUSIC_FILES = Object.freeze([
   'music_ingame_spirit_of_light.mp3', 'music_ingame_vast_lands.mp3',
 ]);
 
+// BaseMenuScreen plays one looping theme on every menu/lobby screen; battle
+// music is a separate shuffled playlist owned by GameScreen.
+const MENU_MUSIC = 'music_inmenu.mp3';
+
 const SFX = Object.freeze({
   time: 'audio_time.wav', click: 'audio_click.wav',
   unitReady: 'audio_unit_ready.wav', constructing: 'audio_constructing.wav',
@@ -104,6 +108,8 @@ class GameAudio {
     this.music = null;
     this.musicEnded = false;
     this.musicPlaying = false;
+    this.menuMusic = null;
+    this.menuMusicPlaying = false;
     this.timeWarningPlayed = false;
     this.lastUnderAttackAt = -1e9;
     this.lastImpactAt = -1e9;
@@ -191,6 +197,8 @@ class GameAudio {
     this.clips.clear();
     this.music = null;
     this.musicEnded = false;
+    this.menuMusic = null;
+    this.menuMusicPlaying = false;
     this.buildPlaylist();
     return this.base;
   }
@@ -290,6 +298,33 @@ class GameAudio {
     this.musicPlaying = false;
     if (this.music && this.music.audio) { try { this.music.audio.pause && this.music.audio.pause(); } catch (e) { /* ignore */ } }
   }
+  // BaseMenuScreen: one looping menu theme shared by every menu screen. It
+  // owns its own context so the battle playlist keeps a separate state; an
+  // already-playing theme is not restarted when moving between menus.
+  playMenuMusic() {
+    if (!this.base) return null;
+    const avail = this.availableFiles();
+    if (avail && !avail.has(MENU_MUSIC)) return null;
+    if (this.menuMusicPlaying) return MENU_MUSIC;
+    this.menuMusicPlaying = true;
+    if (!this.menuMusic) this.menuMusic = this.clip(MENU_MUSIC, true);
+    if (this.menuMusic.audio) {
+      try {
+        this.menuMusic.audio.loop = true;
+        this.menuMusic.audio.volume = this.settings.musicVolume || 0;
+        const p = this.menuMusic.audio.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    this.played.push({ file: MENU_MUSIC, music: true, at: this.now() });
+    return MENU_MUSIC;
+  }
+  pauseMenuMusic() {
+    this.menuMusicPlaying = false;
+    if (this.menuMusic && this.menuMusic.audio) {
+      try { this.menuMusic.audio.pause && this.menuMusic.audio.pause(); } catch (e) { /* ignore */ }
+    }
+  }
   // MusicPlaylist.update(): switch to the next shuffled track when one ends.
   // The context reports the end through onEnded, so the track is not skipped
   // on every frame of the game loop.
@@ -360,6 +395,6 @@ class GameAudio {
 }
 
 module.exports = {
-  GameAudio, MUSIC_FILES, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME,
+  GameAudio, MUSIC_FILES, MENU_MUSIC, SFX, OK_CLIPS, PROJECTILE_CLIPS, ALL_SFX, OUTCOME,
   defaultAudioFactory, normalizeBase, isPackageBase, PACKAGE_AUDIO_BASE,
 };
