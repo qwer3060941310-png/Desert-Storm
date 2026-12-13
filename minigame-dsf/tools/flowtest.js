@@ -91,9 +91,21 @@ const campaign = game.screens.campaign;
 assert.strictEqual(campaign.step, 0, 'campaign must start at overview step');
 press(campaign, { kind: 'create' });
 assert.strictEqual(campaign.step, 1, 'create must open story confirmation');
+assert.ok(/[\u4e00-\u9fa5]/.test(campaign.story), 'campaign story must be localized to Chinese');
+const storyTop = campaign.inner.y + campaign.inner.h;
+assert.ok(campaign.storyY > storyTop - 32 && campaign.storyY < storyTop - 15,
+  'story first line must be baseline-aligned near the panel top, not one block below it');
+assert.ok(campaign.actionRow.y < campaign.storyBlockBottom,
+  'story action row must stay below the wrapped story panel');
 press(campaign, { kind: 'start' });
 assert.strictEqual(campaign.step, 2, 'start must open mission list');
 assert.strictEqual(game.campaign.isStarted(), true, 'start must create the campaign');
+const firstDescription = game.campaign.getMissionDescription(1);
+assert.ok(/[\u4e00-\u9fa5]/.test(firstDescription) && !/[A-Za-z]/.test(firstDescription),
+  'mission descriptions must be localized to Chinese');
+assert.ok(campaign.missions[0].textY > campaign.missionY + 30
+  && campaign.missions[0].textY < campaign.missionY + 50,
+  'mission text must be baseline-aligned near the top of its 64px row');
 assert.strictEqual(game.campaign.getDifficulty(), 0, 'new campaign starts at Casual');
 press(campaign, { kind: 'diffNext' });
 assert.strictEqual(campaign.step, 2, 'difficulty change keeps the mission list');

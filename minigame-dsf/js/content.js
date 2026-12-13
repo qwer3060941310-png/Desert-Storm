@@ -5,181 +5,181 @@ const MISSIONS = [
   {
     "index": 1,
     "key": "Mission001DescriptionDesertStormfrontV01ETC",
-    "description": "Deploying from nearby Kuwait, Abadan (Iran) becomes the USA's first target.",
+    "description": "从附近的科威特出发，阿巴丹（伊朗）成为美军的首要目标。",
     "map": "campaign001"
   },
   {
     "index": 2,
     "key": "Mission002DescriptionDesertStormfrontV01ETC",
-    "description": "There is a local rebel uprising. Eradicate all rebel forces! France is on its way to help.",
+    "description": "当地爆发了叛乱。消灭所有叛军！法军正在赶来支援。",
     "map": "campaign002"
   },
   {
     "index": 3,
     "key": "Mission003DescriptionDesertStormfrontV01ETC",
-    "description": "Transition to our next objective, Shiraz (Iran), is halted by a destroyed bridge. Find a way around while keeping the supply truck safe.",
+    "description": "通往下一目标设拉子（伊朗）的道路被炸毁的桥梁阻断。绕过障碍，同时确保补给卡车安全。",
     "map": "campaign003"
   },
   {
     "index": 4,
     "key": "Mission004DescriptionDesertStormfrontV01ETC",
-    "description": "A nuclear enrichment facility has been located outside of Abadan. It is crucial that we stop all production in the facility.",
+    "description": "阿巴丹郊外发现了一处核浓缩设施。必须阻止该设施继续生产。",
     "map": "campaign004"
   },
   {
     "index": 5,
     "key": "Mission005DescriptionDesertStormfrontV01ETC",
-    "description": "Afghanistan and Iraq have pledged alliance to Iran. England attacks its first target, Az Zubayr (Iraq).",
+    "description": "阿富汗与伊拉克已宣布与伊朗结盟。英军开始进攻首个目标——祖拜尔（伊拉克）。",
     "map": "campaign005"
   },
   {
     "index": 6,
     "key": "Mission006DescriptionDesertStormfrontV01ETC",
-    "description": "France invades Bandar Abbas (Iran) but quickly finds itself overwhelmed. France must hold out until help arrives.",
+    "description": "法军进攻阿巴斯港（伊朗），却很快陷入苦战。法军必须坚守到援军抵达。",
     "map": "campaign006"
   },
   {
     "index": 7,
     "key": "Mission007DescriptionDesertStormfrontV01ETC",
-    "description": "Continuing the journey from Abadan to Shiraz, the USA find themselves ambushed and must hold out in a small town.",
+    "description": "从阿巴丹向设拉子推进途中，美军遭遇伏击，必须在一座小镇内坚守。",
     "map": "campaign007"
   },
   {
     "index": 8,
     "key": "Mission008DescriptionDesertStormfrontV01ETC",
-    "description": "A key oil field outside of Shiraz must be captured before we can proceed further.",
+    "description": "继续前进前，必须先夺取设拉子郊外的一处关键油田。",
     "map": "campaign008"
   },
   {
     "index": 9,
     "key": "Mission009DescriptionDesertStormfrontV01ETC",
-    "description": "The USA have arrived at Shiraz but must quickly get a supply truck into town and set up base before enemy reinforcements arrive.",
+    "description": "美军已抵达设拉子，必须在敌军增援到来前迅速将补给卡车开进城内并建立基地。",
     "map": "campaign009"
   },
   {
     "index": 10,
     "key": "Mission010DescriptionDesertStormfrontV01ETC",
-    "description": "Iran attempts to reclaim Shiraz with the help of Iraq. Survive the onslaught until your allies arrive to your aid.",
+    "description": "伊朗在伊拉克协助下试图夺回设拉子。顶住猛攻，坚持到盟军赶到。",
     "map": "campaign010"
   },
   {
     "index": 11,
     "key": "Mission011DescriptionDesertStormfrontV01ETC",
-    "description": "A triple assault is unleashed on Basra (Iraq) by the USA, France and England.",
+    "description": "美军、法军与英军对巴士拉（伊拉克）发动三路夹击。",
     "map": "campaign011"
   },
   {
     "index": 12,
     "key": "Mission012DescriptionDesertStormfrontV01ETC",
-    "description": "Saudi Arabia has joined alliance with Iraq and Iran. A Saudi Arabian fleet attacks France, England and the USA in the Persian Gulf.",
+    "description": "沙特阿拉伯与伊拉克、伊朗结盟。沙特舰队在波斯湾袭击法国、英国和美国部队。",
     "map": "campaign012"
   },
   {
     "index": 13,
     "key": "Mission013DescriptionDesertStormfrontV01ETC",
-    "description": "Advancing forward, the USA attack Baghdad (Iraq). Conquer the city.",
+    "description": "美军继续推进，进攻巴格达（伊拉克）。占领这座城市。",
     "map": "campaign013"
   },
   {
     "index": 14,
     "key": "Mission014DescriptionDesertStormfrontV01ETC",
-    "description": "The USA attack an oil refining facility in Iran. Iraq aides Iran in their defense.",
+    "description": "美军袭击伊朗境内的一处炼油设施。伊拉克协助伊朗进行防御。",
     "map": "campaign014"
   },
   {
     "index": 15,
     "key": "Mission015DescriptionDesertStormfrontV01ETC",
-    "description": "England brings the fight to Saudi Arabia by attacking the city of Jeddah (Saudi Arabia).",
+    "description": "英军进攻吉达（沙特阿拉伯），将战火引向沙特本土。",
     "map": "campaign015"
   },
   {
     "index": 16,
     "key": "Mission016DescriptionDesertStormfrontV01ETC",
-    "description": "England advances to attack Mecca (Saudi Arabia).",
+    "description": "英军继续推进，进攻麦加（沙特阿拉伯）。",
     "map": "campaign016"
   },
   {
     "index": 17,
     "key": "Mission017DescriptionDesertStormfrontV01ETC",
-    "description": "Italy joins the war and assaults Medina (Saudi Arabia). France joins the battle.",
+    "description": "意大利加入战争并进攻麦地那（沙特阿拉伯）。法国也投入战斗。",
     "map": "campaign017"
   },
   {
     "index": 18,
     "key": "Mission018DescriptionDesertStormfrontV01ETC",
-    "description": "A nuclear enrichment facility in Qom (Iran) is attacked by the USA.",
+    "description": "美军袭击伊朗库姆的一处核浓缩设施。",
     "map": "campaign018"
   },
   {
     "index": 19,
     "key": "Mission019DescriptionDesertStormfrontV01ETC",
-    "description": "Egypt joins Saudi Arabia in an attempt to reclaim Jeddah from England.",
+    "description": "埃及加入沙特一方，试图从英军手中夺回吉达。",
     "map": "campaign019"
   },
   {
     "index": 20,
     "key": "Mission020DescriptionDesertStormfrontV01ETC",
-    "description": "France launches an attack on Farah (Afghanistan).",
+    "description": "法军对阿富汗法拉发动进攻。",
     "map": "campaign020"
   },
   {
     "index": 21,
     "key": "Mission021DescriptionDesertStormfrontV01ETC",
-    "description": "Iran attempts to reclaim several oil fields from the USA.",
+    "description": "伊朗试图从美军手中夺回数处油田。",
     "map": "campaign021"
   },
   {
     "index": 22,
     "key": "Mission022DescriptionDesertStormfrontV01ETC",
-    "description": "The USA target an oil field off the coast of Iran.",
+    "description": "美军将目标锁定在伊朗近海的一处油田。",
     "map": "campaign022"
   },
   {
     "index": 23,
     "key": "Mission023DescriptionDesertStormfrontV01ETC",
-    "description": "Italy and France join up to attack Cairo (Egypt).",
+    "description": "意大利与法国联手进攻开罗（埃及）。",
     "map": "campaign023"
   },
   {
     "index": 24,
     "key": "Mission024DescriptionDesertStormfrontV01ETC",
-    "description": "After capturing Cairo, Egypt switches side. Riyadh (Saudi Arabia) is attacked by Italy, France and Egypt.",
+    "description": "攻占开罗后，埃及倒戈。意大利、法国和埃及军队进攻利雅得（沙特阿拉伯）。",
     "map": "campaign024"
   },
   {
     "index": 25,
     "key": "Mission025DescriptionDesertStormfrontV01ETC",
-    "description": "Saudi Arabia has surrendered. France, England and the USA attack Kabul (Afghanistan).",
+    "description": "沙特阿拉伯已投降。法国、英国和美国军队进攻喀布尔（阿富汗）。",
     "map": "campaign025"
   },
   {
     "index": 26,
     "key": "Mission026DescriptionDesertStormfrontV01ETC",
-    "description": "Afghanistan is attempting to destroy its own capital to prevent extraction of military intelligence. Do not let a single truck reach the target zone!",
+    "description": "阿富汗正试图摧毁自己的首都，以阻止军事情报被获取。绝不能让任何一辆卡车抵达目标区域！",
     "map": "campaign026"
   },
   {
     "index": 27,
     "key": "Mission027DescriptionDesertStormfrontV01ETC",
-    "description": "Accepting failure, Afghanistan surrenders. The USA target a major airfield base in Kermanshah (Iran).",
+    "description": "阿富汗见势不妙，宣布投降。美军随即把目标转向克尔曼沙阿（伊朗）的一座大型空军基地。",
     "map": "campaign027"
   },
   {
     "index": 28,
     "key": "Mission028DescriptionDesertStormfrontV01ETC",
-    "description": "The USA defend against a massive assault from Iraq and Iran in Baghdad. Escort the diplomats in the trucks to the Airfield.",
+    "description": "美军在巴格达抵御伊拉克与伊朗的大规模进攻。护送卡车上的外交官前往机场。",
     "map": "campaign028"
   },
   {
     "index": 29,
     "key": "Mission029DescriptionDesertStormfrontV01ETC",
-    "description": "Iraq surrenders. The USA move to claim Tehran (Iran). The USA must attack and reclaim the outskirts of the town.",
+    "description": "伊拉克投降。美军向德黑兰（伊朗）推进，必须攻占并夺回城市外围。",
     "map": "campaign029"
   },
   {
     "index": 30,
     "key": "Mission030DescriptionDesertStormfrontV01ETC",
-    "description": "The USA must set out to conquer the rest of Tehran. Iran desperately allies with local Rebels. Defeat the enemy to claim ultimate victory!",
+    "description": "美军必须继续征服德黑兰剩余区域。伊朗与地方叛军仓促结盟。击败敌人，赢得最终胜利！",
     "map": "campaign030"
   }
 ];
@@ -189,7 +189,7 @@ const CAMPAIGN_MAPS = ["campaign001","campaign002","campaign003","campaign004","
 const SKIRMISH_MAPS = ["skirmish001","skirmish002","skirmish003","skirmish004"];
 const TUTORIAL_MAP = "tutorial001";
 const CAMPAIGN_MISSION_INDICES = [1,7,18,24];
-const CAMPAIGN_STORY = "The Middle East has often been a land of conflict. Various motives brought war to the region, but in more recent years the Middle East has been a target for its resources. The most abundant of all, oil, is highly sought after. The blood of modern societies and with it, nations would crumble.\n\nIt's the dawn of war. Iran has started to defy demands of the Western World, halting oil exports to several countries. Desperate to gain power, the nation has began work on building a nuclear arsenal. Several bombings in the USA and France have been directly linked to the Iranian government. Actions had to be taken.\n\nWith war on their mind, USA and France have banded together to devise a plan with the goal to capture major cities, oil fields and military structures in Iran including surrounding regions. Once key locations were secured, the Western coalition would negotiate with the governments and relinquish the land back to the people. But they would find that the Middle Eastern nations would not give in so easily...\n";
+const CAMPAIGN_STORY = "中东地区向来战火不断。不同势力出于各自目的把战争带到这片土地，而近些年来的争夺焦点，逐渐转向当地蕴藏的丰富资源。其中石油最为抢手，它被视为现代社会的血液，一旦断供，许多国家都将陷入动荡。\n\n战争已迫在眉睫。伊朗开始违抗西方世界的要求，停止向多个国家出口石油。为争取主动，该国着手发展核武器。美国和法国境内接连发生的爆炸事件，被指与伊朗政府有直接关联。必须采取行动了。\n\n美国与法国决定联手制定作战计划，目标是夺取伊朗及周边地区的主要城市、油田和军事设施。一旦控制住关键据点，西方联盟便将与当地政府谈判，把土地交还给人民。然而，他们很快就会发现，中东各国不会轻易屈服……";
 const CAMPAIGN_COMPLETE_TEXT = "You have successfully completed all missions! Your strategies have proven extremely effective. You have defeated all enemy forces. Points awarded: {0}\n\nWe thank you for your service! We will consider your presence on future missions. Please stand by on future communication from us.\n\nCongratulations!\nHigh Command";
 const DIFFICULTIES = ['Casual', 'Normal', 'Hard', 'Extreme'];
 

@@ -284,6 +284,13 @@ assert.strictEqual(g5.audio.menuMusicPlaying, true, 'the menu theme is active on
 g5.setState('lobby');
 assert.strictEqual(g5.audio.menuMusicPlaying, true, 'menu navigation keeps the theme active');
 
+// The lobby back button sits in the bottom-right corner of the whole screen,
+// not in the left menu column where it used to overlap the room panel.
+const lobbyLayout = new LobbyScreen(null, null, null);
+lobbyLayout.layout(1280, 720);
+assert.ok(lobbyLayout.back.x > 640 && lobbyLayout.back.y < 180,
+  'the lobby back button must sit in the bottom-right corner');
+
 // MenuActionListener: even a lobby action that returns no state change
 // (hosting a room) must still make the click cue.
 let lobbyClicks = 0;

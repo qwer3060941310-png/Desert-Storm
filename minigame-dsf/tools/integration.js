@@ -30,7 +30,9 @@ game.selectAllMilitary();
 console.log('after tap selected', game.renderer.selected.size);
 assert.ok(game.renderer.selected.size > 0, 'explicit select-all still selects the army');
 
-// GameScreen.handleInput(): choosing a target closes the unit selection.
+// GameScreen.handleInput(): a successful map order keeps the selection so the
+// destination marker is drawn immediately, and collapses the panels (Move
+// scene) exactly like the original. Clicking another unit closes the marker.
 game.setState('playing');
 const mover = game.world.units.find(u => u.owner === 0 && UNIT_TYPES[u.typeId].speed > 0);
 game.renderer.selected = new Set([mover.id]);
@@ -38,10 +40,38 @@ game.hud.draw(game.world);
 assert.strictEqual(game.hud.panel, 'single', 'panel opens for the selected unit');
 game.pointerDown(640, 360);
 game.pointerUp(640, 360);
-assert.strictEqual(game.renderer.selected.size, 0, 'selection closes after the move target is picked');
-assert.strictEqual(game.hud.groupExpanded, false, 'group bar collapses with the selection');
+assert.strictEqual(game.renderer.selected.size, 1, 'ordered unit stays selected so its target marker shows');
+assert.strictEqual(game.renderer.selected.has(mover.id), true, 'the marker belongs to the ordered unit');
+assert.strictEqual(game.hud.groupExpanded, false, 'group bar collapses with the order');
 game.hud.draw(game.world);
-assert.strictEqual(game.hud.panel, null, 'selection panel closes after the order');
+assert.strictEqual(game.hud.panel, null, 'order scene collapses the selection panel');
+let chevrons = 0;
+const originalChevrons = game.renderer.drawGuardChevrons;
+game.renderer.drawGuardChevrons = function (...args) {
+  chevrons++;
+  return originalChevrons.apply(this, args);
+};
+game.renderer.render(game.world);
+game.renderer.drawGuardChevrons = originalChevrons;
+assert.ok(chevrons > 0, 'destination chevrons are drawn on the frame right after the order');
+const other = game.world.units.find(u => u.owner === 0 && u.id !== mover.id
+  && UNIT_TYPES[u.typeId].speed > 0 && !game.world.isDestroyed(u));
+if (other) {
+  game.renderer.selected = new Set([other.id]);
+  game.hud.draw(game.world);
+  assert.strictEqual(game.renderer.selected.has(mover.id), false,
+    'selecting another unit closes the previous destination marker');
+  assert.strictEqual(game.hud.panel, 'single', 'default scene reopens the panel for the new selection');
+  let otherChevrons = 0;
+  game.renderer.drawGuardChevrons = function (...args) {
+    otherChevrons++;
+    return originalChevrons.apply(this, args);
+  };
+  game.renderer.render(game.world);
+  game.renderer.drawGuardChevrons = originalChevrons;
+  assert.strictEqual(otherChevrons, 0,
+    'no destination chevrons remain after another unit is selected');
+}
 
 // drive 10 manual ticks through the same path as the loop
 for (let i = 0; i < 10; i++) {

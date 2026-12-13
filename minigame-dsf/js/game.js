@@ -136,6 +136,7 @@ class Game {
     this.renderer.selected.clear();
     this.multiplayer = null;
     this.sessionMode = null;
+    this.orderScene = false; // GameScene.Move: keep selection, collapse panels
     this.net = null;
     // The first-launch loading artwork; the splash screen fades it out.
     this.loadingOverlay = null;
@@ -482,6 +483,7 @@ class Game {
     }
     if (next === 'playing') {
       this.gameOverAt = null;
+      this.orderScene = false;
       this.renderer.buildMode = null;
       this.dragStart = null;
       this.dragMoved = false;
@@ -528,18 +530,21 @@ class Game {
 
   zoom(delta) { return this.zoomTo(delta > 0 ? 1 : 0.5); }
 
-  // GameScreen.handleInput(): an order placed on the map closes the selection
-  // panel, collapses the group bar and returns to GameScene.Default.
-  closeSelectionAfterOrder() {
+  // GameScreen.handleInput(): a successful map order keeps selectedUnits (the
+  // guard-position marker is drawn from that set, so clearing it hid the target
+  // until the player tapped the unit again) and switches to GameScene.Move,
+  // which collapses the panels. A rejected order falls back to Default/Build
+  // and clears the selection, exactly like the original.
+  closeSelectionAfterOrder(keepSelection = false) {
     // A map order must also drop the hover/target marks: an unowned building
     // stayed lit simply because the pointer was still over it after the tap.
     this.renderer.hovered.clear();
     this.renderer.targeted.clear();
-    if (this.renderer.selected.size === 0) return;
-    this.renderer.selected.clear();
+    if (!keepSelection) this.renderer.selected.clear();
     this.renderer.orderMode = null;
     this.hud.groupExpanded = false;
     this.hud.selectedGroup = -1;
+    this.orderScene = keepSelection;
     this.notifyTutorial('ClosePanel');
   }
 
@@ -1074,31 +1079,34 @@ class Game {
       const ids = [...this.renderer.selected];
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
       const picked = this.pickUnit(wx, wy, sx, sy);
+      let placed = false;
       if (mode === 'rally') {
-        if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
-        else if (ids.length === 1 && !emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy })) {
-          this.markInvalidClick(null, sx, sy);
+        if (picked && picked.owner !== HUMAN_ID) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
+        else if (ids.length === 1) {
+          placed = emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
+          if (!placed) this.markInvalidClick(null, sx, sy);
         }
         this.notifyTutorial('MoveGroundToEnemyFixed');
-        this.closeSelectionAfterOrder();
+        this.closeSelectionAfterOrder(placed);
         return;
       }
       // Teammates are never attack targets (Player.isEnemyOf); neutral units
       // are still targetable so a capturing unit can walk up to a neutral base.
       if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
-        if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
-        else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
+        if (ids.length === 1) placed = emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
+        else if (ids.length > 1) placed = emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
         // 'deploy' is GameScene.Build after picking a finished panel slot: the
         // map click sends the docked unit out with a plain move order.
-        emit(mode === 'patrol' || mode === 'deploy'
+        placed = emit(mode === 'patrol' || mode === 'deploy'
           ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
           : { type: 'AttackGroundCommand', unitId: ids[0], targetX: wx, targetY: wy });
       } else if (ids.length > 1) {
-        emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
+        placed = emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
       }
+      if (!placed) this.markInvalidClick(null, sx, sy);
       this.notifyTutorial('MoveGroundToEnemyFixed');
-      this.closeSelectionAfterOrder();
+      this.closeSelectionAfterOrder(placed);
       return;
     }
 
@@ -1155,18 +1163,20 @@ class Game {
     this.notifyTutorial('MoveGroundToEnemyFixed');
     this.notifyTutorial('MoveGroundToMobileHost');
     this.notifyTutorial('MoveMobileHost');
+    let placed = false;
     if (ids.length === 1) {
-      this.world.applyCommand({
+      placed = this.world.applyCommand({
         type: 'MoveToCommand', playerId: HUMAN_ID,
         unitId: ids[0], targetX: wx, targetY: wy,
       });
     } else if (ids.length > 1) {
-      this.world.applyCommand({
+      placed = this.world.applyCommand({
         type: 'MoveFormationCommand', playerId: HUMAN_ID,
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }
-    this.closeSelectionAfterOrder();
+    if (!placed && ids.length > 0) this.markInvalidClick(null, sx, sy);
+    this.closeSelectionAfterOrder(placed);
     // Tapping empty ground must not pre-select the army: the left panel is
     // shown only after the player taps a unit/building.
   }

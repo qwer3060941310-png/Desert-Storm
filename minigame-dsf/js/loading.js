@@ -102,7 +102,7 @@ class LoadingScreen {
     const bandTop = bandBottom - bandH;
     const boxTop = bandTop - Math.round(boxH * SLOT_TOP / BOX_H);
     const boxX = Math.round((w - barW) / 2);
-    const labelSize = clamp(Math.round(boxH * 0.32), 10, 18);
+    const labelSize = clamp(Math.round(boxH * 0.36), 11, 20);
     const pctSize = clamp(Math.round(boxH * PCT_BOX_H / BOX_H), 11, 26);
     const inset = Math.round(barW * 0.014);
 
@@ -175,14 +175,25 @@ class LoadingScreen {
         L.boxX + fillW - capW, L.boxTop, capW, L.boxH);
     }
 
+    // A thin dark keyline gives the boot text the same stamped-metal look as
+    // the in-game font, without depending on the UI subpackage being loaded.
+    const keyline = (value, tx, ty, fill) => {
+      ctx.fillStyle = 'rgba(3,6,10,0.9)';
+      ctx.fillText(value, tx - 1, ty);
+      ctx.fillText(value, tx + 1, ty);
+      ctx.fillText(value, tx, ty - 1);
+      ctx.fillText(value, tx, ty + 1);
+      ctx.fillStyle = fill;
+      ctx.fillText(value, tx, ty);
+    };
+
     // "LOADING" above the left end of the bar.
     ctx.textAlign = 'left';
     ctx.textBaseline = L.labelBaseline;
     ctx.font = `bold ${L.labelSize}px sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillText('LOADING', L.labelX + 1, L.labelY + 1);
-    ctx.fillStyle = GOLD;
-    ctx.fillText('LOADING', L.labelX, L.labelY);
+    keyline('LOADING', L.labelX, L.labelY, GOLD);
 
     // The real percentage inside the right end of the bar.
     const pct = Math.round(this.ratio * 100) + '%';
@@ -191,8 +202,7 @@ class LoadingScreen {
     ctx.font = `bold ${L.pctSize}px sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillText(pct, L.pctRight + 1, L.pctY + 1);
-    ctx.fillStyle = WHITE;
-    ctx.fillText(pct, L.pctRight, L.pctY);
+    keyline(pct, L.pctRight, L.pctY, WHITE);
     ctx.restore();
   }
 }

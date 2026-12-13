@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { Game } = require('../js/game.js');
-const { Hud, ACTION, GROUP_TOGGLE } = require('../js/hud.js');
+const { Hud, ACTION, GROUP_TOGGLE, COMMAND_LABELS, SQUAD_LABELS } = require('../js/hud.js');
 const { BMFont } = require('../js/ui.js');
 const { HUD_FRAMES: F, HUD_STYLES: S, HUD_LAYOUT: L } = require('../js/ui-config.js');
 const { UNIT_TYPES, Domain, ID } = require('../js/data.js');
@@ -181,6 +181,13 @@ for (const key of ['Rally', 'Move']) {
   assert.ok(label, `localized ${key} label on the side menu`);
   assert.strictEqual(label.color, '#000000', `${key} label is black`);
 }
+// SelectionPanel command menus and the unit title plate must be Chinese too,
+// not the English literals previously hardcoded in hud.js.
+const hasChinese = (s) => /[^\x00-\x7F]/.test(s);
+assert.ok(COMMAND_LABELS.every(hasChinese), 'unit command menu labels are localized');
+assert.ok(SQUAD_LABELS.every(hasChinese), 'squad command menu labels are localized');
+assert.ok(sideTexts.some(t => t.text === messages['BaseStation']),
+  'unit title plate uses the Chinese unit name');
 assert.ok(!byCompData('panel', ACTION.SPLIT), 'ungrouped unit hides Split');
 base.groupId = 2;
 hud.draw(game.world);
@@ -805,7 +812,8 @@ game.pointerUp(640, 300);
 assert.strictEqual(applied.length, 1, 'map click issues exactly one order');
 assert.strictEqual(applied[0].type, 'MoveToCommand', 'map click sends a move order');
 assert.strictEqual(applied[0].unitId, finished.id, 'the selected slot unit is the one ordered');
-assert.strictEqual(game.renderer.selected.size, 0, 'selection closes after the map order');
+assert.strictEqual(game.renderer.selected.size, 1,
+  'the deployed unit stays selected so its destination marker shows immediately');
 for (let i = 0; i < 60; i++) game.world.step();
 assert.strictEqual(finished.hostedIn, null, 'ordered unit leaves the base');
 assert.ok(!base.subUnits.includes(finished.id), 'deployed unit frees its panel slot');

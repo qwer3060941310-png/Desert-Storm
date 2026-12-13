@@ -22,6 +22,16 @@ function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
 }
 
+// UI text coordinates are bottom-left baselines, while panels are positioned
+// by their bottom edge. A wrapped text block drawn at `top - blockHeight`
+// therefore lands one block too low. This returns the first-line baseline for
+// a block whose first line starts just below `top`; later lines extend further
+// downward because decreasing bottom-left y moves text down the canvas.
+function topAlignedTextY(ui, top) {
+  const cap = ui.font ? ui.font.capHeight : 17;
+  return top - cap - 8;
+}
+
 function localizedMapName(name) {
   let text = parseWorld(MAPS[name]).name || name;
   text = text.replace('Map-', '');
@@ -159,7 +169,9 @@ class SplashScreen extends ScreenBase {
       // The logo lives in the "ui" subpackage, so a device that cannot read
       // subpackage images lands here. Name the failing assets instead of
       // showing a bare title that looks like a finished screen.
-      ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, { color: COLORS.white });
+      ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, {
+        color: COLORS.white, fx: 'title', scale: 1.2,
+      });
       const errors = this.game && this.game.loadErrors ? this.game.loadErrors() : [];
       if (errors.length) {
         ui.text('贴图加载失败：' + errors.slice(0, 3).join('；'),
@@ -250,7 +262,9 @@ class MainMenuScreen extends ScreenBase {
     ui.ninePatch(FRAMES.menuPanel, this.stats.x, this.stats.y, this.stats.w, this.stats.h);
     const sx = this.stats.x + 25;
     const sw = 230;
-    ui.text('STATISTICS', sx, this.stats.y + this.stats.h - 30, { maxWidth: sw, align: 'center', color: COLORS.panelTitle });
+    ui.text('STATISTICS', sx, this.stats.y + this.stats.h - 30, {
+      maxWidth: sw, align: 'center', color: COLORS.panelTitle, fx: 'title',
+    });
     // One row per statistic: caption on the left, value(s) on the same line on
     // the right, divider below. Rows are kept bottom-up so the panel reads
     // top-down (high score first) like the original.
@@ -330,7 +344,21 @@ class LobbyScreen extends ScreenBase {
       const style = i === 0 ? FRAMES.lobbyHost : FRAMES.lobbyRoom;
       this.buttons.push(new UIButton(s.inner.x + 5, s.inner.y + 5, style, '', { kind: i === 0 ? 'host' : 'room', row: i }));
     }
-    this.back = new UIButton(m.leftX + 19, m.leftY + 166 + 12, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    // The lobby back button sits in the bottom-right corner of the whole
+    // screen, clear of the left menu column and the room-list viewport.
+    // UIButton.y is measured from the bottom edge.
+    const margin = 18;
+    const frame = FRAMES.backPanel;
+    this.backPanel = {
+      x: w - frame.w - margin,
+      y: margin,
+      w: frame.w,
+      h: frame.h,
+    };
+    this.back = new UIButton(
+      this.backPanel.x + (frame.w - FRAMES.backButton.w) / 2,
+      this.backPanel.y + (frame.h - FRAMES.backButton.h) / 2,
+      FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
     this.buttons.push(this.back);
     this.syncButtons();
   }
@@ -388,7 +416,9 @@ class LobbyScreen extends ScreenBase {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.metrics.leftY + 166, FRAMES.backPanel.w, FRAMES.backPanel.h);
+    if (this.backPanel) {
+      ui.drawRegion(ui.gui, FRAMES.backPanel, this.backPanel.x, this.backPanel.y, this.backPanel.w, this.backPanel.h);
+    }
     ui.drawButton(this.back);
     this.syncButtons();
 
@@ -519,7 +549,9 @@ class CampaignScreen extends ScreenBase {
     if (!this.dialog || !this.dialogBox) return;
     const ui = this.ui, b = this.dialogBox;
     ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
-    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, {
+      color: COLORS.panelTitle, maxWidth: b.w - 48, fx: 'title',
+    });
     const lines = ui.wrap(this.dialog.text, b.w - 48);
     lines.forEach((line, i) => {
       ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
@@ -539,8 +571,11 @@ class CampaignScreen extends ScreenBase {
     const overviewH = overviewLines.length * ui.lineHeight();
 
     if (this.step === 0) {
-      this.overviewY = innerTop - overviewH;
-      this.difficultyY = this.overviewY - 20 - 55;
+      this.overviewTop = innerTop;
+      this.overviewH = overviewH;
+      this.overviewBlockBottom = innerTop - overviewH - 5;
+      this.overviewY = topAlignedTextY(ui, innerTop);
+      this.difficultyY = this.overviewBlockBottom - 15 - 55;
       this.listX = x;
       this.listW = this.inner.w - 10;
       this.buttons.push(new UIButton(x, this.difficultyY, FRAMES.listBoxSelection, '', { kind: 'diffPrev' }));
@@ -554,19 +589,24 @@ class CampaignScreen extends ScreenBase {
       const storyLines = ui.wrap(story, this.inner.w - LAYOUT.scrollBarW - 10);
       const storyH = storyLines.length * ui.lineHeight();
       this.story = story;
-      this.storyY = innerTop - storyH;
+      this.storyH = storyH;
+      this.storyBlockBottom = innerTop - storyH - 5;
+      this.storyY = topAlignedTextY(ui, innerTop);
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
-      this.actionRow = { x: this.inner.x, y: this.storyY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.actionRow = { x: this.inner.x, y: this.storyBlockBottom - 13 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Start', '开始'), { kind: 'start' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else if (this.step === 3) {
       const progress = this.game && this.game.campaign;
       const complete = progress ? progress.getCampaignCompleteText() : CAMPAIGN_COMPLETE_TEXT;
       const completeLines = ui.wrap(complete, this.inner.w - LAYOUT.scrollBarW - 10);
+      const completeH = completeLines.length * ui.lineHeight();
       this.completeText = complete;
-      this.completeY = innerTop - completeLines.length * ui.lineHeight();
+      this.completeH = completeH;
+      this.completeBlockBottom = innerTop - completeH - 5;
+      this.completeY = topAlignedTextY(ui, innerTop);
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
-      this.actionRow = { x: this.inner.x, y: this.completeY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.actionRow = { x: this.inner.x, y: this.completeBlockBottom - 13 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Restart', '重新开始'), { kind: 'restartCampaign' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else {
@@ -576,8 +616,10 @@ class CampaignScreen extends ScreenBase {
       for (let i = 0; i < MISSIONS.length; i++) {
         const state = progress ? progress.missionState(i + 1)
           : (i === 0 ? 'current' : (i < 3 ? 'completed' : 'locked'));
+        const rowY = this.missionY - i * 84;
         this.missions.push({
           index: i, state,
+          textY: topAlignedTextY(ui, rowY + FRAMES.missionLocked.h),
           text: state === 'locked'
             ? format('MissionXLocked', i + 1, '任务 {0} 已锁定.')
             : state === 'completed'
@@ -683,9 +725,13 @@ class CampaignScreen extends ScreenBase {
     this.scorePanels.forEach((p, i) => ui.ninePatch(FRAMES.menuPanel, p.x, p.y, p.w, p.h));
     ui.text(tr('CurrentScore', '当前得分'), this.scorePanels[0].x + 30, this.scorePanels[0].y + 23, { color: COLORS.caption });
     const progress = this.game && this.game.campaign;
-    ui.text(String(progress ? progress.getScore() : 0), this.scorePanels[0].x, this.scorePanels[0].y + 8, { maxWidth: this.scorePanels[0].w - 30, align: 'right', color: COLORS.red });
+    ui.text(String(progress ? progress.getScore() : 0), this.scorePanels[0].x, this.scorePanels[0].y + 8, {
+      maxWidth: this.scorePanels[0].w - 30, align: 'right', color: COLORS.red, fx: 'highlight',
+    });
     ui.text(tr('HighScore', '最高分数'), this.scorePanels[1].x + 30, this.scorePanels[1].y + 23, { color: COLORS.caption });
-    ui.text(String(progress ? progress.getHighScore() : 0), this.scorePanels[1].x, this.scorePanels[1].y + 8, { maxWidth: this.scorePanels[1].w - 30, align: 'right', color: COLORS.red });
+    ui.text(String(progress ? progress.getHighScore() : 0), this.scorePanels[1].x, this.scorePanels[1].y + 8, {
+      maxWidth: this.scorePanels[1].w - 30, align: 'right', color: COLORS.red, fx: 'highlight',
+    });
 
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(gui, FRAMES.backPanel, m.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
@@ -696,8 +742,8 @@ class CampaignScreen extends ScreenBase {
       const offsetY = this.scrollOffset;
       if (this.step === 0) {
         const overview = tr('CampaignOverviewETC', '指挥一场正义与邪恶的战斗.');
-        const overviewH = ui.wrap(overview, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.overviewY - 5 + offsetY, this.inner.w, overviewH + 10);
+        const overviewH = this.overviewH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.overviewBlockBottom + offsetY, this.inner.w, overviewH + 10);
         ui.text(overview, this.inner.x + 5, this.overviewY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         ui.ninePatch(FRAMES.listPanel, this.listX, this.difficultyY + offsetY, this.listW, 55);
         this.drawListBox(ui, format('DifficultyX', this.difficultyNames[this.difficulty], '难度: {0}'));
@@ -705,15 +751,15 @@ class CampaignScreen extends ScreenBase {
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else if (this.step === 1) {
-        const storyH = ui.wrap(this.story, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.storyY - 5 + offsetY, this.inner.w, storyH + 10);
+        const storyH = this.storyH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.storyBlockBottom + offsetY, this.inner.w, storyH + 10);
         ui.text(this.story, this.inner.x + 5, this.storyY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else if (this.step === 3) {
-        const completeH = ui.wrap(this.completeText, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeY - 5 + offsetY, this.inner.w, completeH + 10);
+        const completeH = this.completeH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeBlockBottom + offsetY, this.inner.w, completeH + 10);
         ui.text(this.completeText, this.inner.x + 5, this.completeY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
@@ -729,7 +775,7 @@ class CampaignScreen extends ScreenBase {
             const b = this.buttons.find(v => v.data.kind === 'mission' && v.data.row === mission.index);
             if (b) ui.drawButton(b);
           }
-          ui.text(mission.text, this.inner.x + 74, y, { maxWidth: this.inner.w - 79 - LAYOUT.scrollBarW, color: COLORS.white });
+          ui.text(mission.text, this.inner.x + 74, mission.textY + this.scrollOffset, { maxWidth: this.inner.w - 79 - LAYOUT.scrollBarW, color: COLORS.white });
         }
         const dy = this.difficultyY + this.scrollOffset;
         if (dy > this.inner.y - 60 && dy < this.inner.y + this.inner.h) {
@@ -866,7 +912,7 @@ class PanelScreen extends ScreenBase {
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
-      maxWidth: this.inner.w - 10, color: COLORS.panelTitle,
+      maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
     this.drawRows();
     for (const b of this.buttons) ui.drawButton(b);
@@ -1043,7 +1089,9 @@ class SkirmishSetupScreen extends PanelScreen {
     if (!this.dialog || !this.dialogBox) return;
     const ui = this.ui, b = this.dialogBox;
     ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
-    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, {
+      color: COLORS.panelTitle, maxWidth: b.w - 48, fx: 'title',
+    });
     ui.wrap(this.dialog.text, b.w - 48).forEach((line, i) => {
       ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
     });
@@ -1272,7 +1320,7 @@ class OptionsScreen extends PanelScreen {
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
-      maxWidth: this.inner.w - 10, color: COLORS.panelTitle,
+      maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
     this.syncButtons();
     ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h - 30, () => {

@@ -14,6 +14,25 @@ const COLORS = {
   toastBg: 'rgba(0,0,0,0.78)',
 };
 
+// Text treatment for the bitmap font. Effects are opt-in (BMFont keeps its
+// original one-blit-per-glyph path when no fx is given), so panel body copy
+// stays cheap while titles and combat readouts get a military metal finish.
+const FONT_FX = {
+  plain: null,
+  // White labels drawn over the map: a tight dark keyline keeps them legible.
+  hud: { shadow: { dx: 1, dy: 1, color: '#05080c', alpha: 0.85 } },
+  // Button captions: deeper drop shadow matches the carved GUI frames.
+  button: { shadow: { dx: 1, dy: 2, color: '#05080c', alpha: 0.8 } },
+  // Section titles: raised bevel + drop shadow, like stamped metal plates.
+  title: { emboss: true, shadow: { dx: 1, dy: 2, color: '#05080c', alpha: 0.72 } },
+  // Scores/alerts: dark keyline plus a muted amber halo, 10% larger.
+  highlight: {
+    scale: 1.1,
+    outline: { width: 1, color: '#05080c', alpha: 0.9 },
+    glow: { color: '#ffd76a', alpha: 0.26, radius: 2 },
+  },
+};
+
 const FRAMES = {
   mainMenuBase: { x: 0, y: 160, w: 223, h: 71 },
   mainMenuButton: { fx: [392, 392, 392, 392], fy: [580, 672, 718, 764], w: 186, h: 45 },
@@ -153,4 +172,4 @@ const LAYOUT = {
   fontLineHeight: 22,
 };
 
-module.exports = { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_FRAMES, HUD_STYLES, HUD_LAYOUT, FACTION_IDS };
+module.exports = { COLORS, FONT_FX, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_FRAMES, HUD_STYLES, HUD_LAYOUT, FACTION_IDS };

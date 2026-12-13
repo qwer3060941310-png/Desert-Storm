@@ -19,8 +19,32 @@ const GROUP_TOGGLE = -1;
 const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
 // BuildingPanel/CarrierUnitPanel: 81-pixel steps in the 24-frame progress strips.
 const SLOT_BAR_STEP = 81;
-const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
-const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
+// Unit-panel menus come from the same Chinese MessagesBundle as the rest of
+// the HUD; the English literals were only ever fallbacks and left the panels
+// untranslated on device.
+const tr = (key, fallback) => messages[key] || fallback;
+const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'].map(k => tr(k, k));
+const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'].map(k => tr(k, k));
+// Title plate under every selection panel. Most names come from the bundle;
+// a few keys are absent or mistranslated there, so keep local Chinese names.
+const UNIT_NAME_KEYS = {
+  HUMVEE: 'Humvee', BATTLE_TANK: 'BattleTank', ARTILLERY: 'Artillery',
+  MISSILE_TANK: 'MissileTank', MECHANIC: 'Mechanic', TRUCK: 'Truck',
+  FIGHTER_PLANE: 'FighterPlane', HELICOPTER: 'Helicopter', GUNBOAT: 'Gunboat',
+  SUBMARINE: 'Submarine', CRUISER: 'Cruiser', CARRIER: 'Carrier',
+  HOVERCRAFT: 'Hovercraft', BASE_STATION: 'BaseStation', SHIPYARD: 'Shipyard',
+  AIRFIELD: 'Airfield', OILFIELD: 'OilField',
+};
+const UNIT_NAME_OVERRIDES = {
+  GENERAL: '将军', '4X4': '四驱车', CHINNOOK: '运输直升机',
+  TRANSPORT: '运输船', INFANTRY: '步兵',
+};
+function unitName(t) {
+  if (!t) return '';
+  if (UNIT_NAME_OVERRIDES[t.key]) return UNIT_NAME_OVERRIDES[t.key];
+  const key = UNIT_NAME_KEYS[t.key];
+  return (key && messages[key]) || t.name;
+}
 // SelectionPanelBase.domains/layers: ground/base, air/upper, water/base, water/under.
 const DAMAGE_CATEGORIES = [
   [Domain.Ground, Layer.Base], [Domain.Air, Layer.Upper],
@@ -132,8 +156,11 @@ class Hud {
     const lh = o.lineHeight || 22;
     if (this.ui.font && this.ui.font.glyphs.size && this.ui.images['texture_font_zh.png']) {
       // HUD coordinates are already y-down (BatchRenderer's -2/h MVP):
-      // y is the line top, exactly what BMFont.draw expects.
-      this.ui.font.draw(ctx, value, x, y, o);
+      // y is the line top, exactly what BMFont.draw expects. A one-pixel dark
+      // keyline is the default: HUD text sits over the map, not a flat panel.
+      // Pass fx: null for labels that already draw their own shadow copy.
+      const fx = o.fx === undefined ? 'hud' : o.fx;
+      this.ui.font.draw(ctx, value, x, y, fx ? { ...o, fx } : o);
       return;
     }
     ctx.save();
@@ -180,11 +207,20 @@ class Hud {
     const sel = [...renderer.selected].map(id => world.unitById(id))
       .filter(u => u && !world.isDestroyed(u) && u.owner === 0);
     this.selectedUnits = sel;
+    // GameScene.Move: a map order keeps selectedUnits so the destination
+    // marker stays visible, but every panel is collapsed. Selecting another
+    // unit changes the set and returns to Default, reopening its panel.
+    const sig = sel.map(u => u.id).join(',');
+    if (sig !== this._selectionSig) {
+      this._selectionSig = sig;
+      this.game.orderScene = false;
+    }
     if (sel.length >= 2) this.panel = 'squad';
     else if (sel.length === 1) {
       const t = UNIT_TYPES[sel[0].typeId];
       this.panel = t.speed === 0 ? 'building' : (t.capacity > 0 ? 'carrier' : 'single');
     } else this.panel = null;
+    if (this.game.orderScene) this.panel = null;
     this._panelUnit = sel.length === 1 ? sel[0] : null;
   }
 
@@ -545,8 +581,8 @@ class Hud {
     else if (kind === 'carrier') this.drawCarrierPanel(world, o);
     else if (kind === 'single') this.drawSinglePanel(world, o);
     else this.drawSquadPanel(world, o);
-    if (u) this.label(UNIT_TYPES[u.typeId].name, o.x + 43, o.y + bg.h + 7, {
-      maxWidth: 122, align: 'center', color: '#b0b0b0', size: 13,
+    if (u) this.label(unitName(UNIT_TYPES[u.typeId]), o.x + 43, o.y + bg.h + 7, {
+      maxWidth: 122, align: 'center', color: '#b0b0b0', size: 13, fx: 'title',
     });
   }
 

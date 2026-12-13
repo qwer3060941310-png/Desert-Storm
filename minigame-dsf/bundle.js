@@ -5160,6 +5160,25 @@ const COLORS = {
   toastBg: 'rgba(0,0,0,0.78)',
 };
 
+// Text treatment for the bitmap font. Effects are opt-in (BMFont keeps its
+// original one-blit-per-glyph path when no fx is given), so panel body copy
+// stays cheap while titles and combat readouts get a military metal finish.
+const FONT_FX = {
+  plain: null,
+  // White labels drawn over the map: a tight dark keyline keeps them legible.
+  hud: { shadow: { dx: 1, dy: 1, color: '#05080c', alpha: 0.85 } },
+  // Button captions: deeper drop shadow matches the carved GUI frames.
+  button: { shadow: { dx: 1, dy: 2, color: '#05080c', alpha: 0.8 } },
+  // Section titles: raised bevel + drop shadow, like stamped metal plates.
+  title: { emboss: true, shadow: { dx: 1, dy: 2, color: '#05080c', alpha: 0.72 } },
+  // Scores/alerts: dark keyline plus a muted amber halo, 10% larger.
+  highlight: {
+    scale: 1.1,
+    outline: { width: 1, color: '#05080c', alpha: 0.9 },
+    glow: { color: '#ffd76a', alpha: 0.26, radius: 2 },
+  },
+};
+
 const FRAMES = {
   mainMenuBase: { x: 0, y: 160, w: 223, h: 71 },
   mainMenuButton: { fx: [392, 392, 392, 392], fy: [580, 672, 718, 764], w: 186, h: 45 },
@@ -5299,7 +5318,7 @@ const LAYOUT = {
   fontLineHeight: 22,
 };
 
-module.exports = { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_FRAMES, HUD_STYLES, HUD_LAYOUT, FACTION_IDS };
+module.exports = { COLORS, FONT_FX, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_FRAMES, HUD_STYLES, HUD_LAYOUT, FACTION_IDS };
 
 };
 __m["js/ui.js"]=function(module,require){
@@ -5307,7 +5326,7 @@ __m["js/ui.js"]=function(module,require){
 // nine-patch panels, the shared scrolling menu background and resource loading.
 const { loadImage, loadSubpackage, peekLoadErrors, recordLoadError } = require("js/sprites.js");
 const { textFor } = require("js/embedded-text.js");
-const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
+const { COLORS, FONT_FX, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
 
 const UI_IMAGE_NAMES = ['launcher_bg.png', 'logo_application.png', 'menu_background.png', 'texture_font_zh.png'];
 
@@ -5364,6 +5383,53 @@ function readText(path) {
   });
 }
 
+// Resolve a named preset ('title', 'button', ...) to the object in ui-config.
+function resolveFontFx(fx) {
+  if (!fx) return null;
+  if (typeof fx === 'string') return FONT_FX[fx] || null;
+  return fx;
+}
+
+// Expand a preset into ordered (offset, colour, alpha) passes. Every pass
+// reuses the same glyph rectangle through tinted(), so the atlas is sampled
+// once and the coloured copies are cached per glyph/colour.
+function fontFxPasses(fx) {
+  const passes = [];
+  if (!fx) return passes;
+  if (fx.outline) {
+    const w = Math.max(1, fx.outline.width || 1);
+    const alpha = fx.outline.alpha == null ? 0.9 : fx.outline.alpha;
+    const color = fx.outline.color || '#05080c';
+    for (let ox = -w; ox <= w; ox++) {
+      for (let oy = -w; oy <= w; oy++) {
+        if (ox || oy) passes.push({ ox, oy, color, alpha });
+      }
+    }
+  }
+  if (fx.glow) {
+    const r = Math.max(1, fx.glow.radius || 2);
+    const alpha = fx.glow.alpha == null ? 0.25 : fx.glow.alpha;
+    const color = fx.glow.color || '#ffe000';
+    passes.push({ ox: -r, oy: 0, color, alpha }, { ox: r, oy: 0, color, alpha },
+      { ox: 0, oy: -r, color, alpha }, { ox: 0, oy: r, color, alpha });
+  }
+  if (fx.emboss) {
+    passes.push({ ox: -1, oy: -1, color: '#ffffff', alpha: 0.32 });
+    passes.push({ ox: 1, oy: 1, color: '#000000', alpha: 0.55 });
+  }
+  if (fx.shadow) {
+    const shadows = Array.isArray(fx.shadow) ? fx.shadow : [fx.shadow];
+    for (const s of shadows) {
+      if (!s) continue;
+      passes.push({
+        ox: s.dx || 0, oy: s.dy === undefined ? 1 : s.dy,
+        color: s.color || '#05080c', alpha: s.alpha == null ? 0.7 : s.alpha,
+      });
+    }
+  }
+  return passes;
+}
+
 class BMFont {
   constructor(fntText, image) {
     this.image = image;
@@ -5373,8 +5439,11 @@ class BMFont {
     this.capHeight = 17;
     this._tinted = new Map();
     this._fallbackLines = [];
+    this.size = 21;
 
     if (!fntText) return;
+    const info = /size=(\d+)/.exec(fntText);
+    if (info) this.size = parseInt(info[1], 10);
     for (const line of fntText.split(/\r?\n/)) {
       if (!line.startsWith('char ')) continue;
       const g = {};
@@ -5397,36 +5466,45 @@ class BMFont {
 
   glyph(ch) { return this.glyphs.get(ch.charCodeAt(0)) || null; }
 
-  measure(text) {
+  // An opt-in multiplier for glyph geometry. 1 keeps the original pixel
+  // layout; the clamp stops a bad preset from covering the whole screen.
+  scaleFor(options) {
+    const s = options && Number(options.scale);
+    return Number.isFinite(s) && s > 0 ? Math.max(0.25, Math.min(4, s)) : 1;
+  }
+
+  measure(text, scale) {
+    const s = scale || 1;
     let width = 0;
     for (let i = 0; i < text.length; i++) {
       const g = this.glyph(text.charAt(i));
-      if (g) width += g.xadvance;
+      if (g) width += g.xadvance * s;
     }
     return width;
   }
 
-  fitCount(text, start, maxWidth) {
+  fitCount(text, start, maxWidth, scale) {
+    const s = scale || 1;
     let used = 0;
     let count = 0;
     while (start + count < text.length) {
       const g = this.glyph(text.charAt(start + count));
       if (g) {
-        if (count > 0 && used + g.width + g.xoffset > maxWidth) break;
-        used += g.xadvance;
+        if (count > 0 && used + (g.width + g.xoffset) * s > maxWidth) break;
+        used += g.xadvance * s;
       }
       count++;
     }
     return Math.max(1, count);
   }
 
-  wrap(text, maxWidth) {
+  wrap(text, maxWidth, scale) {
     const lines = [];
     for (const paragraph of String(text == null ? '' : text).split('\n')) {
       let pos = 0;
       if (paragraph.length === 0) { lines.push(''); continue; }
       do {
-        const count = this.fitCount(paragraph, pos, maxWidth);
+        const count = this.fitCount(paragraph, pos, maxWidth, scale);
         lines.push(paragraph.slice(pos, pos + count));
         pos += count;
       } while (pos < paragraph.length);
@@ -5468,28 +5546,42 @@ class BMFont {
       [COLORS.listText]: 0.82,
     };
     const alpha = plainAlpha[color];
+    const scale = this.scaleFor(opts);
+    const passes = fontFxPasses(resolveFontFx(opts.fx));
     ctx.save();
-    if (alpha !== undefined) ctx.globalAlpha = (ctx.globalAlpha) * alpha;
-    const lines = opts.maxWidth > 0 ? this.wrap(text, opts.maxWidth) : String(text == null ? '' : text).split('\n');
+    const baseAlpha = ctx.globalAlpha;
+    if (alpha !== undefined) ctx.globalAlpha = baseAlpha * alpha;
+    const lines = opts.maxWidth > 0 ? this.wrap(text, opts.maxWidth, scale) : String(text == null ? '' : text).split('\n');
     for (let row = 0; row < lines.length; row++) {
       const line = lines[row];
-      const lineW = this.measure(line);
+      const lineW = this.measure(line, scale);
       let startX = x;
       if (opts.align === 'center') startX += ((opts.maxWidth || 0) - lineW) / 2;
       else if (opts.align === 'right') startX += (opts.maxWidth || 0) - lineW;
-      const lineY = y + row * this.lineHeight;
+      const lineY = y + row * this.lineHeight * scale;
       let penX = startX;
       for (let i = 0; i < line.length; i++) {
         const g = this.glyph(line.charAt(i));
-        if (!g || !g.width || !g.height) { if (g) penX += g.xadvance; continue; }
+        if (!g || !g.width || !g.height) { if (g) penX += g.xadvance * scale; continue; }
+        const dw = g.width * scale;
+        const dh = g.height * scale;
+        const dx = Math.round(penX + g.xoffset * scale);
+        const dy = Math.round(lineY + this.ascent * scale + g.yoffset * scale);
         const isTinted = alpha === undefined;
         const img = isTinted ? this.tinted(g, color) : this.image;
         const sx = isTinted ? 0 : g.x;
         const sy = isTinted ? 0 : g.y;
-        const dx = Math.round(penX + g.xoffset);
-        const dy = Math.round(lineY + this.ascent + g.yoffset);
-        ctx.drawImage(img, sx, sy, g.width, g.height, dx, dy, g.width, g.height);
-        penX += g.xadvance;
+        if (passes.length) {
+          const passAlpha = baseAlpha * (alpha === undefined ? 1 : alpha);
+          for (const p of passes) {
+            ctx.globalAlpha = passAlpha * p.alpha;
+            ctx.drawImage(this.tinted(g, p.color), 0, 0, g.width, g.height,
+              dx + Math.round(p.ox * scale), dy + Math.round(p.oy * scale), dw, dh);
+          }
+          ctx.globalAlpha = passAlpha;
+        }
+        ctx.drawImage(img, sx, sy, g.width, g.height, dx, dy, dw, dh);
+        penX += g.xadvance * scale;
       }
     }
     ctx.restore();
@@ -5786,7 +5878,8 @@ class UI {
     if (this.font && this.font.glyphs.size && this.images['texture_font_zh.png']) {
       // Menu coordinates are bottom-left: y is the text baseline. Convert it
       // into the y-down line top, then let draw() advance lines downward.
-      this.font.draw(this.ctx, value, x, this.h - y - this.font.capHeight, opts);
+      const scale = this.font.scaleFor(opts);
+      this.font.draw(this.ctx, value, x, this.h - y - this.font.capHeight * scale, opts);
       return;
     }
     const ctx = this.ctx;
@@ -5804,9 +5897,9 @@ class UI {
     ctx.restore();
   }
 
-  measure(value) { return this.font ? this.font.measure(String(value == null ? '' : value)) : String(value || '').length * 14; }
-  wrap(value, maxWidth) { return this.font ? this.font.wrap(value, maxWidth) : [String(value || '')]; }
-  lineHeight() { return this.font ? this.font.lineHeight : LAYOUT.fontLineHeight; }
+  measure(value, options) { return this.font ? this.font.measure(String(value == null ? '' : value), this.font.scaleFor(options)) : String(value || '').length * 14; }
+  wrap(value, maxWidth, options) { return this.font ? this.font.wrap(value, maxWidth, this.font.scaleFor(options)) : [String(value || '')]; }
+  lineHeight(options) { return this.font ? this.font.lineHeight * this.font.scaleFor(options) : LAYOUT.fontLineHeight; }
 
   drawButton(button) {
     const img = this.gui;
@@ -5830,7 +5923,9 @@ class UI {
       this.text(button.label, button.x, button.y + 16, { maxWidth: button.w, align: 'center', color: COLORS.black });
       this.ctx.restore();
     }
-    this.text(button.label, button.x + 1, button.y + 17, { maxWidth: button.w, align: 'center', color });
+    this.text(button.label, button.x + 1, button.y + 17, {
+      maxWidth: button.w, align: 'center', color, fx: 'button',
+    });
   }
 
   // Minimal stand-in for an atlas button so the menus stay usable when the
@@ -5873,6 +5968,7 @@ class UI {
 module.exports = {
   UI, UIButton, BMFont, MenuBackground,
   drawNinePatch, readText, loadSubpackage,
+  resolveFontFx, fontFxPasses,
 };
 
 };
@@ -5899,6 +5995,16 @@ const QUALITY_LABELS = { auto: '自动', high: '高清', balanced: '均衡', smo
 
 function format(key, arg, fallback) {
   return tr(key, fallback).replace(/\{0\}/g, String(arg));
+}
+
+// UI text coordinates are bottom-left baselines, while panels are positioned
+// by their bottom edge. A wrapped text block drawn at `top - blockHeight`
+// therefore lands one block too low. This returns the first-line baseline for
+// a block whose first line starts just below `top`; later lines extend further
+// downward because decreasing bottom-left y moves text down the canvas.
+function topAlignedTextY(ui, top) {
+  const cap = ui.font ? ui.font.capHeight : 17;
+  return top - cap - 8;
 }
 
 function localizedMapName(name) {
@@ -6038,7 +6144,9 @@ class SplashScreen extends ScreenBase {
       // The logo lives in the "ui" subpackage, so a device that cannot read
       // subpackage images lands here. Name the failing assets instead of
       // showing a bare title that looks like a finished screen.
-      ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, { color: COLORS.white });
+      ui.text('DESERT STORMFRONT', ui.w / 2 - 170, ui.h * 0.62, {
+        color: COLORS.white, fx: 'title', scale: 1.2,
+      });
       const errors = this.game && this.game.loadErrors ? this.game.loadErrors() : [];
       if (errors.length) {
         ui.text('贴图加载失败：' + errors.slice(0, 3).join('；'),
@@ -6129,7 +6237,9 @@ class MainMenuScreen extends ScreenBase {
     ui.ninePatch(FRAMES.menuPanel, this.stats.x, this.stats.y, this.stats.w, this.stats.h);
     const sx = this.stats.x + 25;
     const sw = 230;
-    ui.text('STATISTICS', sx, this.stats.y + this.stats.h - 30, { maxWidth: sw, align: 'center', color: COLORS.panelTitle });
+    ui.text('STATISTICS', sx, this.stats.y + this.stats.h - 30, {
+      maxWidth: sw, align: 'center', color: COLORS.panelTitle, fx: 'title',
+    });
     // One row per statistic: caption on the left, value(s) on the same line on
     // the right, divider below. Rows are kept bottom-up so the panel reads
     // top-down (high score first) like the original.
@@ -6209,7 +6319,21 @@ class LobbyScreen extends ScreenBase {
       const style = i === 0 ? FRAMES.lobbyHost : FRAMES.lobbyRoom;
       this.buttons.push(new UIButton(s.inner.x + 5, s.inner.y + 5, style, '', { kind: i === 0 ? 'host' : 'room', row: i }));
     }
-    this.back = new UIButton(m.leftX + 19, m.leftY + 166 + 12, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    // The lobby back button sits in the bottom-right corner of the whole
+    // screen, clear of the left menu column and the room-list viewport.
+    // UIButton.y is measured from the bottom edge.
+    const margin = 18;
+    const frame = FRAMES.backPanel;
+    this.backPanel = {
+      x: w - frame.w - margin,
+      y: margin,
+      w: frame.w,
+      h: frame.h,
+    };
+    this.back = new UIButton(
+      this.backPanel.x + (frame.w - FRAMES.backButton.w) / 2,
+      this.backPanel.y + (frame.h - FRAMES.backButton.h) / 2,
+      FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
     this.buttons.push(this.back);
     this.syncButtons();
   }
@@ -6267,7 +6391,9 @@ class LobbyScreen extends ScreenBase {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.metrics.leftY + 166, FRAMES.backPanel.w, FRAMES.backPanel.h);
+    if (this.backPanel) {
+      ui.drawRegion(ui.gui, FRAMES.backPanel, this.backPanel.x, this.backPanel.y, this.backPanel.w, this.backPanel.h);
+    }
     ui.drawButton(this.back);
     this.syncButtons();
 
@@ -6398,7 +6524,9 @@ class CampaignScreen extends ScreenBase {
     if (!this.dialog || !this.dialogBox) return;
     const ui = this.ui, b = this.dialogBox;
     ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
-    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, {
+      color: COLORS.panelTitle, maxWidth: b.w - 48, fx: 'title',
+    });
     const lines = ui.wrap(this.dialog.text, b.w - 48);
     lines.forEach((line, i) => {
       ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
@@ -6418,8 +6546,11 @@ class CampaignScreen extends ScreenBase {
     const overviewH = overviewLines.length * ui.lineHeight();
 
     if (this.step === 0) {
-      this.overviewY = innerTop - overviewH;
-      this.difficultyY = this.overviewY - 20 - 55;
+      this.overviewTop = innerTop;
+      this.overviewH = overviewH;
+      this.overviewBlockBottom = innerTop - overviewH - 5;
+      this.overviewY = topAlignedTextY(ui, innerTop);
+      this.difficultyY = this.overviewBlockBottom - 15 - 55;
       this.listX = x;
       this.listW = this.inner.w - 10;
       this.buttons.push(new UIButton(x, this.difficultyY, FRAMES.listBoxSelection, '', { kind: 'diffPrev' }));
@@ -6433,19 +6564,24 @@ class CampaignScreen extends ScreenBase {
       const storyLines = ui.wrap(story, this.inner.w - LAYOUT.scrollBarW - 10);
       const storyH = storyLines.length * ui.lineHeight();
       this.story = story;
-      this.storyY = innerTop - storyH;
+      this.storyH = storyH;
+      this.storyBlockBottom = innerTop - storyH - 5;
+      this.storyY = topAlignedTextY(ui, innerTop);
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
-      this.actionRow = { x: this.inner.x, y: this.storyY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.actionRow = { x: this.inner.x, y: this.storyBlockBottom - 13 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Start', '开始'), { kind: 'start' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else if (this.step === 3) {
       const progress = this.game && this.game.campaign;
       const complete = progress ? progress.getCampaignCompleteText() : CAMPAIGN_COMPLETE_TEXT;
       const completeLines = ui.wrap(complete, this.inner.w - LAYOUT.scrollBarW - 10);
+      const completeH = completeLines.length * ui.lineHeight();
       this.completeText = complete;
-      this.completeY = innerTop - completeLines.length * ui.lineHeight();
+      this.completeH = completeH;
+      this.completeBlockBottom = innerTop - completeH - 5;
+      this.completeY = topAlignedTextY(ui, innerTop);
       const highlightX = this.inner.x + (this.inner.w - FRAMES.rowHighlight.w) / 2;
-      this.actionRow = { x: this.inner.x, y: this.completeY - 18 - 55, w: this.inner.w, h: 55, hx: highlightX };
+      this.actionRow = { x: this.inner.x, y: this.completeBlockBottom - 13 - 55, w: this.inner.w, h: 55, hx: highlightX };
       this.buttons.push(new UIButton(highlightX + 2, this.actionRow.y + 2, FRAMES.menuButton, tr('Restart', '重新开始'), { kind: 'restartCampaign' }));
       this.scrollMax = Math.max(0, this.inner.y - this.actionRow.y);
     } else {
@@ -6455,8 +6591,10 @@ class CampaignScreen extends ScreenBase {
       for (let i = 0; i < MISSIONS.length; i++) {
         const state = progress ? progress.missionState(i + 1)
           : (i === 0 ? 'current' : (i < 3 ? 'completed' : 'locked'));
+        const rowY = this.missionY - i * 84;
         this.missions.push({
           index: i, state,
+          textY: topAlignedTextY(ui, rowY + FRAMES.missionLocked.h),
           text: state === 'locked'
             ? format('MissionXLocked', i + 1, '任务 {0} 已锁定.')
             : state === 'completed'
@@ -6562,9 +6700,13 @@ class CampaignScreen extends ScreenBase {
     this.scorePanels.forEach((p, i) => ui.ninePatch(FRAMES.menuPanel, p.x, p.y, p.w, p.h));
     ui.text(tr('CurrentScore', '当前得分'), this.scorePanels[0].x + 30, this.scorePanels[0].y + 23, { color: COLORS.caption });
     const progress = this.game && this.game.campaign;
-    ui.text(String(progress ? progress.getScore() : 0), this.scorePanels[0].x, this.scorePanels[0].y + 8, { maxWidth: this.scorePanels[0].w - 30, align: 'right', color: COLORS.red });
+    ui.text(String(progress ? progress.getScore() : 0), this.scorePanels[0].x, this.scorePanels[0].y + 8, {
+      maxWidth: this.scorePanels[0].w - 30, align: 'right', color: COLORS.red, fx: 'highlight',
+    });
     ui.text(tr('HighScore', '最高分数'), this.scorePanels[1].x + 30, this.scorePanels[1].y + 23, { color: COLORS.caption });
-    ui.text(String(progress ? progress.getHighScore() : 0), this.scorePanels[1].x, this.scorePanels[1].y + 8, { maxWidth: this.scorePanels[1].w - 30, align: 'right', color: COLORS.red });
+    ui.text(String(progress ? progress.getHighScore() : 0), this.scorePanels[1].x, this.scorePanels[1].y + 8, {
+      maxWidth: this.scorePanels[1].w - 30, align: 'right', color: COLORS.red, fx: 'highlight',
+    });
 
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(gui, FRAMES.backPanel, m.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
@@ -6575,8 +6717,8 @@ class CampaignScreen extends ScreenBase {
       const offsetY = this.scrollOffset;
       if (this.step === 0) {
         const overview = tr('CampaignOverviewETC', '指挥一场正义与邪恶的战斗.');
-        const overviewH = ui.wrap(overview, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.overviewY - 5 + offsetY, this.inner.w, overviewH + 10);
+        const overviewH = this.overviewH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.overviewBlockBottom + offsetY, this.inner.w, overviewH + 10);
         ui.text(overview, this.inner.x + 5, this.overviewY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         ui.ninePatch(FRAMES.listPanel, this.listX, this.difficultyY + offsetY, this.listW, 55);
         this.drawListBox(ui, format('DifficultyX', this.difficultyNames[this.difficulty], '难度: {0}'));
@@ -6584,15 +6726,15 @@ class CampaignScreen extends ScreenBase {
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else if (this.step === 1) {
-        const storyH = ui.wrap(this.story, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.storyY - 5 + offsetY, this.inner.w, storyH + 10);
+        const storyH = this.storyH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.storyBlockBottom + offsetY, this.inner.w, storyH + 10);
         ui.text(this.story, this.inner.x + 5, this.storyY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
         ui.drawRegion(gui, FRAMES.rowHighlight, this.actionRow.hx, actionY + 2, FRAMES.rowHighlight.w, FRAMES.rowHighlight.h);
       } else if (this.step === 3) {
-        const completeH = ui.wrap(this.completeText, this.inner.w - LAYOUT.scrollBarW - 10).length * ui.lineHeight();
-        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeY - 5 + offsetY, this.inner.w, completeH + 10);
+        const completeH = this.completeH;
+        ui.ninePatch(FRAMES.listPanel, this.inner.x, this.completeBlockBottom + offsetY, this.inner.w, completeH + 10);
         ui.text(this.completeText, this.inner.x + 5, this.completeY + offsetY, { maxWidth: this.inner.w - LAYOUT.scrollBarW - 10, color: COLORS.white });
         const actionY = this.actionRow.y + offsetY;
         ui.ninePatch(FRAMES.rowPanel, this.actionRow.x, actionY, this.actionRow.w, this.actionRow.h);
@@ -6608,7 +6750,7 @@ class CampaignScreen extends ScreenBase {
             const b = this.buttons.find(v => v.data.kind === 'mission' && v.data.row === mission.index);
             if (b) ui.drawButton(b);
           }
-          ui.text(mission.text, this.inner.x + 74, y, { maxWidth: this.inner.w - 79 - LAYOUT.scrollBarW, color: COLORS.white });
+          ui.text(mission.text, this.inner.x + 74, mission.textY + this.scrollOffset, { maxWidth: this.inner.w - 79 - LAYOUT.scrollBarW, color: COLORS.white });
         }
         const dy = this.difficultyY + this.scrollOffset;
         if (dy > this.inner.y - 60 && dy < this.inner.y + this.inner.h) {
@@ -6745,7 +6887,7 @@ class PanelScreen extends ScreenBase {
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
-      maxWidth: this.inner.w - 10, color: COLORS.panelTitle,
+      maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
     this.drawRows();
     for (const b of this.buttons) ui.drawButton(b);
@@ -6922,7 +7064,9 @@ class SkirmishSetupScreen extends PanelScreen {
     if (!this.dialog || !this.dialogBox) return;
     const ui = this.ui, b = this.dialogBox;
     ui.ninePatch(FRAMES.dialogPanel, b.x, b.y, b.w, b.h);
-    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, { color: COLORS.panelTitle, maxWidth: b.w - 48 });
+    ui.text(this.dialog.title, b.x + 24, b.y + b.h - 36, {
+      color: COLORS.panelTitle, maxWidth: b.w - 48, fx: 'title',
+    });
     ui.wrap(this.dialog.text, b.w - 48).forEach((line, i) => {
       ui.text(line, b.x + 24, b.y + b.h - 72 - i * ui.lineHeight(), { maxWidth: b.w - 48, color: COLORS.white });
     });
@@ -7151,7 +7295,7 @@ class OptionsScreen extends PanelScreen {
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
     ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
-      maxWidth: this.inner.w - 10, color: COLORS.panelTitle,
+      maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
     this.syncButtons();
     ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h - 30, () => {
@@ -7479,6 +7623,7 @@ class Game {
     this.renderer.selected.clear();
     this.multiplayer = null;
     this.sessionMode = null;
+    this.orderScene = false; // GameScene.Move: keep selection, collapse panels
     this.net = null;
     // The first-launch loading artwork; the splash screen fades it out.
     this.loadingOverlay = null;
@@ -7825,6 +7970,7 @@ class Game {
     }
     if (next === 'playing') {
       this.gameOverAt = null;
+      this.orderScene = false;
       this.renderer.buildMode = null;
       this.dragStart = null;
       this.dragMoved = false;
@@ -7871,18 +8017,21 @@ class Game {
 
   zoom(delta) { return this.zoomTo(delta > 0 ? 1 : 0.5); }
 
-  // GameScreen.handleInput(): an order placed on the map closes the selection
-  // panel, collapses the group bar and returns to GameScene.Default.
-  closeSelectionAfterOrder() {
+  // GameScreen.handleInput(): a successful map order keeps selectedUnits (the
+  // guard-position marker is drawn from that set, so clearing it hid the target
+  // until the player tapped the unit again) and switches to GameScene.Move,
+  // which collapses the panels. A rejected order falls back to Default/Build
+  // and clears the selection, exactly like the original.
+  closeSelectionAfterOrder(keepSelection = false) {
     // A map order must also drop the hover/target marks: an unowned building
     // stayed lit simply because the pointer was still over it after the tap.
     this.renderer.hovered.clear();
     this.renderer.targeted.clear();
-    if (this.renderer.selected.size === 0) return;
-    this.renderer.selected.clear();
+    if (!keepSelection) this.renderer.selected.clear();
     this.renderer.orderMode = null;
     this.hud.groupExpanded = false;
     this.hud.selectedGroup = -1;
+    this.orderScene = keepSelection;
     this.notifyTutorial('ClosePanel');
   }
 
@@ -8417,31 +8566,34 @@ class Game {
       const ids = [...this.renderer.selected];
       const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
       const picked = this.pickUnit(wx, wy, sx, sy);
+      let placed = false;
       if (mode === 'rally') {
-        if (picked && picked.owner !== HUMAN_ID) emit({ type: 'StopUnitsCommand', unitIds: ids });
-        else if (ids.length === 1 && !emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy })) {
-          this.markInvalidClick(null, sx, sy);
+        if (picked && picked.owner !== HUMAN_ID) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
+        else if (ids.length === 1) {
+          placed = emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
+          if (!placed) this.markInvalidClick(null, sx, sy);
         }
         this.notifyTutorial('MoveGroundToEnemyFixed');
-        this.closeSelectionAfterOrder();
+        this.closeSelectionAfterOrder(placed);
         return;
       }
       // Teammates are never attack targets (Player.isEnemyOf); neutral units
       // are still targetable so a capturing unit can walk up to a neutral base.
       if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
-        if (ids.length === 1) emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
-        else if (ids.length > 1) emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
+        if (ids.length === 1) placed = emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
+        else if (ids.length > 1) placed = emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
         // 'deploy' is GameScene.Build after picking a finished panel slot: the
         // map click sends the docked unit out with a plain move order.
-        emit(mode === 'patrol' || mode === 'deploy'
+        placed = emit(mode === 'patrol' || mode === 'deploy'
           ? { type: 'MoveToCommand', unitId: ids[0], targetX: wx, targetY: wy }
           : { type: 'AttackGroundCommand', unitId: ids[0], targetX: wx, targetY: wy });
       } else if (ids.length > 1) {
-        emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
+        placed = emit({ type: 'MoveFormationCommand', unitIds: ids, targetX: wx, targetY: wy });
       }
+      if (!placed) this.markInvalidClick(null, sx, sy);
       this.notifyTutorial('MoveGroundToEnemyFixed');
-      this.closeSelectionAfterOrder();
+      this.closeSelectionAfterOrder(placed);
       return;
     }
 
@@ -8498,18 +8650,20 @@ class Game {
     this.notifyTutorial('MoveGroundToEnemyFixed');
     this.notifyTutorial('MoveGroundToMobileHost');
     this.notifyTutorial('MoveMobileHost');
+    let placed = false;
     if (ids.length === 1) {
-      this.world.applyCommand({
+      placed = this.world.applyCommand({
         type: 'MoveToCommand', playerId: HUMAN_ID,
         unitId: ids[0], targetX: wx, targetY: wy,
       });
     } else if (ids.length > 1) {
-      this.world.applyCommand({
+      placed = this.world.applyCommand({
         type: 'MoveFormationCommand', playerId: HUMAN_ID,
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }
-    this.closeSelectionAfterOrder();
+    if (!placed && ids.length > 0) this.markInvalidClick(null, sx, sy);
+    this.closeSelectionAfterOrder(placed);
     // Tapping empty ground must not pre-select the army: the left panel is
     // shown only after the player taps a unit/building.
   }
@@ -8582,181 +8736,181 @@ const MISSIONS = [
   {
     "index": 1,
     "key": "Mission001DescriptionDesertStormfrontV01ETC",
-    "description": "Deploying from nearby Kuwait, Abadan (Iran) becomes the USA's first target.",
+    "description": "从附近的科威特出发，阿巴丹（伊朗）成为美军的首要目标。",
     "map": "campaign001"
   },
   {
     "index": 2,
     "key": "Mission002DescriptionDesertStormfrontV01ETC",
-    "description": "There is a local rebel uprising. Eradicate all rebel forces! France is on its way to help.",
+    "description": "当地爆发了叛乱。消灭所有叛军！法军正在赶来支援。",
     "map": "campaign002"
   },
   {
     "index": 3,
     "key": "Mission003DescriptionDesertStormfrontV01ETC",
-    "description": "Transition to our next objective, Shiraz (Iran), is halted by a destroyed bridge. Find a way around while keeping the supply truck safe.",
+    "description": "通往下一目标设拉子（伊朗）的道路被炸毁的桥梁阻断。绕过障碍，同时确保补给卡车安全。",
     "map": "campaign003"
   },
   {
     "index": 4,
     "key": "Mission004DescriptionDesertStormfrontV01ETC",
-    "description": "A nuclear enrichment facility has been located outside of Abadan. It is crucial that we stop all production in the facility.",
+    "description": "阿巴丹郊外发现了一处核浓缩设施。必须阻止该设施继续生产。",
     "map": "campaign004"
   },
   {
     "index": 5,
     "key": "Mission005DescriptionDesertStormfrontV01ETC",
-    "description": "Afghanistan and Iraq have pledged alliance to Iran. England attacks its first target, Az Zubayr (Iraq).",
+    "description": "阿富汗与伊拉克已宣布与伊朗结盟。英军开始进攻首个目标——祖拜尔（伊拉克）。",
     "map": "campaign005"
   },
   {
     "index": 6,
     "key": "Mission006DescriptionDesertStormfrontV01ETC",
-    "description": "France invades Bandar Abbas (Iran) but quickly finds itself overwhelmed. France must hold out until help arrives.",
+    "description": "法军进攻阿巴斯港（伊朗），却很快陷入苦战。法军必须坚守到援军抵达。",
     "map": "campaign006"
   },
   {
     "index": 7,
     "key": "Mission007DescriptionDesertStormfrontV01ETC",
-    "description": "Continuing the journey from Abadan to Shiraz, the USA find themselves ambushed and must hold out in a small town.",
+    "description": "从阿巴丹向设拉子推进途中，美军遭遇伏击，必须在一座小镇内坚守。",
     "map": "campaign007"
   },
   {
     "index": 8,
     "key": "Mission008DescriptionDesertStormfrontV01ETC",
-    "description": "A key oil field outside of Shiraz must be captured before we can proceed further.",
+    "description": "继续前进前，必须先夺取设拉子郊外的一处关键油田。",
     "map": "campaign008"
   },
   {
     "index": 9,
     "key": "Mission009DescriptionDesertStormfrontV01ETC",
-    "description": "The USA have arrived at Shiraz but must quickly get a supply truck into town and set up base before enemy reinforcements arrive.",
+    "description": "美军已抵达设拉子，必须在敌军增援到来前迅速将补给卡车开进城内并建立基地。",
     "map": "campaign009"
   },
   {
     "index": 10,
     "key": "Mission010DescriptionDesertStormfrontV01ETC",
-    "description": "Iran attempts to reclaim Shiraz with the help of Iraq. Survive the onslaught until your allies arrive to your aid.",
+    "description": "伊朗在伊拉克协助下试图夺回设拉子。顶住猛攻，坚持到盟军赶到。",
     "map": "campaign010"
   },
   {
     "index": 11,
     "key": "Mission011DescriptionDesertStormfrontV01ETC",
-    "description": "A triple assault is unleashed on Basra (Iraq) by the USA, France and England.",
+    "description": "美军、法军与英军对巴士拉（伊拉克）发动三路夹击。",
     "map": "campaign011"
   },
   {
     "index": 12,
     "key": "Mission012DescriptionDesertStormfrontV01ETC",
-    "description": "Saudi Arabia has joined alliance with Iraq and Iran. A Saudi Arabian fleet attacks France, England and the USA in the Persian Gulf.",
+    "description": "沙特阿拉伯与伊拉克、伊朗结盟。沙特舰队在波斯湾袭击法国、英国和美国部队。",
     "map": "campaign012"
   },
   {
     "index": 13,
     "key": "Mission013DescriptionDesertStormfrontV01ETC",
-    "description": "Advancing forward, the USA attack Baghdad (Iraq). Conquer the city.",
+    "description": "美军继续推进，进攻巴格达（伊拉克）。占领这座城市。",
     "map": "campaign013"
   },
   {
     "index": 14,
     "key": "Mission014DescriptionDesertStormfrontV01ETC",
-    "description": "The USA attack an oil refining facility in Iran. Iraq aides Iran in their defense.",
+    "description": "美军袭击伊朗境内的一处炼油设施。伊拉克协助伊朗进行防御。",
     "map": "campaign014"
   },
   {
     "index": 15,
     "key": "Mission015DescriptionDesertStormfrontV01ETC",
-    "description": "England brings the fight to Saudi Arabia by attacking the city of Jeddah (Saudi Arabia).",
+    "description": "英军进攻吉达（沙特阿拉伯），将战火引向沙特本土。",
     "map": "campaign015"
   },
   {
     "index": 16,
     "key": "Mission016DescriptionDesertStormfrontV01ETC",
-    "description": "England advances to attack Mecca (Saudi Arabia).",
+    "description": "英军继续推进，进攻麦加（沙特阿拉伯）。",
     "map": "campaign016"
   },
   {
     "index": 17,
     "key": "Mission017DescriptionDesertStormfrontV01ETC",
-    "description": "Italy joins the war and assaults Medina (Saudi Arabia). France joins the battle.",
+    "description": "意大利加入战争并进攻麦地那（沙特阿拉伯）。法国也投入战斗。",
     "map": "campaign017"
   },
   {
     "index": 18,
     "key": "Mission018DescriptionDesertStormfrontV01ETC",
-    "description": "A nuclear enrichment facility in Qom (Iran) is attacked by the USA.",
+    "description": "美军袭击伊朗库姆的一处核浓缩设施。",
     "map": "campaign018"
   },
   {
     "index": 19,
     "key": "Mission019DescriptionDesertStormfrontV01ETC",
-    "description": "Egypt joins Saudi Arabia in an attempt to reclaim Jeddah from England.",
+    "description": "埃及加入沙特一方，试图从英军手中夺回吉达。",
     "map": "campaign019"
   },
   {
     "index": 20,
     "key": "Mission020DescriptionDesertStormfrontV01ETC",
-    "description": "France launches an attack on Farah (Afghanistan).",
+    "description": "法军对阿富汗法拉发动进攻。",
     "map": "campaign020"
   },
   {
     "index": 21,
     "key": "Mission021DescriptionDesertStormfrontV01ETC",
-    "description": "Iran attempts to reclaim several oil fields from the USA.",
+    "description": "伊朗试图从美军手中夺回数处油田。",
     "map": "campaign021"
   },
   {
     "index": 22,
     "key": "Mission022DescriptionDesertStormfrontV01ETC",
-    "description": "The USA target an oil field off the coast of Iran.",
+    "description": "美军将目标锁定在伊朗近海的一处油田。",
     "map": "campaign022"
   },
   {
     "index": 23,
     "key": "Mission023DescriptionDesertStormfrontV01ETC",
-    "description": "Italy and France join up to attack Cairo (Egypt).",
+    "description": "意大利与法国联手进攻开罗（埃及）。",
     "map": "campaign023"
   },
   {
     "index": 24,
     "key": "Mission024DescriptionDesertStormfrontV01ETC",
-    "description": "After capturing Cairo, Egypt switches side. Riyadh (Saudi Arabia) is attacked by Italy, France and Egypt.",
+    "description": "攻占开罗后，埃及倒戈。意大利、法国和埃及军队进攻利雅得（沙特阿拉伯）。",
     "map": "campaign024"
   },
   {
     "index": 25,
     "key": "Mission025DescriptionDesertStormfrontV01ETC",
-    "description": "Saudi Arabia has surrendered. France, England and the USA attack Kabul (Afghanistan).",
+    "description": "沙特阿拉伯已投降。法国、英国和美国军队进攻喀布尔（阿富汗）。",
     "map": "campaign025"
   },
   {
     "index": 26,
     "key": "Mission026DescriptionDesertStormfrontV01ETC",
-    "description": "Afghanistan is attempting to destroy its own capital to prevent extraction of military intelligence. Do not let a single truck reach the target zone!",
+    "description": "阿富汗正试图摧毁自己的首都，以阻止军事情报被获取。绝不能让任何一辆卡车抵达目标区域！",
     "map": "campaign026"
   },
   {
     "index": 27,
     "key": "Mission027DescriptionDesertStormfrontV01ETC",
-    "description": "Accepting failure, Afghanistan surrenders. The USA target a major airfield base in Kermanshah (Iran).",
+    "description": "阿富汗见势不妙，宣布投降。美军随即把目标转向克尔曼沙阿（伊朗）的一座大型空军基地。",
     "map": "campaign027"
   },
   {
     "index": 28,
     "key": "Mission028DescriptionDesertStormfrontV01ETC",
-    "description": "The USA defend against a massive assault from Iraq and Iran in Baghdad. Escort the diplomats in the trucks to the Airfield.",
+    "description": "美军在巴格达抵御伊拉克与伊朗的大规模进攻。护送卡车上的外交官前往机场。",
     "map": "campaign028"
   },
   {
     "index": 29,
     "key": "Mission029DescriptionDesertStormfrontV01ETC",
-    "description": "Iraq surrenders. The USA move to claim Tehran (Iran). The USA must attack and reclaim the outskirts of the town.",
+    "description": "伊拉克投降。美军向德黑兰（伊朗）推进，必须攻占并夺回城市外围。",
     "map": "campaign029"
   },
   {
     "index": 30,
     "key": "Mission030DescriptionDesertStormfrontV01ETC",
-    "description": "The USA must set out to conquer the rest of Tehran. Iran desperately allies with local Rebels. Defeat the enemy to claim ultimate victory!",
+    "description": "美军必须继续征服德黑兰剩余区域。伊朗与地方叛军仓促结盟。击败敌人，赢得最终胜利！",
     "map": "campaign030"
   }
 ];
@@ -8766,7 +8920,7 @@ const CAMPAIGN_MAPS = ["campaign001","campaign002","campaign003","campaign004","
 const SKIRMISH_MAPS = ["skirmish001","skirmish002","skirmish003","skirmish004"];
 const TUTORIAL_MAP = "tutorial001";
 const CAMPAIGN_MISSION_INDICES = [1,7,18,24];
-const CAMPAIGN_STORY = "The Middle East has often been a land of conflict. Various motives brought war to the region, but in more recent years the Middle East has been a target for its resources. The most abundant of all, oil, is highly sought after. The blood of modern societies and with it, nations would crumble.\n\nIt's the dawn of war. Iran has started to defy demands of the Western World, halting oil exports to several countries. Desperate to gain power, the nation has began work on building a nuclear arsenal. Several bombings in the USA and France have been directly linked to the Iranian government. Actions had to be taken.\n\nWith war on their mind, USA and France have banded together to devise a plan with the goal to capture major cities, oil fields and military structures in Iran including surrounding regions. Once key locations were secured, the Western coalition would negotiate with the governments and relinquish the land back to the people. But they would find that the Middle Eastern nations would not give in so easily...\n";
+const CAMPAIGN_STORY = "中东地区向来战火不断。不同势力出于各自目的把战争带到这片土地，而近些年来的争夺焦点，逐渐转向当地蕴藏的丰富资源。其中石油最为抢手，它被视为现代社会的血液，一旦断供，许多国家都将陷入动荡。\n\n战争已迫在眉睫。伊朗开始违抗西方世界的要求，停止向多个国家出口石油。为争取主动，该国着手发展核武器。美国和法国境内接连发生的爆炸事件，被指与伊朗政府有直接关联。必须采取行动了。\n\n美国与法国决定联手制定作战计划，目标是夺取伊朗及周边地区的主要城市、油田和军事设施。一旦控制住关键据点，西方联盟便将与当地政府谈判，把土地交还给人民。然而，他们很快就会发现，中东各国不会轻易屈服……";
 const CAMPAIGN_COMPLETE_TEXT = "You have successfully completed all missions! Your strategies have proven extremely effective. You have defeated all enemy forces. Points awarded: {0}\n\nWe thank you for your service! We will consider your presence on future missions. Please stand by on future communication from us.\n\nCongratulations!\nHigh Command";
 const DIFFICULTIES = ['Casual', 'Normal', 'Hard', 'Extreme'];
 
@@ -9272,8 +9426,32 @@ const GROUP_TOGGLE = -1;
 const GROUP_SLOT_STYLES = ['groupSlotGround', 'groupSlotWater', 'groupSlotAir'];
 // BuildingPanel/CarrierUnitPanel: 81-pixel steps in the 24-frame progress strips.
 const SLOT_BAR_STEP = 81;
-const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'];
-const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'];
+// Unit-panel menus come from the same Chinese MessagesBundle as the rest of
+// the HUD; the English literals were only ever fallbacks and left the panels
+// untranslated on device.
+const tr = (key, fallback) => messages[key] || fallback;
+const COMMAND_LABELS = ['Move', 'Patrol', 'Repair', 'Auto', 'Stop'].map(k => tr(k, k));
+const SQUAD_LABELS = ['Move', 'Group', 'Repair', 'Stop'].map(k => tr(k, k));
+// Title plate under every selection panel. Most names come from the bundle;
+// a few keys are absent or mistranslated there, so keep local Chinese names.
+const UNIT_NAME_KEYS = {
+  HUMVEE: 'Humvee', BATTLE_TANK: 'BattleTank', ARTILLERY: 'Artillery',
+  MISSILE_TANK: 'MissileTank', MECHANIC: 'Mechanic', TRUCK: 'Truck',
+  FIGHTER_PLANE: 'FighterPlane', HELICOPTER: 'Helicopter', GUNBOAT: 'Gunboat',
+  SUBMARINE: 'Submarine', CRUISER: 'Cruiser', CARRIER: 'Carrier',
+  HOVERCRAFT: 'Hovercraft', BASE_STATION: 'BaseStation', SHIPYARD: 'Shipyard',
+  AIRFIELD: 'Airfield', OILFIELD: 'OilField',
+};
+const UNIT_NAME_OVERRIDES = {
+  GENERAL: '将军', '4X4': '四驱车', CHINNOOK: '运输直升机',
+  TRANSPORT: '运输船', INFANTRY: '步兵',
+};
+function unitName(t) {
+  if (!t) return '';
+  if (UNIT_NAME_OVERRIDES[t.key]) return UNIT_NAME_OVERRIDES[t.key];
+  const key = UNIT_NAME_KEYS[t.key];
+  return (key && messages[key]) || t.name;
+}
 // SelectionPanelBase.domains/layers: ground/base, air/upper, water/base, water/under.
 const DAMAGE_CATEGORIES = [
   [Domain.Ground, Layer.Base], [Domain.Air, Layer.Upper],
@@ -9385,8 +9563,11 @@ class Hud {
     const lh = o.lineHeight || 22;
     if (this.ui.font && this.ui.font.glyphs.size && this.ui.images['texture_font_zh.png']) {
       // HUD coordinates are already y-down (BatchRenderer's -2/h MVP):
-      // y is the line top, exactly what BMFont.draw expects.
-      this.ui.font.draw(ctx, value, x, y, o);
+      // y is the line top, exactly what BMFont.draw expects. A one-pixel dark
+      // keyline is the default: HUD text sits over the map, not a flat panel.
+      // Pass fx: null for labels that already draw their own shadow copy.
+      const fx = o.fx === undefined ? 'hud' : o.fx;
+      this.ui.font.draw(ctx, value, x, y, fx ? { ...o, fx } : o);
       return;
     }
     ctx.save();
@@ -9433,11 +9614,20 @@ class Hud {
     const sel = [...renderer.selected].map(id => world.unitById(id))
       .filter(u => u && !world.isDestroyed(u) && u.owner === 0);
     this.selectedUnits = sel;
+    // GameScene.Move: a map order keeps selectedUnits so the destination
+    // marker stays visible, but every panel is collapsed. Selecting another
+    // unit changes the set and returns to Default, reopening its panel.
+    const sig = sel.map(u => u.id).join(',');
+    if (sig !== this._selectionSig) {
+      this._selectionSig = sig;
+      this.game.orderScene = false;
+    }
     if (sel.length >= 2) this.panel = 'squad';
     else if (sel.length === 1) {
       const t = UNIT_TYPES[sel[0].typeId];
       this.panel = t.speed === 0 ? 'building' : (t.capacity > 0 ? 'carrier' : 'single');
     } else this.panel = null;
+    if (this.game.orderScene) this.panel = null;
     this._panelUnit = sel.length === 1 ? sel[0] : null;
   }
 
@@ -9798,8 +9988,8 @@ class Hud {
     else if (kind === 'carrier') this.drawCarrierPanel(world, o);
     else if (kind === 'single') this.drawSinglePanel(world, o);
     else this.drawSquadPanel(world, o);
-    if (u) this.label(UNIT_TYPES[u.typeId].name, o.x + 43, o.y + bg.h + 7, {
-      maxWidth: 122, align: 'center', color: '#b0b0b0', size: 13,
+    if (u) this.label(unitName(UNIT_TYPES[u.typeId]), o.x + 43, o.y + bg.h + 7, {
+      maxWidth: 122, align: 'center', color: '#b0b0b0', size: 13, fx: 'title',
     });
   }
 
@@ -11773,7 +11963,7 @@ class LoadingScreen {
     const bandTop = bandBottom - bandH;
     const boxTop = bandTop - Math.round(boxH * SLOT_TOP / BOX_H);
     const boxX = Math.round((w - barW) / 2);
-    const labelSize = clamp(Math.round(boxH * 0.32), 10, 18);
+    const labelSize = clamp(Math.round(boxH * 0.36), 11, 20);
     const pctSize = clamp(Math.round(boxH * PCT_BOX_H / BOX_H), 11, 26);
     const inset = Math.round(barW * 0.014);
 
@@ -11846,14 +12036,25 @@ class LoadingScreen {
         L.boxX + fillW - capW, L.boxTop, capW, L.boxH);
     }
 
+    // A thin dark keyline gives the boot text the same stamped-metal look as
+    // the in-game font, without depending on the UI subpackage being loaded.
+    const keyline = (value, tx, ty, fill) => {
+      ctx.fillStyle = 'rgba(3,6,10,0.9)';
+      ctx.fillText(value, tx - 1, ty);
+      ctx.fillText(value, tx + 1, ty);
+      ctx.fillText(value, tx, ty - 1);
+      ctx.fillText(value, tx, ty + 1);
+      ctx.fillStyle = fill;
+      ctx.fillText(value, tx, ty);
+    };
+
     // "LOADING" above the left end of the bar.
     ctx.textAlign = 'left';
     ctx.textBaseline = L.labelBaseline;
     ctx.font = `bold ${L.labelSize}px sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillText('LOADING', L.labelX + 1, L.labelY + 1);
-    ctx.fillStyle = GOLD;
-    ctx.fillText('LOADING', L.labelX, L.labelY);
+    keyline('LOADING', L.labelX, L.labelY, GOLD);
 
     // The real percentage inside the right end of the bar.
     const pct = Math.round(this.ratio * 100) + '%';
@@ -11862,8 +12063,7 @@ class LoadingScreen {
     ctx.font = `bold ${L.pctSize}px sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillText(pct, L.pctRight + 1, L.pctY + 1);
-    ctx.fillStyle = WHITE;
-    ctx.fillText(pct, L.pctRight, L.pctY);
+    keyline(pct, L.pctRight, L.pctY, WHITE);
     ctx.restore();
   }
 }

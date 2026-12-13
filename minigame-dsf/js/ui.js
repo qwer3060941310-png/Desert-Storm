@@ -2,7 +2,7 @@
 // nine-patch panels, the shared scrolling menu background and resource loading.
 const { loadImage, loadSubpackage, peekLoadErrors, recordLoadError } = require('./sprites.js');
 const { textFor } = require('./embedded-text.js');
-const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
+const { COLORS, FONT_FX, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require('./ui-config.js');
 
 const UI_IMAGE_NAMES = ['launcher_bg.png', 'logo_application.png', 'menu_background.png', 'texture_font_zh.png'];
 
@@ -59,6 +59,53 @@ function readText(path) {
   });
 }
 
+// Resolve a named preset ('title', 'button', ...) to the object in ui-config.
+function resolveFontFx(fx) {
+  if (!fx) return null;
+  if (typeof fx === 'string') return FONT_FX[fx] || null;
+  return fx;
+}
+
+// Expand a preset into ordered (offset, colour, alpha) passes. Every pass
+// reuses the same glyph rectangle through tinted(), so the atlas is sampled
+// once and the coloured copies are cached per glyph/colour.
+function fontFxPasses(fx) {
+  const passes = [];
+  if (!fx) return passes;
+  if (fx.outline) {
+    const w = Math.max(1, fx.outline.width || 1);
+    const alpha = fx.outline.alpha == null ? 0.9 : fx.outline.alpha;
+    const color = fx.outline.color || '#05080c';
+    for (let ox = -w; ox <= w; ox++) {
+      for (let oy = -w; oy <= w; oy++) {
+        if (ox || oy) passes.push({ ox, oy, color, alpha });
+      }
+    }
+  }
+  if (fx.glow) {
+    const r = Math.max(1, fx.glow.radius || 2);
+    const alpha = fx.glow.alpha == null ? 0.25 : fx.glow.alpha;
+    const color = fx.glow.color || '#ffe000';
+    passes.push({ ox: -r, oy: 0, color, alpha }, { ox: r, oy: 0, color, alpha },
+      { ox: 0, oy: -r, color, alpha }, { ox: 0, oy: r, color, alpha });
+  }
+  if (fx.emboss) {
+    passes.push({ ox: -1, oy: -1, color: '#ffffff', alpha: 0.32 });
+    passes.push({ ox: 1, oy: 1, color: '#000000', alpha: 0.55 });
+  }
+  if (fx.shadow) {
+    const shadows = Array.isArray(fx.shadow) ? fx.shadow : [fx.shadow];
+    for (const s of shadows) {
+      if (!s) continue;
+      passes.push({
+        ox: s.dx || 0, oy: s.dy === undefined ? 1 : s.dy,
+        color: s.color || '#05080c', alpha: s.alpha == null ? 0.7 : s.alpha,
+      });
+    }
+  }
+  return passes;
+}
+
 class BMFont {
   constructor(fntText, image) {
     this.image = image;
@@ -68,8 +115,11 @@ class BMFont {
     this.capHeight = 17;
     this._tinted = new Map();
     this._fallbackLines = [];
+    this.size = 21;
 
     if (!fntText) return;
+    const info = /size=(\d+)/.exec(fntText);
+    if (info) this.size = parseInt(info[1], 10);
     for (const line of fntText.split(/\r?\n/)) {
       if (!line.startsWith('char ')) continue;
       const g = {};
@@ -92,36 +142,45 @@ class BMFont {
 
   glyph(ch) { return this.glyphs.get(ch.charCodeAt(0)) || null; }
 
-  measure(text) {
+  // An opt-in multiplier for glyph geometry. 1 keeps the original pixel
+  // layout; the clamp stops a bad preset from covering the whole screen.
+  scaleFor(options) {
+    const s = options && Number(options.scale);
+    return Number.isFinite(s) && s > 0 ? Math.max(0.25, Math.min(4, s)) : 1;
+  }
+
+  measure(text, scale) {
+    const s = scale || 1;
     let width = 0;
     for (let i = 0; i < text.length; i++) {
       const g = this.glyph(text.charAt(i));
-      if (g) width += g.xadvance;
+      if (g) width += g.xadvance * s;
     }
     return width;
   }
 
-  fitCount(text, start, maxWidth) {
+  fitCount(text, start, maxWidth, scale) {
+    const s = scale || 1;
     let used = 0;
     let count = 0;
     while (start + count < text.length) {
       const g = this.glyph(text.charAt(start + count));
       if (g) {
-        if (count > 0 && used + g.width + g.xoffset > maxWidth) break;
-        used += g.xadvance;
+        if (count > 0 && used + (g.width + g.xoffset) * s > maxWidth) break;
+        used += g.xadvance * s;
       }
       count++;
     }
     return Math.max(1, count);
   }
 
-  wrap(text, maxWidth) {
+  wrap(text, maxWidth, scale) {
     const lines = [];
     for (const paragraph of String(text == null ? '' : text).split('\n')) {
       let pos = 0;
       if (paragraph.length === 0) { lines.push(''); continue; }
       do {
-        const count = this.fitCount(paragraph, pos, maxWidth);
+        const count = this.fitCount(paragraph, pos, maxWidth, scale);
         lines.push(paragraph.slice(pos, pos + count));
         pos += count;
       } while (pos < paragraph.length);
@@ -163,28 +222,42 @@ class BMFont {
       [COLORS.listText]: 0.82,
     };
     const alpha = plainAlpha[color];
+    const scale = this.scaleFor(opts);
+    const passes = fontFxPasses(resolveFontFx(opts.fx));
     ctx.save();
-    if (alpha !== undefined) ctx.globalAlpha = (ctx.globalAlpha) * alpha;
-    const lines = opts.maxWidth > 0 ? this.wrap(text, opts.maxWidth) : String(text == null ? '' : text).split('\n');
+    const baseAlpha = ctx.globalAlpha;
+    if (alpha !== undefined) ctx.globalAlpha = baseAlpha * alpha;
+    const lines = opts.maxWidth > 0 ? this.wrap(text, opts.maxWidth, scale) : String(text == null ? '' : text).split('\n');
     for (let row = 0; row < lines.length; row++) {
       const line = lines[row];
-      const lineW = this.measure(line);
+      const lineW = this.measure(line, scale);
       let startX = x;
       if (opts.align === 'center') startX += ((opts.maxWidth || 0) - lineW) / 2;
       else if (opts.align === 'right') startX += (opts.maxWidth || 0) - lineW;
-      const lineY = y + row * this.lineHeight;
+      const lineY = y + row * this.lineHeight * scale;
       let penX = startX;
       for (let i = 0; i < line.length; i++) {
         const g = this.glyph(line.charAt(i));
-        if (!g || !g.width || !g.height) { if (g) penX += g.xadvance; continue; }
+        if (!g || !g.width || !g.height) { if (g) penX += g.xadvance * scale; continue; }
+        const dw = g.width * scale;
+        const dh = g.height * scale;
+        const dx = Math.round(penX + g.xoffset * scale);
+        const dy = Math.round(lineY + this.ascent * scale + g.yoffset * scale);
         const isTinted = alpha === undefined;
         const img = isTinted ? this.tinted(g, color) : this.image;
         const sx = isTinted ? 0 : g.x;
         const sy = isTinted ? 0 : g.y;
-        const dx = Math.round(penX + g.xoffset);
-        const dy = Math.round(lineY + this.ascent + g.yoffset);
-        ctx.drawImage(img, sx, sy, g.width, g.height, dx, dy, g.width, g.height);
-        penX += g.xadvance;
+        if (passes.length) {
+          const passAlpha = baseAlpha * (alpha === undefined ? 1 : alpha);
+          for (const p of passes) {
+            ctx.globalAlpha = passAlpha * p.alpha;
+            ctx.drawImage(this.tinted(g, p.color), 0, 0, g.width, g.height,
+              dx + Math.round(p.ox * scale), dy + Math.round(p.oy * scale), dw, dh);
+          }
+          ctx.globalAlpha = passAlpha;
+        }
+        ctx.drawImage(img, sx, sy, g.width, g.height, dx, dy, dw, dh);
+        penX += g.xadvance * scale;
       }
     }
     ctx.restore();
@@ -481,7 +554,8 @@ class UI {
     if (this.font && this.font.glyphs.size && this.images['texture_font_zh.png']) {
       // Menu coordinates are bottom-left: y is the text baseline. Convert it
       // into the y-down line top, then let draw() advance lines downward.
-      this.font.draw(this.ctx, value, x, this.h - y - this.font.capHeight, opts);
+      const scale = this.font.scaleFor(opts);
+      this.font.draw(this.ctx, value, x, this.h - y - this.font.capHeight * scale, opts);
       return;
     }
     const ctx = this.ctx;
@@ -499,9 +573,9 @@ class UI {
     ctx.restore();
   }
 
-  measure(value) { return this.font ? this.font.measure(String(value == null ? '' : value)) : String(value || '').length * 14; }
-  wrap(value, maxWidth) { return this.font ? this.font.wrap(value, maxWidth) : [String(value || '')]; }
-  lineHeight() { return this.font ? this.font.lineHeight : LAYOUT.fontLineHeight; }
+  measure(value, options) { return this.font ? this.font.measure(String(value == null ? '' : value), this.font.scaleFor(options)) : String(value || '').length * 14; }
+  wrap(value, maxWidth, options) { return this.font ? this.font.wrap(value, maxWidth, this.font.scaleFor(options)) : [String(value || '')]; }
+  lineHeight(options) { return this.font ? this.font.lineHeight * this.font.scaleFor(options) : LAYOUT.fontLineHeight; }
 
   drawButton(button) {
     const img = this.gui;
@@ -525,7 +599,9 @@ class UI {
       this.text(button.label, button.x, button.y + 16, { maxWidth: button.w, align: 'center', color: COLORS.black });
       this.ctx.restore();
     }
-    this.text(button.label, button.x + 1, button.y + 17, { maxWidth: button.w, align: 'center', color });
+    this.text(button.label, button.x + 1, button.y + 17, {
+      maxWidth: button.w, align: 'center', color, fx: 'button',
+    });
   }
 
   // Minimal stand-in for an atlas button so the menus stay usable when the
@@ -568,4 +644,5 @@ class UI {
 module.exports = {
   UI, UIButton, BMFont, MenuBackground,
   drawNinePatch, readText, loadSubpackage,
+  resolveFontFx, fontFxPasses,
 };
