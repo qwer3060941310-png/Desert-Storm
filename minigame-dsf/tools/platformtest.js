@@ -6,6 +6,7 @@ const {
   GameAudio, MUSIC_FILES, MENU_MUSIC, PROJECTILE_CLIPS, ALL_SFX, OUTCOME, SFX,
 } = require('../js/audio.js');
 const { LobbyScreen } = require('../js/screens.js');
+const { FRAMES } = require('../js/ui-config.js');
 const {
   Assets, SUBPKG_IMAGES, loadSubpackage, clearSubpackageCache, parseUnitCfg, progressFrame, timedFrame,
   resourcePathCandidates,
@@ -284,8 +285,49 @@ assert.strictEqual(g5.audio.menuMusicPlaying, true, 'the menu theme is active on
 g5.setState('lobby');
 assert.strictEqual(g5.audio.menuMusicPlaying, true, 'menu navigation keeps the theme active');
 
-// The lobby back button sits in the bottom-right corner of the whole screen,
-// not in the left menu column where it used to overlap the room panel.
+// BaseMenuScreen: every menu that returns to the main menu shares the lobby's
+// bottom-right anchor (the main menu's "Exit" goes to the splash, not back).
+// The back button is also first in the hit-test list and drawn after the
+// scrolled rows, so a row scrolling under the corner can neither swallow the
+// tap nor paint over the control.
+const BACK_SCREENS = ['lobby', 'campaign', 'skirmish', 'options', 'manual',
+  'credits', 'load', 'tutorial'];
+for (const key of BACK_SCREENS) {
+  const s = g2.screens[key];
+  assert.ok(s.back && s.back.data.kind === 'back', `${key} must expose its back button`);
+  assert.ok(s.back.x > g2.ui.w / 2 && s.back.y < 180,
+    `${key} back button must sit in the bottom-right corner`);
+  assert.ok(s.backPanel && Math.abs(s.backPanel.x + s.backPanel.w - (g2.ui.w - 18)) < 1,
+    `${key} back frame must be right-anchored`);
+  assert.strictEqual(s.allButtons()[0], s.back,
+    `${key} back button must win hit testing over scrolled rows`);
+}
+
+function backDrawOrder(screen) {
+  const events = [];
+  const realUi = screen.ui, realBackground = screen.background;
+  screen.background = null;
+  screen.ui = {
+    w: realUi.w, h: realUi.h, gui: {}, images: {}, font: null, ctx: ctxStub,
+    ninePatch() {},
+    drawRegion(img, src) { if (src === FRAMES.backPanel) events.push('frame'); },
+    drawButton(b) { events.push(b === screen.back ? 'back' : 'row'); },
+    text() {}, wrap(s) { return [String(s == null ? '' : s)]; }, lineHeight() { return 20; },
+    clipped(x, y, w, h, fn) { events.push('row'); fn(); },
+  };
+  try { screen.draw(16); } finally { screen.ui = realUi; screen.background = realBackground; }
+  return events;
+}
+for (const key of BACK_SCREENS) {
+  const order = backDrawOrder(g2.screens[key]);
+  assert.ok(order.includes('frame') && order.includes('back'),
+    `${key} must draw its back frame and button`);
+  assert.ok(order.indexOf('frame') > order.lastIndexOf('row'),
+    `${key} back frame must be drawn after the scrolled rows`);
+  assert.ok(order.lastIndexOf('back') > order.indexOf('frame'),
+    `${key} back button must be drawn over its frame`);
+}
+
 const lobbyLayout = new LobbyScreen(null, null, null);
 lobbyLayout.layout(1280, 720);
 assert.ok(lobbyLayout.back.x > 640 && lobbyLayout.back.y < 180,

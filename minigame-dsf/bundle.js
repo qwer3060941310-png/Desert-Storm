@@ -6033,6 +6033,32 @@ function menuMetrics(w, h) {
   return { i4, leftX, leftY, contentX, contentW, contentY: 0, contentH: h };
 }
 
+// BaseMenuScreen: every screen's back frame and button share one bottom-right
+// anchor, so the control never moves when navigating between menus. UIButton.y
+// is measured from the bottom edge.
+function backFrame(w) {
+  const frame = FRAMES.backPanel;
+  const margin = 18;
+  const width = Number.isFinite(w) ? w : 1280;
+  return { x: width - frame.w - margin, y: margin, w: frame.w, h: frame.h };
+}
+
+function makeBackButton(w, label) {
+  const panel = backFrame(w);
+  const button = new UIButton(
+    panel.x + (panel.w - FRAMES.backButton.w) / 2,
+    panel.y + (panel.h - FRAMES.backButton.h) / 2,
+    FRAMES.backButton, label, { kind: 'back' });
+  return { panel, button };
+}
+
+function drawBack(ui, screen) {
+  if (!screen.backPanel || !screen.back) return;
+  ui.drawRegion(ui.gui, FRAMES.backPanel, screen.backPanel.x, screen.backPanel.y,
+    screen.backPanel.w, screen.backPanel.h);
+  ui.drawButton(screen.back);
+}
+
 function scrollRect(m, h, topOffset) {
   const i7 = m.contentW < 800 ? 20 : 20 + Math.floor((m.contentW - 800) / 4);
   const panel = {
@@ -6314,27 +6340,16 @@ class LobbyScreen extends ScreenBase {
     this.inner = s.inner;
     this.scrollOffset = 0;
     this.scrollMax = Math.max(0, LAYOUT.lobbyRows * LAYOUT.listRowH - s.inner.h);
-    this.buttons = [];
+    const back = makeBackButton(w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.back = back.button;
+    // The back button comes first so it wins hit testing over a room row that
+    // scrolls beneath the bottom-right corner.
+    this.buttons = [this.back];
     for (let i = 0; i < LAYOUT.lobbyRows; i++) {
       const style = i === 0 ? FRAMES.lobbyHost : FRAMES.lobbyRoom;
       this.buttons.push(new UIButton(s.inner.x + 5, s.inner.y + 5, style, '', { kind: i === 0 ? 'host' : 'room', row: i }));
     }
-    // The lobby back button sits in the bottom-right corner of the whole
-    // screen, clear of the left menu column and the room-list viewport.
-    // UIButton.y is measured from the bottom edge.
-    const margin = 18;
-    const frame = FRAMES.backPanel;
-    this.backPanel = {
-      x: w - frame.w - margin,
-      y: margin,
-      w: frame.w,
-      h: frame.h,
-    };
-    this.back = new UIButton(
-      this.backPanel.x + (frame.w - FRAMES.backButton.w) / 2,
-      this.backPanel.y + (frame.h - FRAMES.backButton.h) / 2,
-      FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
-    this.buttons.push(this.back);
     this.syncButtons();
   }
 
@@ -6391,10 +6406,6 @@ class LobbyScreen extends ScreenBase {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    if (this.backPanel) {
-      ui.drawRegion(ui.gui, FRAMES.backPanel, this.backPanel.x, this.backPanel.y, this.backPanel.w, this.backPanel.h);
-    }
-    ui.drawButton(this.back);
     this.syncButtons();
 
     ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h, () => {
@@ -6416,6 +6427,9 @@ class LobbyScreen extends ScreenBase {
         }
       }
     });
+    // Drawn last: the room-list rows scroll under this corner and must not
+    // cover the way back to the main menu.
+    drawBack(ui, this);
   }
 
   onButton(button) {
@@ -6470,6 +6484,7 @@ class CampaignScreen extends ScreenBase {
   layout(w, h) {
     const m = menuMetrics(w, h);
     const s = scrollRect(m, h, 70);
+    this.layoutW = w;
     const scoreH = 65;
     const scoreGap = 10;
     const topMargin = 90;
@@ -6537,7 +6552,9 @@ class CampaignScreen extends ScreenBase {
   buildStepButtons() {
     const ui = this.ui;
     const m = this.metrics;
-    this.buttons = [new UIButton(m.leftX + 19, 70, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' })];
+    const back = makeBackButton(this.layoutW || ui.w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.buttons = [back.button];
     this.back = this.buttons[0];
     const x = this.inner.x + 5;
     const innerTop = this.inner.y + this.inner.h;
@@ -6695,7 +6712,6 @@ class CampaignScreen extends ScreenBase {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     const gui = ui.gui;
-    const m = this.metrics;
 
     this.scorePanels.forEach((p, i) => ui.ninePatch(FRAMES.menuPanel, p.x, p.y, p.w, p.h));
     ui.text(tr('CurrentScore', '当前得分'), this.scorePanels[0].x + 30, this.scorePanels[0].y + 23, { color: COLORS.caption });
@@ -6709,8 +6725,6 @@ class CampaignScreen extends ScreenBase {
     });
 
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(gui, FRAMES.backPanel, m.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
-    ui.drawButton(this.back);
     this.syncButtons();
 
     ui.clipped(this.inner.x, this.inner.y, this.inner.w, this.inner.h, () => {
@@ -6770,6 +6784,9 @@ class CampaignScreen extends ScreenBase {
         ui.drawButton(b);
       }
     });
+    // The mission rows scroll under the bottom-right corner; keep the back
+    // control above them while any modal dialog still draws on top.
+    drawBack(ui, this);
     this.drawDialog();
   }
 
@@ -6872,7 +6889,9 @@ class PanelScreen extends ScreenBase {
     this.metrics = m;
     this.panel = s.panel;
     this.inner = s.inner;
-    this.back = new UIButton(m.leftX + 19, 30, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    const back = makeBackButton(w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.back = back.button;
     this.buttons = [this.back];
     this.buildRows();
   }
@@ -6885,12 +6904,14 @@ class PanelScreen extends ScreenBase {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
       maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
     this.drawRows();
-    for (const b of this.buttons) ui.drawButton(b);
+    for (const b of this.buttons) if (b !== this.back) ui.drawButton(b);
+    // The rows can scroll under the bottom-right corner; the back control
+    // stays visible on top of them.
+    drawBack(ui, this);
   }
 
   onButton(button) {
@@ -6936,7 +6957,9 @@ class SkirmishSetupScreen extends PanelScreen {
     this.metrics = m;
     this.panel = s.panel;
     this.inner = s.inner;
-    this.back = new UIButton(m.leftX + 19, 30, FRAMES.backButton, tr('Back', '返回'), { kind: 'back' });
+    const back = makeBackButton(w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.back = back.button;
     this.buttons = [this.back];
     this.buildRows();
     this.buildDialogButtons();
@@ -7093,8 +7116,6 @@ class SkirmishSetupScreen extends PanelScreen {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
-    ui.drawButton(this.back);
     this.drawCounters();
     this.syncButtons();
 
@@ -7123,6 +7144,9 @@ class SkirmishSetupScreen extends PanelScreen {
         ui.drawButton(this.randomButton);
       }
     });
+    // Setup rows scroll under the shared bottom-right anchor; draw the back
+    // control above them, but keep any modal dialog on top.
+    drawBack(ui, this);
     this.drawDialog();
   }
 
@@ -7293,7 +7317,6 @@ class OptionsScreen extends PanelScreen {
     const ui = this.ui;
     this.drawBackground(deltaMs);
     ui.ninePatch(FRAMES.dialogPanel, this.panel.x, this.panel.y, this.panel.w, this.panel.h);
-    ui.drawRegion(ui.gui, FRAMES.backPanel, this.metrics.leftX, this.back.y - 12, FRAMES.backPanel.w, FRAMES.backPanel.h);
     ui.text(this.title, this.inner.x + 5, this.inner.y + this.inner.h - 12, {
       maxWidth: this.inner.w - 10, color: COLORS.panelTitle, fx: 'title',
     });
@@ -7302,7 +7325,9 @@ class OptionsScreen extends PanelScreen {
       this.drawRows();
       for (const b of this.buttons) if (b !== this.back) ui.drawButton(b);
     });
-    ui.drawButton(this.back);
+    // The option rows scroll under the bottom-right corner; the back frame
+    // and button are drawn last so they stay visible.
+    drawBack(ui, this);
   }
 
   drawRows() {
