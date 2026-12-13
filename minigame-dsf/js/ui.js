@@ -593,14 +593,23 @@ class UI {
     this.drawRegion(img, { x: fx, y: fy, w: button.w, h: button.h }, button.x, button.y, button.w, button.h);
     if (!button.label) return;
     const color = button.textColor || COLORS.white;
+    // Screens with scaled rows (e.g. the login form on a short viewport) set
+    // these explicitly so the caption stays centred in the button instead of
+    // sitting at the hard-coded 17px offset of a native-height frame.
+    const scale = button.textScale || 1;
+    const textY = button.textOffsetY == null ? 17 * scale : button.textOffsetY;
+    const shadowY = button.textShadowOffsetY == null
+      ? textY - scale : button.textShadowOffsetY;
     if (color !== COLORS.black) {
       this.ctx.save();
       this.ctx.globalAlpha *= 0.45;
-      this.text(button.label, button.x, button.y + 16, { maxWidth: button.w, align: 'center', color: COLORS.black });
+      this.text(button.label, button.x, button.y + shadowY, {
+        maxWidth: button.w, align: 'center', color: COLORS.black, scale,
+      });
       this.ctx.restore();
     }
-    this.text(button.label, button.x + 1, button.y + 17, {
-      maxWidth: button.w, align: 'center', color, fx: 'button',
+    this.text(button.label, button.x + 1, button.y + textY, {
+      maxWidth: button.w, align: 'center', color, fx: 'button', scale,
     });
   }
 
@@ -617,8 +626,10 @@ class UI {
     ctx.strokeRect(button.x + 1, top + 1, button.w - 2, button.h - 2);
     ctx.restore();
     if (!button.label) return;
-    this.text(button.label, button.x + 1, button.y + 17, {
-      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white,
+    const scale = button.textScale || 1;
+    const textY = button.textOffsetY == null ? 17 * scale : button.textOffsetY;
+    this.text(button.label, button.x + 1, button.y + textY, {
+      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white, scale,
     });
   }
 

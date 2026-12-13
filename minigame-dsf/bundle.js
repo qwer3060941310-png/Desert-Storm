@@ -5917,14 +5917,23 @@ class UI {
     this.drawRegion(img, { x: fx, y: fy, w: button.w, h: button.h }, button.x, button.y, button.w, button.h);
     if (!button.label) return;
     const color = button.textColor || COLORS.white;
+    // Screens with scaled rows (e.g. the login form on a short viewport) set
+    // these explicitly so the caption stays centred in the button instead of
+    // sitting at the hard-coded 17px offset of a native-height frame.
+    const scale = button.textScale || 1;
+    const textY = button.textOffsetY == null ? 17 * scale : button.textOffsetY;
+    const shadowY = button.textShadowOffsetY == null
+      ? textY - scale : button.textShadowOffsetY;
     if (color !== COLORS.black) {
       this.ctx.save();
       this.ctx.globalAlpha *= 0.45;
-      this.text(button.label, button.x, button.y + 16, { maxWidth: button.w, align: 'center', color: COLORS.black });
+      this.text(button.label, button.x, button.y + shadowY, {
+        maxWidth: button.w, align: 'center', color: COLORS.black, scale,
+      });
       this.ctx.restore();
     }
-    this.text(button.label, button.x + 1, button.y + 17, {
-      maxWidth: button.w, align: 'center', color, fx: 'button',
+    this.text(button.label, button.x + 1, button.y + textY, {
+      maxWidth: button.w, align: 'center', color, fx: 'button', scale,
     });
   }
 
@@ -5941,8 +5950,10 @@ class UI {
     ctx.strokeRect(button.x + 1, top + 1, button.w - 2, button.h - 2);
     ctx.restore();
     if (!button.label) return;
-    this.text(button.label, button.x + 1, button.y + 17, {
-      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white,
+    const scale = button.textScale || 1;
+    const textY = button.textOffsetY == null ? 17 * scale : button.textOffsetY;
+    this.text(button.label, button.x + 1, button.y + textY, {
+      maxWidth: button.w, align: 'center', color: button.textColor || COLORS.white, scale,
     });
   }
 
@@ -6005,6 +6016,20 @@ function format(key, arg, fallback) {
 function topAlignedTextY(ui, top) {
   const cap = ui.font ? ui.font.capHeight : 17;
   return top - cap - 8;
+}
+
+// Centre one bitmap-font line inside a bottom-left row. UI.text() subtracts
+// capHeight from the baseline and BMFont then adds ascent and the glyph's
+// yOffset, so a fixed +17 baseline drifts whenever the row height or text scale
+// changes. Derive it from the actual font metrics instead.
+function rowBaseline(ui, y, h, scale) {
+  const s = scale || 1;
+  if (!ui || !ui.font) return y + h / 2 - 7;
+  const g = ui.font.glyph('中') || ui.font.glyph('M');
+  const glyphH = g ? g.height : 20;
+  const yOffset = g && g.yoffset ? g.yoffset : 0;
+  return y + h / 2 - ui.font.capHeight * s + ui.font.ascent * s
+    + (yOffset + glyphH / 2) * s;
 }
 
 function localizedMapName(name) {
@@ -6356,9 +6381,20 @@ class LoginScreen extends ScreenBase {
     const ph = Math.min(470, h - 40);
     const px = (w - pw) / 2, py = (h - ph) / 2;
     this.panel = { x: px, y: py, w: pw, h: ph };
-    const pad = ph < 420 ? 24 : 40;
-    this.contentX = px + pad;
-    this.contentW = pw - pad * 2;
+    // dialogPanel is a ninePatch: DIALOG_INSETS pixels are wooden frame. Using
+    // a round 40px margin put the title on the frame and pushed the last action
+    // button past the right edge. Lay everything out inside the dark client.
+    const margin = ph < 420 ? 8 : 12;
+    const insetL = DIALOG_INSETS[0] + margin;
+    const insetR = DIALOG_INSETS[2] + margin;
+    const insetB = DIALOG_INSETS[1] + margin;
+    const insetT = DIALOG_INSETS[3] + margin;
+    this.inner = {
+      x: px + insetL, y: py + insetB,
+      w: pw - insetL - insetR, h: ph - insetB - insetT,
+    };
+    this.contentX = this.inner.x;
+    this.contentW = this.inner.w;
     this.labelW = Math.min(120, this.contentW * 0.28);
     this.fieldX = this.contentX + this.labelW + 10;
     this.fieldW = this.contentW - this.labelW - 10;
@@ -6385,25 +6421,57 @@ class LoginScreen extends ScreenBase {
     this.syncFields();
   }
 
+  hintText() {
+    const session = this.game && this.game.auth ? this.game.auth.session : null;
+    return this.busy ? tr('SigningIn', '正在连接服务器...')
+      : (this.status || (session && session.isLoggedIn()
+        ? `${tr('SignedInAs', '已登录: ')}${session.username}`
+        // Fullwidth punctuation has no glyph in font_default_zh.fnt; keep ASCII.
+        : tr('LoginHint', '登录后可创建/加入房间, 离线进入仍可玩单人内容')));
+  }
+
+  // Header text and the form share one measured header zone: a long connection
+  // error wraps to two lines and must reserve its own space instead of being
+  // painted over the first input row.
+  headerLayout() {
+    const ui = this.ui;
+    const inner = this.inner || this.panel;
+    const lineH = ui && ui.font ? ui.font.lineHeight : LAYOUT.fontLineHeight;
+    const hintLines = ui && ui.font && ui.wrap
+      ? Math.max(1, ui.wrap(this.hintText(), inner.w).length) : 1;
+    return {
+      titleY: topAlignedTextY(ui, inner.y + inner.h - 6),
+      hintY: topAlignedTextY(ui, inner.y + inner.h - 6) - lineH - 12,
+      hintLines, lineH,
+      titleZone: 40 + hintLines * lineH + 12,
+    };
+  }
+
   // Stack the form bottom-up as one centred group so switching between login
   // (2 rows) and register (3 rows) never leaves a half-empty panel. Layout is
   // recomputed on mode changes as well as viewport changes.
   layoutForm() {
-    if (!this.panel) return;
-    const p = this.panel;
+    if (!this.inner) return;
+    const inner = this.inner;
     const rows = this.mode === 'register' ? 3 : 2;
     const items = rows + 2; // buttons, checkbox, then the field rows
-    const titleZone = p.h < 420 ? 78 : 110;
-    const bottomPad = p.h < 420 ? 24 : 40;
-    const avail = Math.max(150, p.h - titleZone - bottomPad);
-    const baseH = 48, baseGap = 18;
+    const { titleZone } = this.headerLayout();
+    const avail = Math.max(120, inner.h - titleZone);
+    const baseH = 44, baseGap = 14;
     const needed = items * baseH + (items - 1) * baseGap;
     const scale = Math.min(1, avail / needed);
     const bh = baseH * scale;
     const gap = Math.max(4, baseGap * scale);
     const formH = items * bh + (items - 1) * gap;
-    const start = p.y + bottomPad + Math.max(0, (avail - formH) / 2);
+    const start = inner.y + Math.max(0, (avail - formH) / 2);
     this.formScale = scale;
+    this.formTop = start + formH;
+    const ui = this.ui;
+    const centreLabel = (b) => {
+      b.textScale = scale;
+      b.textOffsetY = rowBaseline(ui, b.y, b.h, scale) - b.y;
+      b.textShadowOffsetY = b.textOffsetY - scale;
+    };
 
     // drawBack owns the bottom-right corner on every BaseMenuScreen: keep the
     // action row clear of it on narrow landscape phones.
@@ -6415,11 +6483,15 @@ class LoginScreen extends ScreenBase {
       b.y = start;
       b.w = bw;
       b.h = bh;
+      centreLabel(b);
     }
     const cb = this.rememberButton;
     cb.x = this.fieldX;
-    cb.y = start + bh + gap;
-    cb.w = cb.h = bh;
+    const cbSize = Math.min(HUD_STYLES.checkbox.h, bh);
+    cb.y = start + bh + gap + (bh - cbSize) / 2;
+    cb.w = cbSize;
+    cb.h = cbSize;
+    cb.textScale = 1;
     const keys = ['username', 'password', 'confirm'];
     for (let k = 0; k < keys.length; k++) {
       const b = this.fieldButtons[keys[k]];
@@ -6428,6 +6500,7 @@ class LoginScreen extends ScreenBase {
       b.h = bh;
       // Index 0 is the top row, so it gets the highest bottom-left y.
       b.y = start + (items - 1 - k) * (bh + gap);
+      centreLabel(b);
     }
   }
 
@@ -6457,33 +6530,34 @@ class LoginScreen extends ScreenBase {
     const p = this.panel;
     if (!p) return;
     ui.ninePatch(FRAMES.dialogPanel, p.x, p.y, p.w, p.h);
-    ui.text(tr('AccountLogin', '账号登录 / 注册'), p.x + 40, p.y + p.h - 45,
-      { color: COLORS.white, fx: 'title' });
-    const session = this.game && this.game.auth ? this.game.auth.session : null;
-    const hint = this.busy ? tr('SigningIn', '正在连接服务器...')
-      : (this.status || (session && session.isLoggedIn()
-        ? `${tr('SignedInAs', '已登录: ')}${session.username}`
-        // Fullwidth punctuation has no glyph in font_default_zh.fnt; keep ASCII.
-        : tr('LoginHint', '登录后可创建/加入房间, 离线进入仍可玩单人内容')));
-    ui.text(hint, p.x + 40, p.y + p.h - 82,
-      { color: COLORS.caption, maxWidth: p.w - 80 });
+    const inner = this.inner;
+    const head = this.headerLayout();
+    if (head.hintLines !== this._hintLines) {
+      this._hintLines = head.hintLines;
+      this.layoutForm();
+    }
+    ui.text(tr('AccountLogin', '账号登录 / 注册'), inner.x, head.titleY,
+      { color: COLORS.white, fx: 'title', maxWidth: inner.w });
+    ui.text(this.hintText(), inner.x, head.hintY,
+      { color: COLORS.caption, maxWidth: inner.w });
     const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
       confirm: tr('ConfirmPassword', '确认密码') };
-    const baseline = (b) => b.y + 17 * (this.formScale || 1);
+    const scale = this.formScale || 1;
     for (const b of this.allButtons()) {
       const c = captions[b.data.kind.slice(6)];
       if (c) {
-        ui.text(c, this.contentX, baseline(b),
-          { color: COLORS.white, maxWidth: this.labelW, align: 'right' });
+        const baseline = rowBaseline(ui, b.y, b.h, scale);
+        ui.text(c, this.contentX, baseline,
+          { color: COLORS.white, maxWidth: this.labelW, align: 'right', scale });
         // Field background is a ninePatch row that scales to any width.
         ui.ninePatch(FRAMES.rowPanel, b.x, b.y, b.w, b.h);
-        ui.text(b.label, b.x + 12, baseline(b),
-          { color: COLORS.white, maxWidth: b.w - 24 });
+        ui.text(b.label, b.x + 12 * scale, baseline,
+          { color: COLORS.white, maxWidth: b.w - 24 * scale, scale });
       } else ui.drawButton(b);
     }
     const cb = this.rememberButton;
-    ui.text(tr('RememberLogin', '记住登录'), cb.x + cb.w + 12, baseline(cb),
-      { color: COLORS.white });
+    ui.text(tr('RememberLogin', '记住登录'), cb.x + cb.w + 12,
+      rowBaseline(ui, cb.y, cb.h, 1), { color: COLORS.white });
     drawBack(ui, this);
   }
 

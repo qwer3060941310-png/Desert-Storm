@@ -350,29 +350,75 @@ async function finalChecks() {
   assert.strictEqual(login.onButton({ data: { kind: 'offline' } }), 'menu');
   assert.strictEqual(game2.settings.multiplayer_skip_login, true, 'offline entry persists the skip flag');
 
-  // LoginScreen layout gate: fields are native-sized ninePatch rows (never
-  // stretched atlas buttons), captions line up with them, and no widget overlaps
-  // another - including the bottom-right back button on narrow phones.
+  // LoginScreen layout gate: fields are ninePatch rows (never stretched atlas
+  // buttons), every widget stays inside the dialog's dark client area, captions
+  // line up with their rows, and a wrapped status never reaches the first row.
   const ls = game2.screens.login;
   for (const [w, h] of [[1280, 720], [1024, 600], [844, 390]]) {
     for (const mode of ['login', 'register']) {
       ls.layout(w, h);
       ls.mode = mode;
       ls.syncFields();
-      const p = ls.panel, bs = ls.allButtons();
+      const p = ls.panel, inner = ls.inner, bs = ls.allButtons();
       const fields = bs.filter(b => b.data.kind.slice(0, 6) === 'field-');
       assert.strictEqual(fields.length, mode === 'register' ? 3 : 2, `${w}x${h} ${mode} field count`);
       assert.ok(fields.every(b => b.x === ls.fieldX && b.w === ls.fieldW && b.h <= 48),
         `${w}x${h} ${mode}: fields share one column and never exceed the 48px row`);
       assert.ok(bs.filter(b => b.data.kind !== 'back').every(b =>
-        b.x >= p.x && b.x + b.w <= p.x + p.w && b.y >= p.y && b.y + b.h <= p.y + p.h),
-      `${w}x${h} ${mode}: every widget stays inside the dialog`);
+        b.x >= inner.x && b.x + b.w <= inner.x + inner.w
+        && b.y >= inner.y && b.y + b.h <= inner.y + inner.h),
+      `${w}x${h} ${mode}: every widget stays inside the dialog client area`);
+      assert.ok(p.x < inner.x && inner.x + inner.w < p.x + p.w
+        && p.y < inner.y && inner.y + inner.h < p.y + p.h,
+      `${w}x${h} ${mode}: client area is inset from the wooden frame`);
+      const head = ls.headerLayout();
+      assert.ok(head.titleY + 17 + 8 <= inner.y + inner.h - 6,
+        `${w}x${h} ${mode}: title baseline clears the top frame`);
+      assert.ok(head.hintY - (head.hintLines - 1) * head.lineH > ls.formTop + 8,
+        `${w}x${h} ${mode}: hint clears the first input row`);
       for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i], c = bs[j];
         assert.ok(!(a.x < c.x + c.w && c.x < a.x + a.w && a.y < c.y + c.h && c.y < a.y + a.h),
           `${w}x${h} ${mode}: ${a.data.kind} overlaps ${c.data.kind}`);
       }
     }
+  }
+  // A two-line connection error must grow the header zone and shrink the form,
+  // not paint over the username row. Stub the bitmap font line/wrap metrics.
+  const savedFont = game2.ui.font;
+  game2.ui.font = {
+    capHeight: 17, ascent: -7, lineHeight: 22,
+    glyph: () => ({ height: 24, yoffset: 2 }),
+    measure: () => 0,
+    scaleFor: () => 1,
+    wrap: text => (text.length > 12 ? ['line1', 'line2'] : ['line1']),
+  };
+  ls.layout(1280, 720);
+  ls.mode = 'register';
+  ls.setStatus('连接服务器失败: 无法解析域名 api.desertstormfront.com, 请检查网络设置后重试');
+  ls.syncFields();
+  const wrapped = ls.headerLayout();
+  assert.strictEqual(wrapped.hintLines, 2, 'long status reserves two hint lines');
+  assert.ok(wrapped.hintY - wrapped.lineH > ls.formTop + 8,
+    'wrapped hint still clears the first input row');
+  assert.ok(ls.formScale < 1, 'form scales down instead of overlapping wrapped hint');
+  ls.setStatus('');
+  game2.ui.font = savedFont;
+  // Draw-time text positions: every caption/value is centred in its own row.
+  ls.layout(1280, 720);
+  ls.mode = 'login';
+  ls.syncFields();
+  const texts = [];
+  const originalText = game2.ui.text;
+  game2.ui.text = function (value, x, y, opts) { texts.push({ value: String(value), x, y, opts }); };
+  try { ls.draw(16); } finally { game2.ui.text = originalText; }
+  const captions = { username: '用户名', password: '密码', confirm: '确认密码' };
+  for (const b of ls.allButtons().filter(b => b.data.kind.slice(0, 6) === 'field-')) {
+    const caption = texts.find(t => t.value === captions[b.data.kind.slice(6)] && t.opts.align === 'right');
+    const value = texts.find(t => t.value === b.label && t.opts.maxWidth === b.w - 24 * ls.formScale);
+    assert.ok(caption && value, `${b.data.kind}: caption and value are drawn`);
+    assert.ok([caption.y, value.y].every(y => y > b.y + b.h / 4 && y < b.y + 3 * b.h / 4),
+      `${b.data.kind}: caption and value are vertically centred in the row`);
   }
   ls.layout(game2.ui.w, game2.ui.h);
   ls.mode = 'login';
