@@ -142,6 +142,9 @@ loading.load().then(() => {
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
+  // LoginGate: only shown when the control plane is reachable and no session
+  // exists; offline play is never blocked.
+  game.showLoginGate();
   const errs = game.loadErrors();
   if (errs.length) {
     console.error('[DSF] 贴图加载失败', errs.join(' | '));
@@ -157,4 +160,5 @@ loading.load().then(() => {
   game.warmupRenderQuality();
   loadingRunning = false;
   game.start(Date.now());
+  game.showLoginGate();
 });

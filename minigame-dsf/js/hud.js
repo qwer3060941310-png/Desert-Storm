@@ -472,7 +472,7 @@ class Hud {
       return u && UNIT_TYPES[u.typeId].speed > 0;
     });
     if (ids.length) {
-      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: ids });
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: this.game.humanId(), groupId: i, unitIds: ids });
     }
     this.groups[i] = ids;
     this.selectedGroup = i;
@@ -490,7 +490,7 @@ class Hud {
       if (merged.indexOf(id) < 0) merged.push(id);
     }
     if (merged.length) {
-      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: merged });
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: this.game.humanId(), groupId: i, unitIds: merged });
     }
     this.groups[i] = merged;
     return merged.length;

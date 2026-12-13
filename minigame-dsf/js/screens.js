@@ -269,6 +269,10 @@ class MainMenuScreen extends ScreenBase {
     this.buttons.push(this.back);
     this.buttons.push(new UIButton(m.leftX + 180 + 19, 30, FRAMES.manualButton, '', { kind: 'manual' }));
     this.buttons.push(new UIButton(m.leftX + 270 + 19, 30, FRAMES.creditsButton, '', { kind: 'credits' }));
+    // Account entry: the login gate can be skipped offline, so it stays
+    // reachable from the menu (LoginScreen's "offline entry" is not a dead end).
+    this.buttons.push(new UIButton(m.leftX + 350, 30, FRAMES.backButton,
+      tr('Account', '账号'), { kind: 'account' }));
   }
 
   draw(deltaMs) {
@@ -340,6 +344,159 @@ class MainMenuScreen extends ScreenBase {
     if (d.kind === 'exit') return 'splash';
     if (d.kind === 'manual') return 'manual';
     if (d.kind === 'credits') return 'credits';
+    if (d.kind === 'account') return 'login';
+    return null;
+  }
+}
+
+// LoginScreen.java / LoginGate.java equivalent: an in-game account gate that
+// works on PC and phone alike (the official Windows launcher cannot exist in a
+// mini game). Offline entry is always available, and a successful login goes
+// straight to the menu; registration logs in once more (register returns 201
+// without a token, exactly like /api/auth/register).
+class LoginScreen extends ScreenBase {
+  constructor(ui, background, game) {
+    super(ui, background, game);
+    this.fields = { username: '', password: '', confirm: '' };
+    this.mode = 'login';
+    this.status = '';
+    this.busy = false;
+    this.remember = true;
+    this.fieldButtons = {};
+  }
+
+  layout(w, h) {
+    const pw = Math.min(620, w - 40);
+    const ph = Math.min(470, h - 40);
+    const px = (w - pw) / 2, py = (h - ph) / 2;
+    this.panel = { x: px, y: py, w: pw, h: ph };
+    const fieldW = Math.min(340, pw - 230);
+    const fieldX = px + 190;
+    const top = py + ph;
+    const make = (x, y, label, kind, width, style) => {
+      const b = new UIButton(x, y, style || FRAMES.menuButton, label, { kind });
+      if (width) b.w = width;
+      return b;
+    };
+    this.fieldButtons = {
+      username: make(fieldX, top - 130, '', 'field-username', fieldW),
+      password: make(fieldX, top - 200, '', 'field-password', fieldW),
+      confirm: make(fieldX, top - 270, '', 'field-confirm', fieldW),
+    };
+    const bw = Math.min(180, (pw - 110) / 3);
+    const by = py + 55;
+    this.submit = make(px + 40, by, tr('Login', '登录'), 'submit', bw);
+    this.modeButton = make(px + 50 + bw, by, tr('Register', '注册'), 'authMode', bw);
+    this.offlineButton = make(px + 60 + bw * 2, by, tr('PlayOffline', '离线进入'), 'offline', bw);
+    this.rememberButton = make(px + 40, by + 62, '', 'remember', undefined, FRAMES.manualButton);
+    const back = makeBackButton(w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.back = back.button;
+    this.buttons = [this.back, this.fieldButtons.username, this.fieldButtons.password,
+      this.fieldButtons.confirm, this.submit, this.modeButton, this.offlineButton,
+      this.rememberButton];
+    this.syncFields();
+  }
+
+  allButtons() {
+    return this.buttons.filter(b => !(b.data.kind === 'field-confirm' && this.mode !== 'register'));
+  }
+
+  syncFields() {
+    const f = this.fields;
+    this.fieldButtons.username.label = f.username || tr('Username', '用户名');
+    this.fieldButtons.password.label = f.password ? '•'.repeat(f.password.length) : tr('Password', '密码');
+    this.fieldButtons.confirm.label = f.confirm ? '•'.repeat(f.confirm.length) : tr('ConfirmPassword', '确认密码');
+    this.submit.label = this.mode === 'register' ? tr('Register', '注册') : tr('Login', '登录');
+    this.modeButton.label = this.mode === 'register' ? tr('BackToLogin', '返回登录') : tr('CreateAccount', '创建账号');
+  }
+
+  setStatus(text) { this.status = String(text || ''); }
+
+  draw(deltaMs) {
+    const ui = this.ui;
+    this.drawBackground(deltaMs);
+    const p = this.panel;
+    if (!p) return;
+    ui.ninePatch(FRAMES.dialogPanel, p.x, p.y, p.w, p.h);
+    ui.text(tr('AccountLogin', '账号登录 / 注册'), p.x + 40, p.y + p.h - 45,
+      { color: COLORS.white, fx: 'title' });
+    const session = this.game && this.game.auth ? this.game.auth.session : null;
+    const hint = this.busy ? tr('SigningIn', '正在连接服务器...')
+      : (this.status || (session && session.isLoggedIn()
+        ? `${tr('SignedInAs', '已登录：')}${session.username}`
+        : tr('LoginHint', '登录后可创建/加入房间；离线进入仍可玩单人内容')));
+    ui.text(hint, p.x + 40, p.y + p.h - 82,
+      { color: COLORS.caption, maxWidth: p.w - 80 });
+    const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
+      confirm: tr('ConfirmPassword', '确认密码') };
+    for (const b of this.allButtons()) {
+      const c = captions[b.data.kind.slice(6)];
+      if (c) ui.text(c, p.x + 40, b.y + 17, { color: COLORS.white });
+      ui.drawButton(b);
+    }
+    ui.text(this.remember ? '[x] ' + tr('RememberLogin', '记住登录') : '[ ] ' + tr('RememberLogin', '记住登录'),
+      this.rememberButton.x + 55, this.rememberButton.y + 17, { color: COLORS.white });
+    drawBack(ui, this);
+  }
+
+  editField(key) {
+    if (!this.game || !this.game.openTextInput) return;
+    const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
+      confirm: tr('ConfirmPassword', '确认密码') };
+    this.game.openTextInput({
+      prompt: captions[key], value: this.fields[key], defaultValue: '',
+      maxLength: key === 'username' ? 32 : 64,
+      onConfirm: (v) => { this.fields[key] = v; this.syncFields(); },
+    });
+  }
+
+  fail(text) { this.busy = false; this.status = String(text || tr('LoginFailed', '操作失败')); }
+
+  submitAsync() {
+    const auth = this.game && this.game.auth;
+    if (!auth || this.busy) return;
+    const f = this.fields;
+    if (!f.username || !f.password) { this.status = tr('EnterCredentials', '请输入用户名和密码'); return; }
+    this.busy = true;
+    this.status = tr('SigningIn', '正在连接服务器...');
+    const done = (r) => {
+      this.busy = false;
+      if (r && r.ok) {
+        this.status = '';
+        if (this.game.setState) this.game.setState('menu');
+      } else this.fail(r && r.error);
+    };
+    const login = () => auth.login(f.username, f.password, this.remember).then(done)
+      .catch(e => this.fail(String(e && e.message || e)));
+    if (this.mode === 'register') {
+      auth.register({ username: f.username, password: f.password, confirmPassword: f.confirm })
+        .then(r => { if (!r.ok) this.fail(r.error); else login(); })
+        .catch(e => this.fail(String(e && e.message || e)));
+    } else login();
+  }
+
+  onButton(button) {
+    const d = button.data;
+    if (d.kind === 'back') return 'menu';
+    if (d.kind.slice(0, 6) === 'field-') { this.editField(d.kind.slice(6)); return null; }
+    if (d.kind === 'authMode') {
+      this.mode = this.mode === 'register' ? 'login' : 'register';
+      this.status = '';
+      this.syncFields();
+      return null;
+    }
+    if (d.kind === 'remember') {
+      this.remember = !this.remember;
+      if (this.game && this.game.auth) this.game.auth.session.rememberLogin = this.remember;
+      return null;
+    }
+    if (d.kind === 'offline') {
+      // LoginScreen: "offline entry" sets multiplayer_skip_login.
+      if (this.game && this.game.setSetting) this.game.setSetting('multiplayer_skip_login', true);
+      return 'menu';
+    }
+    if (d.kind === 'submit') { this.submitAsync(); return null; }
     return null;
   }
 }
@@ -348,6 +505,10 @@ class LobbyScreen extends ScreenBase {
   constructor(ui, background, game) {
     super(ui, background, game);
     this.rooms = [];
+    this.status = '';
+    this.roomInfo = null;
+    this.roomState = null;
+    this.hostSpec = { roomName: '', password: '', slotCount: 2, mapIndex: 0 };
   }
 
   setRooms(rooms) {
@@ -357,9 +518,15 @@ class LobbyScreen extends ScreenBase {
     this.syncButtons();
   }
 
+  setStatus(text) { this.status = String(text || ''); }
+  setRoomDetail(room) { this.roomInfo = room; }
+  setRoomState(state) { this.roomState = state; }
+
   layout(w, h) {
     const m = menuMetrics(w, h);
-    const s = scrollRect(m, h, 0);
+    // Reserve a bottom strip for the directory/host controls; drawBack owns the
+    // bottom-right corner (same anchor as every other BaseMenuScreen).
+    const s = scrollRect(m, h, 120);
     this.metrics = m;
     this.panel = s.panel;
     this.inner = s.inner;
@@ -368,9 +535,18 @@ class LobbyScreen extends ScreenBase {
     const back = makeBackButton(w, tr('Back', '返回'));
     this.backPanel = back.panel;
     this.back = back.button;
+    const mk = (x, label, kind) => new UIButton(x, 24, FRAMES.backButton, label, { kind });
+    this.controls = [
+      mk(s.panel.x, tr('QuickMatch', '快速加入'), 'quick'),
+      mk(s.panel.x + 130, tr('Refresh', '刷新'), 'refresh'),
+      mk(s.panel.x + 260, tr('Ready', '就绪'), 'ready'),
+      mk(s.panel.x + 390, tr('RoomSetup', '房间设置'), 'hostName'),
+      mk(s.panel.x + 520, tr('Kick', '踢人'), 'kick'),
+      mk(s.panel.x + 650, tr('CloseRoom', '关闭房间'), 'close'),
+    ];
     // The back button comes first so it wins hit testing over a room row that
     // scrolls beneath the bottom-right corner.
-    this.buttons = [this.back];
+    this.buttons = [this.back, ...this.controls];
     for (let i = 0; i < LAYOUT.lobbyRows; i++) {
       const style = i === 0 ? FRAMES.lobbyHost : FRAMES.lobbyRoom;
       this.buttons.push(new UIButton(s.inner.x + 5, s.inner.y + 5, style, '', { kind: i === 0 ? 'host' : 'room', row: i }));
@@ -447,11 +623,32 @@ class LobbyScreen extends ScreenBase {
           ui.text(tr('HostingNeedsLocalServer', '将通过房间服务建立对局'), tx, b.y + 25, { color: COLORS.caption, maxWidth: this.inner.w - 74 });
         } else {
           const room = this.rooms[row - 1];
-          ui.text(room.title, tx, b.y + 2, { color: COLORS.white, maxWidth: this.inner.w - 80 });
-          ui.text(room.label.split('|').pop(), tx, b.y + 25, { color: COLORS.caption, maxWidth: this.inner.w - 74 });
+          // MultiplayerLobbyScreen: "4|" is the version prefix, the rest of the
+          // label carries map, players, teams and platform.
+          const detail = String(room.label || '').split('|').pop();
+          const m = /(\d+)\s*\/\s*(\d+)\s*Players/.exec(detail);
+          const free = m ? Number(m[2]) - Number(m[1]) : 1;
+          const kind = room.portOpen === false ? tr('ClosedGame', '不可接入')
+            : (free > 0 ? tr('InternetGame', '网络游戏') : tr('FullGame', '已满'));
+          ui.text(`${room.title}${room.locked ? ' [P]' : ''}`, tx, b.y + 2,
+            { color: COLORS.white, maxWidth: this.inner.w - 160 });
+          ui.text(`${kind} · ${detail}`, tx, b.y + 25,
+            { color: COLORS.caption, maxWidth: this.inner.w - 74 });
         }
       }
     });
+    // Directory status + roster strip in the reserved bottom area.
+    const st = this.roomState;
+    const names = st && st.names ? st.names.filter(Boolean) : [];
+    const roster = names.length ? `${tr('Players', '玩家')}: ${names.join(' / ')}` : tr('WaitingForPlayers', '等待玩家...');
+    const channel = st ? `${st.state} (${st.connected})` : tr('Offline', '离线');
+    ui.text(`${channel} · ${roster}`, this.panel.x, 104,
+      { color: COLORS.white, maxWidth: this.panel.w - 180 });
+    ui.text(this.status || (this.rooms.length
+      ? `${this.rooms.length} ${tr('GamesAvailable', '个可加入的游戏')}`
+      : tr('ScanningGames', '正在搜索游戏...')),
+    this.panel.x, 80, { color: COLORS.caption, maxWidth: this.panel.w - 180 });
+    for (const b of this.controls) ui.drawButton(b);
     // Drawn last: the room-list rows scroll under this corner and must not
     // cover the way back to the main menu.
     drawBack(ui, this);
@@ -464,23 +661,94 @@ class LobbyScreen extends ScreenBase {
     if (!session) return null;
     if (!session.client.isConnected()) session.connect(null);
     if (d.kind === 'host') {
-      session.host({ slotCount: 2, teamCount: 2 });
+      const maps = SKIRMISH_MAPS;
+      const spec = {
+        roomName: this.hostSpec.roomName || '', password: this.hostSpec.password,
+        slotCount: this.hostSpec.slotCount, teamCount: 2,
+        mapName: maps[this.hostSpec.mapIndex % maps.length],
+      };
+      session.host(spec);
+      this.setStatus(tr('CreatingRoom', '正在创建房间...'));
       return null;
     }
     if (d.kind === 'room') {
       const room = this.rooms[d.row - 1];
       if (!room) return null;
-      session.join(room);
+      this.joinRoom(session, room);
       return 'playing';
     }
+    if (d.kind === 'quick') {
+      // Quick match = first WAITING directory entry with a free seat, the same
+      // "browse and join" matching the original lobby screen offers.
+      const room = this.freeRoom();
+      if (!room) { this.setStatus(tr('NoFreeRoom', '没有可加入的房间')); return null; }
+      this.joinRoom(session, room);
+      return 'playing';
+    }
+    if (d.kind === 'refresh') { session.listRooms(); this.setStatus(tr('ScanningGames', '正在搜索游戏...')); return null; }
+    if (d.kind === 'ready') {
+      const st = this.roomState || {};
+      session.setReady(!st.ready);
+      this.setStatus(st.ready ? tr('NotReady', '已取消就绪') : tr('Ready', '已就绪'));
+      return null;
+    }
+    if (d.kind === 'hostName') { this.editHostSpec(); return null; }
+    if (d.kind === 'kick') {
+      const st = this.roomState || {};
+      const names = (st.names || []).filter(Boolean);
+      const victim = names.find(n => n !== st.username);
+      if (victim) session.admin('KICK', { uid: victim });
+      else this.setStatus(tr('NoKickTarget', '没有可踢出的玩家'));
+      return null;
+    }
+    if (d.kind === 'close') { session.admin('CLOSE'); return null; }
     return null;
+  }
+
+  freeRoom() {
+    return this.rooms.find((r) => {
+      const m = /(\d+)\s*\/\s*(\d+)\s*Players/.exec(String(r.label || '').split('|').pop());
+      return r.portOpen !== false && (!m || Number(m[1]) < Number(m[2]));
+    });
+  }
+
+  joinRoom(session, room) {
+    // A locked room asks for its password through the platform keyboard,
+    // mirroring POST /api/cloud-room/join {roomId, password}.
+    if (!room.locked) { session.join(room); return; }
+    if (!this.game || !this.game.openTextInput) { session.join(room); return; }
+    this.game.openTextInput({
+      prompt: tr('RoomPassword', '房间密码'), value: '', defaultValue: '', maxLength: 32,
+      onConfirm: (v) => session.join(room, v),
+    });
+  }
+
+  editHostSpec() {
+    if (!this.game || !this.game.openTextInput) return;
+    this.game.openTextInput({
+      prompt: tr('RoomName', '房间名'), value: this.hostSpec.roomName,
+      defaultValue: '', maxLength: 32,
+      onConfirm: (v) => {
+        this.hostSpec.roomName = v;
+        this.setStatus(`${tr('RoomName', '房间名')}: ${v || tr('Default', '默认')}`);
+        this.game.openTextInput({
+          prompt: tr('RoomPasswordOptional', '房间密码（可空）'), value: '',
+          defaultValue: '', maxLength: 32,
+          onConfirm: (p) => {
+            this.hostSpec.password = p;
+            this.hostSpec.slotCount = this.hostSpec.slotCount >= 8 ? 2 : this.hostSpec.slotCount + 2;
+            this.setStatus(`${tr('RoomSetup', '房间设置')}: ${this.hostSpec.slotCount} ${tr('Slots', '席')}`);
+          },
+        });
+      },
+    });
   }
 
   refresh() {
     const session = this.game && this.game.ensureMultiplayer ? this.game.ensureMultiplayer() : null;
     if (!session) return;
     if (!session.client.isConnected()) session.connect(null);
-    session.listRooms();
+    session.startPolling();
   }
 }
 
@@ -1516,6 +1784,7 @@ function createScreens(ui, background, game) {
   return {
     splash: new SplashScreen(ui, background, game),
     menu: new MainMenuScreen(ui, background, game),
+    login: new LoginScreen(ui, background, game),
     lobby: new LobbyScreen(ui, background, game),
     campaign: new CampaignScreen(ui, background, game),
     skirmish: new SkirmishSetupScreen(ui, background, game),
@@ -1528,7 +1797,7 @@ function createScreens(ui, background, game) {
 }
 
 module.exports = {
-  SplashScreen, MainMenuScreen, LobbyScreen, CampaignScreen,
+  SplashScreen, MainMenuScreen, LoginScreen, LobbyScreen, CampaignScreen,
   SkirmishSetupScreen, OptionsScreen, ManualScreen, CreditsScreen, LoadGameScreen, TutorialConfirmScreen,
   createScreens, menuMetrics, scrollRect,
 };

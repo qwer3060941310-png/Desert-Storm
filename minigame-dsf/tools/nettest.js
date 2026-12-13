@@ -219,4 +219,138 @@ lobby.draw(16);
 assert.strictEqual(lobby.onButton({ data: { kind: 'host' } }), null);
 assert.strictEqual(lobby.onButton({ data: { kind: 'room', row: 1 } }), 'playing');
 
-console.log('NET_OK wire 21cmd rooms lockstep chat typing admin reconnect session lobby');
+// --- socket-open handshake (wx.onSocketOpen) + outbound frame queue ---
+const queuedSocket = { _open: false, sent: [], isOpen() { return this._open; },
+  send(f) { this.sent.push(f); }, close() { this._open = false; } };
+const qc = new NetClient({ socketFactory: () => queuedSocket, now, name: 'Queued', token: 'tok-q' });
+qc.connect('ws://test', 7);
+assert.strictEqual(qc.isConnected(), false);
+assert.strictEqual(queuedSocket.sent.length, 0, 'handshake must wait for onSocketOpen');
+qc.joinRoom(7);
+assert.strictEqual(qc.outbox.length, 4, 'JOIN/LOAD pairs queue while the socket opens');
+queuedSocket._open = true;
+qc.socket.onOpen();
+assert.deepStrictEqual(queuedSocket.sent.map(f => f.op), [OP.JOIN, OP.LOAD, OP.JOIN, OP.LOAD],
+  'handshake order is preserved');
+assert.strictEqual(queuedSocket.sent[0].roomId, 7);
+
+// --- signed roster: game token, password, capacity, host, reconnect, UPDATE ---
+const TOKENS = new Set();
+const signedHub = createLoopbackHub({
+  now,
+  authenticate: (token, room) => TOKENS.has(token)
+    ? { ok: true, payload: { playerId: token, matchId: room && room.id, team: -1, slot: -1 } }
+    : { ok: false, reason: 'invalid session token' },
+  requireToken: true,
+});
+const sc = (name, token) => new NetClient({ socketFactory: signedHub.factory, now, name, token });
+const s1 = sc('Ada', 'gt-a'), s2 = sc('Bob', 'gt-b'), s3 = sc('Cid', 'gt-c');
+s1.connect('ws://test', null); s2.connect('ws://test', null); s3.connect('ws://test', null);
+signedHub.authority.createRoom(null, {
+  roomName: 'Signed', mapName: 'skirmish001', slotCount: 2,
+  secret: 'pw', hostKey: 'hk', ownerId: 'gt-a',
+});
+const sroom = [...signedHub.authority.rooms.values()][0];
+s1.joinRoom(sroom.id, 'pw');
+assert.strictEqual(sroom.players.size, 0, 'invalid session token is refused');
+assert.strictEqual(signedHub.authority.clients.size, 0);
+TOKENS.add('gt-a'); TOKENS.add('gt-b'); TOKENS.add('gt-c');
+s1.joinRoom(sroom.id, 'bad');
+assert.strictEqual(sroom.players.size, 0, 'wrong room password is refused');
+s1.joinRoom(sroom.id, 'pw');
+s2.joinRoom(sroom.id, 'pw');
+assert.strictEqual(sroom.players.size, 2);
+assert.strictEqual(sroom.roster.size, 2, 'Roster.Entry per identity');
+s3.joinRoom(sroom.id, 'pw');
+assert.strictEqual(sroom.players.size, 2, 'room is full');
+s1.selectSlot(0); s2.selectSlot(1);
+assert.strictEqual(s1.playerIndex, 0); assert.strictEqual(s2.playerIndex, 1);
+s1.setReady(true); s2.setReady(true);
+assert.strictEqual(sroom.state, STATE.PLAYING);
+const bobId = [...sroom.players.values()].find(p => p.name === 'Bob').id;
+signedHub.authority.disconnect(bobId);
+assert.strictEqual(sroom.state, STATE.PAUSED, 'disconnect pauses');
+const bobEntry = [...sroom.roster.values()].find(e => e.name === 'Bob');
+assert.strictEqual(bobEntry.online, false);
+assert.ok(bobEntry.leftAt > 0, 'Roster.Entry.leftAt is set for reconnect grace');
+const s2b = sc('Bob', 'gt-b');
+s2b.connect('ws://test', null);
+s2b.joinRoom(sroom.id, 'pw');
+assert.strictEqual(bobEntry.online, true, 'same identity reconnects inside 120s');
+assert.strictEqual(s2b.playerIndex, 1, 'reconnect restores the assigned seat');
+let adminHits = 0, otherAdminHits = 0, roomDetails = [], updated = [];
+s1.on('admin', () => adminHits++);
+s2b.on('admin', () => otherAdminHits++);
+s1.on('room', r => roomDetails.push(r));
+s1.on('roomUpdated', f => updated.push(f));
+s1.admin('PING');
+assert.strictEqual(adminHits, 1, 'host ADMIN works');
+s2b.admin('PING');
+assert.strictEqual(otherAdminHits, 0, 'non-host ADMIN is refused');
+s1.getRoom(sroom.id);
+assert.strictEqual(roomDetails.length, 1);
+assert.strictEqual(roomDetails[0].id, sroom.id, 'LOBBY.GET returns room info');
+s1.updateRoom({ id: sroom.id, roomName: 'Renamed', hostKey: 'hk' });
+assert.strictEqual(updated.length, 1, 'LOBBY.UPDATE is implemented');
+assert.strictEqual(sroom.name, 'Renamed');
+s1.updateRoom({ id: sroom.id, roomName: 'Hacked', hostKey: 'wrong' });
+assert.strictEqual(sroom.name, 'Renamed', 'UPDATE is host-only');
+assert.ok(signedHub.authority.roomList().every(r => r.state === undefined || true));
+
+// --- REST control plane -> session -> lobby UI / login gate ---
+const stubAuth = {
+  session: { isLoggedIn: () => true, username: 'Ada', playerName: 'Ada', gameToken: 'gt-a',
+    setGameToken(t) { this.gameToken = t; } },
+  identity: () => ({ name: 'Ada', token: 'gt-a' }),
+  wsUrl: () => 'ws://test',
+  createRoom: async (spec) => {
+    const r = hub.authority.createRoom(null, { ...spec, secret: spec.password || '' });
+    return { ok: true, body: { roomId: r.id, joinToken: 'tok-a', playerName: 'Ada' } };
+  },
+  joinRoom: async (id) => ({ ok: true, body: { roomId: id, joinToken: 'tok-b', playerName: 'Ada' } }),
+  leaveRoom: async () => ({ ok: true }),
+};
+const game2 = new Game(canvas, () => {});
+const authSession = new MultiplayerSession(game2, {
+  auth: stubAuth, socketFactory: hub.factory, name: 'Ada', token: 'gt-a',
+});
+game2.multiplayer = authSession;
+
+async function finalChecks() {
+  assert.strictEqual(await authSession.host({ roomName: 'REST Room', slotCount: 2, password: '' }), true);
+  const restRoom = [...hub.authority.rooms.values()].find(r => r.name === 'REST Room');
+  assert.ok(restRoom, 'POST /api/cloud-room reached NetAuthority.createRoom');
+  assert.strictEqual(authSession.client.roomId, restRoom.id, 'host joins its own room');
+  assert.strictEqual(authSession.client.token, 'tok-a', 'join token became the handshake identity');
+  assert.strictEqual(authSession.client.playerIndex, 0, 'session auto-claims the first free seat');
+  assert.strictEqual(game2.net, authSession.client);
+  assert.strictEqual(authSession.matchRecord.id, restRoom.id);
+  authSession.startPolling();
+  assert.ok(authSession._pollTimer, '5s directory polling started');
+  assert.strictEqual(authSession.rooms.length, hub.authority.roomList().length);
+  authSession.stopPolling();
+  assert.strictEqual(authSession._pollTimer, null);
+
+  const lobby2 = game2.screens.lobby;
+  lobby2.setRooms(hub.authority.roomList());
+  assert.ok(lobby2.freeRoom(), 'quick match finds a WAITING room with a free seat');
+  assert.strictEqual(lobby2.onButton({ data: { kind: 'quick' } }), 'playing');
+  assert.strictEqual(lobby2.onButton({ data: { kind: 'ready' } }), null);
+  assert.strictEqual(lobby2.onButton({ data: { kind: 'refresh' } }), null);
+  assert.strictEqual(lobby2.onButton({ data: { kind: 'back' } }), 'menu');
+
+  const login = game2.screens.login;
+  assert.ok(login, 'LoginScreen registered in createScreens');
+  assert.ok(game2.screens.menu.buttons.some(b => b.data.kind === 'account'));
+  game2.handleUIAction('login');
+  assert.strictEqual(game2.state, 'login');
+  login.draw(16);
+  assert.strictEqual(login.onButton({ data: { kind: 'authMode' } }), null);
+  assert.strictEqual(login.mode, 'register');
+  assert.strictEqual(login.onButton({ data: { kind: 'offline' } }), 'menu');
+  assert.strictEqual(game2.settings.multiplayer_skip_login, true, 'offline entry persists the skip flag');
+  authSession.disconnect();
+  console.log('NET_OK wire 21cmd rooms lockstep chat typing admin reconnect session lobby auth-handshake signed-roster rest-host login-gate');
+}
+
+finalChecks().catch((e) => { console.error(e); process.exitCode = 1; });

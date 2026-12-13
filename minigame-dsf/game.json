@@ -2,7 +2,8 @@
   "deviceOrientation": "landscape",
   "showStatusBar": false,
   "networkTimeout": {
-    "request": 5000
+    "request": 6000,
+    "connectSocket": 6000
   },
   "subpackages": [
     {

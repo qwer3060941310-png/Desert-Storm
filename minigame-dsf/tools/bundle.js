@@ -55,6 +55,7 @@ const modules = {
   'js/hud.js': 'js/hud.js',
   'js/net.js': 'js/net.js',
   'js/session.js': 'js/session.js',
+  'js/auth.js': 'js/auth.js',
   'js/audio.js': 'js/audio.js',
   'js/audio-manifest.js': 'js/audio-manifest.js',
   'js/boot-manifest.js': 'js/boot-manifest.js',

@@ -6244,6 +6244,10 @@ class MainMenuScreen extends ScreenBase {
     this.buttons.push(this.back);
     this.buttons.push(new UIButton(m.leftX + 180 + 19, 30, FRAMES.manualButton, '', { kind: 'manual' }));
     this.buttons.push(new UIButton(m.leftX + 270 + 19, 30, FRAMES.creditsButton, '', { kind: 'credits' }));
+    // Account entry: the login gate can be skipped offline, so it stays
+    // reachable from the menu (LoginScreen's "offline entry" is not a dead end).
+    this.buttons.push(new UIButton(m.leftX + 350, 30, FRAMES.backButton,
+      tr('Account', '账号'), { kind: 'account' }));
   }
 
   draw(deltaMs) {
@@ -6315,6 +6319,159 @@ class MainMenuScreen extends ScreenBase {
     if (d.kind === 'exit') return 'splash';
     if (d.kind === 'manual') return 'manual';
     if (d.kind === 'credits') return 'credits';
+    if (d.kind === 'account') return 'login';
+    return null;
+  }
+}
+
+// LoginScreen.java / LoginGate.java equivalent: an in-game account gate that
+// works on PC and phone alike (the official Windows launcher cannot exist in a
+// mini game). Offline entry is always available, and a successful login goes
+// straight to the menu; registration logs in once more (register returns 201
+// without a token, exactly like /api/auth/register).
+class LoginScreen extends ScreenBase {
+  constructor(ui, background, game) {
+    super(ui, background, game);
+    this.fields = { username: '', password: '', confirm: '' };
+    this.mode = 'login';
+    this.status = '';
+    this.busy = false;
+    this.remember = true;
+    this.fieldButtons = {};
+  }
+
+  layout(w, h) {
+    const pw = Math.min(620, w - 40);
+    const ph = Math.min(470, h - 40);
+    const px = (w - pw) / 2, py = (h - ph) / 2;
+    this.panel = { x: px, y: py, w: pw, h: ph };
+    const fieldW = Math.min(340, pw - 230);
+    const fieldX = px + 190;
+    const top = py + ph;
+    const make = (x, y, label, kind, width, style) => {
+      const b = new UIButton(x, y, style || FRAMES.menuButton, label, { kind });
+      if (width) b.w = width;
+      return b;
+    };
+    this.fieldButtons = {
+      username: make(fieldX, top - 130, '', 'field-username', fieldW),
+      password: make(fieldX, top - 200, '', 'field-password', fieldW),
+      confirm: make(fieldX, top - 270, '', 'field-confirm', fieldW),
+    };
+    const bw = Math.min(180, (pw - 110) / 3);
+    const by = py + 55;
+    this.submit = make(px + 40, by, tr('Login', '登录'), 'submit', bw);
+    this.modeButton = make(px + 50 + bw, by, tr('Register', '注册'), 'authMode', bw);
+    this.offlineButton = make(px + 60 + bw * 2, by, tr('PlayOffline', '离线进入'), 'offline', bw);
+    this.rememberButton = make(px + 40, by + 62, '', 'remember', undefined, FRAMES.manualButton);
+    const back = makeBackButton(w, tr('Back', '返回'));
+    this.backPanel = back.panel;
+    this.back = back.button;
+    this.buttons = [this.back, this.fieldButtons.username, this.fieldButtons.password,
+      this.fieldButtons.confirm, this.submit, this.modeButton, this.offlineButton,
+      this.rememberButton];
+    this.syncFields();
+  }
+
+  allButtons() {
+    return this.buttons.filter(b => !(b.data.kind === 'field-confirm' && this.mode !== 'register'));
+  }
+
+  syncFields() {
+    const f = this.fields;
+    this.fieldButtons.username.label = f.username || tr('Username', '用户名');
+    this.fieldButtons.password.label = f.password ? '•'.repeat(f.password.length) : tr('Password', '密码');
+    this.fieldButtons.confirm.label = f.confirm ? '•'.repeat(f.confirm.length) : tr('ConfirmPassword', '确认密码');
+    this.submit.label = this.mode === 'register' ? tr('Register', '注册') : tr('Login', '登录');
+    this.modeButton.label = this.mode === 'register' ? tr('BackToLogin', '返回登录') : tr('CreateAccount', '创建账号');
+  }
+
+  setStatus(text) { this.status = String(text || ''); }
+
+  draw(deltaMs) {
+    const ui = this.ui;
+    this.drawBackground(deltaMs);
+    const p = this.panel;
+    if (!p) return;
+    ui.ninePatch(FRAMES.dialogPanel, p.x, p.y, p.w, p.h);
+    ui.text(tr('AccountLogin', '账号登录 / 注册'), p.x + 40, p.y + p.h - 45,
+      { color: COLORS.white, fx: 'title' });
+    const session = this.game && this.game.auth ? this.game.auth.session : null;
+    const hint = this.busy ? tr('SigningIn', '正在连接服务器...')
+      : (this.status || (session && session.isLoggedIn()
+        ? `${tr('SignedInAs', '已登录：')}${session.username}`
+        : tr('LoginHint', '登录后可创建/加入房间；离线进入仍可玩单人内容')));
+    ui.text(hint, p.x + 40, p.y + p.h - 82,
+      { color: COLORS.caption, maxWidth: p.w - 80 });
+    const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
+      confirm: tr('ConfirmPassword', '确认密码') };
+    for (const b of this.allButtons()) {
+      const c = captions[b.data.kind.slice(6)];
+      if (c) ui.text(c, p.x + 40, b.y + 17, { color: COLORS.white });
+      ui.drawButton(b);
+    }
+    ui.text(this.remember ? '[x] ' + tr('RememberLogin', '记住登录') : '[ ] ' + tr('RememberLogin', '记住登录'),
+      this.rememberButton.x + 55, this.rememberButton.y + 17, { color: COLORS.white });
+    drawBack(ui, this);
+  }
+
+  editField(key) {
+    if (!this.game || !this.game.openTextInput) return;
+    const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
+      confirm: tr('ConfirmPassword', '确认密码') };
+    this.game.openTextInput({
+      prompt: captions[key], value: this.fields[key], defaultValue: '',
+      maxLength: key === 'username' ? 32 : 64,
+      onConfirm: (v) => { this.fields[key] = v; this.syncFields(); },
+    });
+  }
+
+  fail(text) { this.busy = false; this.status = String(text || tr('LoginFailed', '操作失败')); }
+
+  submitAsync() {
+    const auth = this.game && this.game.auth;
+    if (!auth || this.busy) return;
+    const f = this.fields;
+    if (!f.username || !f.password) { this.status = tr('EnterCredentials', '请输入用户名和密码'); return; }
+    this.busy = true;
+    this.status = tr('SigningIn', '正在连接服务器...');
+    const done = (r) => {
+      this.busy = false;
+      if (r && r.ok) {
+        this.status = '';
+        if (this.game.setState) this.game.setState('menu');
+      } else this.fail(r && r.error);
+    };
+    const login = () => auth.login(f.username, f.password, this.remember).then(done)
+      .catch(e => this.fail(String(e && e.message || e)));
+    if (this.mode === 'register') {
+      auth.register({ username: f.username, password: f.password, confirmPassword: f.confirm })
+        .then(r => { if (!r.ok) this.fail(r.error); else login(); })
+        .catch(e => this.fail(String(e && e.message || e)));
+    } else login();
+  }
+
+  onButton(button) {
+    const d = button.data;
+    if (d.kind === 'back') return 'menu';
+    if (d.kind.slice(0, 6) === 'field-') { this.editField(d.kind.slice(6)); return null; }
+    if (d.kind === 'authMode') {
+      this.mode = this.mode === 'register' ? 'login' : 'register';
+      this.status = '';
+      this.syncFields();
+      return null;
+    }
+    if (d.kind === 'remember') {
+      this.remember = !this.remember;
+      if (this.game && this.game.auth) this.game.auth.session.rememberLogin = this.remember;
+      return null;
+    }
+    if (d.kind === 'offline') {
+      // LoginScreen: "offline entry" sets multiplayer_skip_login.
+      if (this.game && this.game.setSetting) this.game.setSetting('multiplayer_skip_login', true);
+      return 'menu';
+    }
+    if (d.kind === 'submit') { this.submitAsync(); return null; }
     return null;
   }
 }
@@ -6323,6 +6480,10 @@ class LobbyScreen extends ScreenBase {
   constructor(ui, background, game) {
     super(ui, background, game);
     this.rooms = [];
+    this.status = '';
+    this.roomInfo = null;
+    this.roomState = null;
+    this.hostSpec = { roomName: '', password: '', slotCount: 2, mapIndex: 0 };
   }
 
   setRooms(rooms) {
@@ -6332,9 +6493,15 @@ class LobbyScreen extends ScreenBase {
     this.syncButtons();
   }
 
+  setStatus(text) { this.status = String(text || ''); }
+  setRoomDetail(room) { this.roomInfo = room; }
+  setRoomState(state) { this.roomState = state; }
+
   layout(w, h) {
     const m = menuMetrics(w, h);
-    const s = scrollRect(m, h, 0);
+    // Reserve a bottom strip for the directory/host controls; drawBack owns the
+    // bottom-right corner (same anchor as every other BaseMenuScreen).
+    const s = scrollRect(m, h, 120);
     this.metrics = m;
     this.panel = s.panel;
     this.inner = s.inner;
@@ -6343,9 +6510,18 @@ class LobbyScreen extends ScreenBase {
     const back = makeBackButton(w, tr('Back', '返回'));
     this.backPanel = back.panel;
     this.back = back.button;
+    const mk = (x, label, kind) => new UIButton(x, 24, FRAMES.backButton, label, { kind });
+    this.controls = [
+      mk(s.panel.x, tr('QuickMatch', '快速加入'), 'quick'),
+      mk(s.panel.x + 130, tr('Refresh', '刷新'), 'refresh'),
+      mk(s.panel.x + 260, tr('Ready', '就绪'), 'ready'),
+      mk(s.panel.x + 390, tr('RoomSetup', '房间设置'), 'hostName'),
+      mk(s.panel.x + 520, tr('Kick', '踢人'), 'kick'),
+      mk(s.panel.x + 650, tr('CloseRoom', '关闭房间'), 'close'),
+    ];
     // The back button comes first so it wins hit testing over a room row that
     // scrolls beneath the bottom-right corner.
-    this.buttons = [this.back];
+    this.buttons = [this.back, ...this.controls];
     for (let i = 0; i < LAYOUT.lobbyRows; i++) {
       const style = i === 0 ? FRAMES.lobbyHost : FRAMES.lobbyRoom;
       this.buttons.push(new UIButton(s.inner.x + 5, s.inner.y + 5, style, '', { kind: i === 0 ? 'host' : 'room', row: i }));
@@ -6422,11 +6598,32 @@ class LobbyScreen extends ScreenBase {
           ui.text(tr('HostingNeedsLocalServer', '将通过房间服务建立对局'), tx, b.y + 25, { color: COLORS.caption, maxWidth: this.inner.w - 74 });
         } else {
           const room = this.rooms[row - 1];
-          ui.text(room.title, tx, b.y + 2, { color: COLORS.white, maxWidth: this.inner.w - 80 });
-          ui.text(room.label.split('|').pop(), tx, b.y + 25, { color: COLORS.caption, maxWidth: this.inner.w - 74 });
+          // MultiplayerLobbyScreen: "4|" is the version prefix, the rest of the
+          // label carries map, players, teams and platform.
+          const detail = String(room.label || '').split('|').pop();
+          const m = /(\d+)\s*\/\s*(\d+)\s*Players/.exec(detail);
+          const free = m ? Number(m[2]) - Number(m[1]) : 1;
+          const kind = room.portOpen === false ? tr('ClosedGame', '不可接入')
+            : (free > 0 ? tr('InternetGame', '网络游戏') : tr('FullGame', '已满'));
+          ui.text(`${room.title}${room.locked ? ' [P]' : ''}`, tx, b.y + 2,
+            { color: COLORS.white, maxWidth: this.inner.w - 160 });
+          ui.text(`${kind} · ${detail}`, tx, b.y + 25,
+            { color: COLORS.caption, maxWidth: this.inner.w - 74 });
         }
       }
     });
+    // Directory status + roster strip in the reserved bottom area.
+    const st = this.roomState;
+    const names = st && st.names ? st.names.filter(Boolean) : [];
+    const roster = names.length ? `${tr('Players', '玩家')}: ${names.join(' / ')}` : tr('WaitingForPlayers', '等待玩家...');
+    const channel = st ? `${st.state} (${st.connected})` : tr('Offline', '离线');
+    ui.text(`${channel} · ${roster}`, this.panel.x, 104,
+      { color: COLORS.white, maxWidth: this.panel.w - 180 });
+    ui.text(this.status || (this.rooms.length
+      ? `${this.rooms.length} ${tr('GamesAvailable', '个可加入的游戏')}`
+      : tr('ScanningGames', '正在搜索游戏...')),
+    this.panel.x, 80, { color: COLORS.caption, maxWidth: this.panel.w - 180 });
+    for (const b of this.controls) ui.drawButton(b);
     // Drawn last: the room-list rows scroll under this corner and must not
     // cover the way back to the main menu.
     drawBack(ui, this);
@@ -6439,23 +6636,94 @@ class LobbyScreen extends ScreenBase {
     if (!session) return null;
     if (!session.client.isConnected()) session.connect(null);
     if (d.kind === 'host') {
-      session.host({ slotCount: 2, teamCount: 2 });
+      const maps = SKIRMISH_MAPS;
+      const spec = {
+        roomName: this.hostSpec.roomName || '', password: this.hostSpec.password,
+        slotCount: this.hostSpec.slotCount, teamCount: 2,
+        mapName: maps[this.hostSpec.mapIndex % maps.length],
+      };
+      session.host(spec);
+      this.setStatus(tr('CreatingRoom', '正在创建房间...'));
       return null;
     }
     if (d.kind === 'room') {
       const room = this.rooms[d.row - 1];
       if (!room) return null;
-      session.join(room);
+      this.joinRoom(session, room);
       return 'playing';
     }
+    if (d.kind === 'quick') {
+      // Quick match = first WAITING directory entry with a free seat, the same
+      // "browse and join" matching the original lobby screen offers.
+      const room = this.freeRoom();
+      if (!room) { this.setStatus(tr('NoFreeRoom', '没有可加入的房间')); return null; }
+      this.joinRoom(session, room);
+      return 'playing';
+    }
+    if (d.kind === 'refresh') { session.listRooms(); this.setStatus(tr('ScanningGames', '正在搜索游戏...')); return null; }
+    if (d.kind === 'ready') {
+      const st = this.roomState || {};
+      session.setReady(!st.ready);
+      this.setStatus(st.ready ? tr('NotReady', '已取消就绪') : tr('Ready', '已就绪'));
+      return null;
+    }
+    if (d.kind === 'hostName') { this.editHostSpec(); return null; }
+    if (d.kind === 'kick') {
+      const st = this.roomState || {};
+      const names = (st.names || []).filter(Boolean);
+      const victim = names.find(n => n !== st.username);
+      if (victim) session.admin('KICK', { uid: victim });
+      else this.setStatus(tr('NoKickTarget', '没有可踢出的玩家'));
+      return null;
+    }
+    if (d.kind === 'close') { session.admin('CLOSE'); return null; }
     return null;
+  }
+
+  freeRoom() {
+    return this.rooms.find((r) => {
+      const m = /(\d+)\s*\/\s*(\d+)\s*Players/.exec(String(r.label || '').split('|').pop());
+      return r.portOpen !== false && (!m || Number(m[1]) < Number(m[2]));
+    });
+  }
+
+  joinRoom(session, room) {
+    // A locked room asks for its password through the platform keyboard,
+    // mirroring POST /api/cloud-room/join {roomId, password}.
+    if (!room.locked) { session.join(room); return; }
+    if (!this.game || !this.game.openTextInput) { session.join(room); return; }
+    this.game.openTextInput({
+      prompt: tr('RoomPassword', '房间密码'), value: '', defaultValue: '', maxLength: 32,
+      onConfirm: (v) => session.join(room, v),
+    });
+  }
+
+  editHostSpec() {
+    if (!this.game || !this.game.openTextInput) return;
+    this.game.openTextInput({
+      prompt: tr('RoomName', '房间名'), value: this.hostSpec.roomName,
+      defaultValue: '', maxLength: 32,
+      onConfirm: (v) => {
+        this.hostSpec.roomName = v;
+        this.setStatus(`${tr('RoomName', '房间名')}: ${v || tr('Default', '默认')}`);
+        this.game.openTextInput({
+          prompt: tr('RoomPasswordOptional', '房间密码（可空）'), value: '',
+          defaultValue: '', maxLength: 32,
+          onConfirm: (p) => {
+            this.hostSpec.password = p;
+            this.hostSpec.slotCount = this.hostSpec.slotCount >= 8 ? 2 : this.hostSpec.slotCount + 2;
+            this.setStatus(`${tr('RoomSetup', '房间设置')}: ${this.hostSpec.slotCount} ${tr('Slots', '席')}`);
+          },
+        });
+      },
+    });
   }
 
   refresh() {
     const session = this.game && this.game.ensureMultiplayer ? this.game.ensureMultiplayer() : null;
     if (!session) return;
     if (!session.client.isConnected()) session.connect(null);
-    session.listRooms();
+    session.startPolling();
   }
 }
 
@@ -7491,6 +7759,7 @@ function createScreens(ui, background, game) {
   return {
     splash: new SplashScreen(ui, background, game),
     menu: new MainMenuScreen(ui, background, game),
+    login: new LoginScreen(ui, background, game),
     lobby: new LobbyScreen(ui, background, game),
     campaign: new CampaignScreen(ui, background, game),
     skirmish: new SkirmishSetupScreen(ui, background, game),
@@ -7503,7 +7772,7 @@ function createScreens(ui, background, game) {
 }
 
 module.exports = {
-  SplashScreen, MainMenuScreen, LobbyScreen, CampaignScreen,
+  SplashScreen, MainMenuScreen, LoginScreen, LobbyScreen, CampaignScreen,
   SkirmishSetupScreen, OptionsScreen, ManualScreen, CreditsScreen, LoadGameScreen, TutorialConfirmScreen,
   createScreens, menuMetrics, scrollRect,
 };
@@ -7527,17 +7796,18 @@ const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require("js/cont
 const { TutorialHintBox } = require("js/tutorial.js");
 const { Hud } = require("js/hud.js");
 const { MultiplayerSession } = require("js/session.js");
+const { AuthClient, AuthSession } = require("js/auth.js");
 const { GameAudio, PACKAGE_AUDIO_BASE } = require("js/audio.js");
 const { isEnemyOf } = require("js/commander.js");
 const { computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf } = require("js/display.js");
 const msg = require("js/i18n.js");
 
-const HUMAN_ID = 0;
-const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+const LOCAL_PLAYER = 0;
+const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing', 'login'];
 // BaseMenuScreen subclasses keep a looping menu theme alive while navigating
 // between them. "splash" is the LogoScreen (short intro jingle) and "playing"
 // is the GameScreen (battle playlist), so neither belongs here.
-const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial'];
+const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'login'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
 // The sound bank used to ship without any audio source, so every saved
@@ -7559,7 +7829,7 @@ class Game {
     this._raf = raf || ((fn) => setTimeout(() => fn(Date.now()), 33));
     this.assets = assets || null;
     this.renderer = new Renderer(canvas, this.assets);
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.lastTime = null;
     this.lastFrameMs = null;
@@ -7583,6 +7853,10 @@ class Game {
       // levels pin the render scale so the player can trade sharpness for
       // the frame rate (see js/display.js).
       renderQuality: 'auto',
+      // UserConfig: control-plane address, login gate and token requirement.
+      multiplayer_backend_url: 'http://localhost:8090',
+      multiplayer_skip_login: false, multiplayer_require_token: true,
+      rememberLogin: true,
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -7590,6 +7864,9 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    // AuthSession mirrors osf_session.json; AuthClient owns the JWT/refresh
+    // flow and the REST control plane (login, profile, game token, rooms).
+    this.auth = new AuthClient(new AuthSession(store), { settings: this.settings });
     // Keep the canvas at native device resolution: a saved smooth/auto setting
     // used to fall back to 1x on 3x phones and blur the whole picture.
     this.settings.renderQuality = 'high';
@@ -7657,10 +7934,16 @@ class Game {
   ensureMultiplayer(options) {
     if (!this.multiplayer) {
       this.multiplayer = new MultiplayerSession(this, {
-        ...(options || {}), typingEnabled: this.settings.typingEnabled,
+        ...(options || {}), auth: this.auth, typingEnabled: this.settings.typingEnabled,
       });
     }
     return this.multiplayer;
+  }
+
+  // The local commander's seat is a room slot in multiplayer (playerIndex),
+  // not necessarily 0. NetClient.sendCommand requires playerId === playerIndex.
+  humanId() {
+    return this.net && this.net.playerIndex >= 0 ? this.net.playerIndex : LOCAL_PLAYER;
   }
 
   // UserConfig setter: persist and apply every dependent subsystem.
@@ -7681,6 +7964,7 @@ class Game {
     }
     if (key === 'renderQuality') this.applyRenderQuality(value);
     if (key === 'typingEnabled' && this.multiplayer) this.multiplayer.client.typingEnabled = !!value;
+    if (key === 'multiplayer_backend_url' && this.auth) this.auth.baseUrl = String(value).trim().replace(/\/+$/, '');
     try { if (this.storage && this.storage.setItem) this.storage.setItem('user.config', JSON.stringify(this.settings)); }
     catch (e) { /* quota */ }
     return value;
@@ -7827,10 +8111,10 @@ class Game {
     this.mapName = name;
     this.world = new World(map);
     if (options !== undefined && options !== null) {
-      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, HUMAN_ID);
-      else this.world.applySkirmishSetup(options, HUMAN_ID);
+      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, this.humanId());
+      else this.world.applySkirmishSetup(options, this.humanId());
     }
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
     this.renderer.buildMode = null;
@@ -7881,7 +8165,7 @@ class Game {
     this.sessionMessage = null;
     this.sessionVictory = null;
     this.world = r.world;
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
     this.renderer.buildMode = null;
@@ -7911,9 +8195,9 @@ class Game {
     const sound = (evt, a, b, extra) => {
       if (!this.audio) return;
       this.audio.onEvent(evt, a, b, {
-        playerId: HUMAN_ID, gameTime: w.time, renderDetails: this.settings.renderDetails,
+        playerId: this.humanId(), gameTime: w.time, renderDetails: this.settings.renderDetails,
         alivePlayers: w.players.filter(p => p.alive).length,
-        incomePerBuilding: (w.player(HUMAN_ID) || {}).income || 0, ...(extra || {}),
+        incomePerBuilding: (w.player(this.humanId()) || {}).income || 0, ...(extra || {}),
       });
     };
     w.on('onCapture', (a, b) => { sound('onCapture', a, b); this.notifyTutorial('CapturedNeutral'); this.notifyTutorial('DestroyEnemyFixed'); });
@@ -7934,7 +8218,7 @@ class Game {
     this._sessionResolved = true;
     const w = this.world, over = w.gameOver || {};
     const ids = over.winnerIds || (over.winnerId != null ? [over.winnerId] : []);
-    const won = ids.indexOf(HUMAN_ID) >= 0 || over.winnerTeam === (w.player(HUMAN_ID) || {}).team;
+    const won = ids.indexOf(this.humanId()) >= 0 || over.winnerTeam === (w.player(this.humanId()) || {}).team;
     const text = (key, fallback, arg) => {
       const s = msg[key] || fallback;
       return arg === undefined ? s : s.replace(/\{0\}/g, String(arg));
@@ -7942,7 +8226,7 @@ class Game {
     if (this.session === 'campaign') {
       // GameScreen adds the mission player's statistics to UserConfig's career
       // totals before calling CampaignGameMode.getVictoryMessage().
-      const missionStats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      const missionStats = w.player(this.humanId()) ? w.player(this.humanId()).stats : null;
       const stats = this.campaign.addMissionStats(missionStats);
       const points = won ? this.campaign.victory(stats) : (this.campaign.defeat(), 0);
       this.sessionMessage = won
@@ -8017,6 +8301,12 @@ class Game {
       this.audio.playMenuMusic();
     }
     if (next === 'load' && this.screens.load.refreshSlots) this.screens.load.refreshSlots();
+    // MultiplayerLobbyScreen scans the directory on a 5s background thread;
+    // only the lobby state keeps it alive.
+    if (this.multiplayer) {
+      if (next === 'lobby') this.multiplayer.startPolling();
+      else this.multiplayer.stopPolling();
+    }
     if (next === 'lobby' && this.screens.lobby.refresh) this.screens.lobby.refresh();
     this.hud.menuOpen = false;
     this.hud.confirm = null;
@@ -8030,6 +8320,24 @@ class Game {
   handleUIAction(action) {
     if (!action) return;
     if (STATES.indexOf(action) >= 0) this.setState(action);
+  }
+
+  // LoginScreen.needsLogin(): the gate only appears when the control plane is
+  // reachable, there is no valid session and the player did not skip login.
+  // Offline play (campaign / skirmish / local host) is never blocked.
+  showLoginGate() {
+    if (!this.auth) return Promise.resolve(false);
+    return this.auth.serverStatus().then((probe) => {
+      if (!probe.ok || !this.auth.needsLogin()) return false;
+      this.setState('login');
+      if (this.auth.session.refreshToken) {
+        // LoginGate auto-login: refresh -> profile -> fresh game token.
+        this.auth.ensureSession().then((ok) => {
+          if (ok && this.state === 'login') this.setState('menu');
+        });
+      }
+      return true;
+    }).catch(() => false);
   }
 
   zoomTo(level) {
@@ -8066,7 +8374,7 @@ class Game {
     if (this.audio) this.audio.playClick();
     const w = this.world, r = this.renderer, hud = this.hud;
     const ids = [...r.selected];
-    const cmd = (frame) => w.applyCommand({ playerId: HUMAN_ID, ...frame });
+    const cmd = (frame) => w.applyCommand({ playerId: this.humanId(), ...frame });
     switch (a.type) {
       case 'menu': hud.menuOpen = true; return true;
       case 'resume': hud.menuOpen = false; return true;
@@ -8225,28 +8533,49 @@ class Game {
     return !!ok;
   }
 
-  // WeChat keyboard for ChatHud's text field (platform-equivalent input).
-  openChatInput() {
-    const c = this.hud.chat;
+  // Generic TextField equivalent: wx.showKeyboard has no password type, so a
+  // masked field only renders bullets while holding the real value in memory.
+  // Used by ChatHud and the login/register/lobby forms.
+  openTextInput(options) {
+    const o = options || {};
     if (typeof wx !== 'undefined' && wx.showKeyboard && wx.onKeyboardInput) {
-      wx.showKeyboard({ defaultValue: c.input || '', maxLength: 120, multiple: false, confirmHold: false });
-      wx.onKeyboardInput((res) => { c.input = res.value || ''; });
-      wx.onKeyboardConfirm(() => { this.sendChat(); wx.hideKeyboard({}); });
-      if (this.net && typeof this.net.notifyTyping === 'function') this.net.notifyTyping();
+      wx.showKeyboard({
+        defaultValue: o.defaultValue || '', maxLength: o.maxLength || 120,
+        multiple: false, confirmHold: false,
+      });
+      wx.onKeyboardInput((res) => { if (o.onInput) o.onInput(res.value || ''); });
+      wx.onKeyboardConfirm((res) => {
+        const value = (res && res.value) || o.value || '';
+        if (wx.hideKeyboard) wx.hideKeyboard({});
+        if (o.onConfirm) o.onConfirm(value);
+      });
       return true;
     }
     if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-      const v = window.prompt('Chat', c.input || '');
-      if (v !== null) { c.input = v; return this.sendChat(); }
+      const v = window.prompt(o.prompt || '', o.value || o.defaultValue || '');
+      if (v !== null && o.onConfirm) o.onConfirm(v);
+      return v !== null;
     }
     return false;
+  }
+
+  // WeChat keyboard for ChatHud's text field (platform-equivalent input).
+  openChatInput() {
+    const c = this.hud.chat;
+    const opened = this.openTextInput({
+      defaultValue: c.input || '', value: c.input || '', maxLength: 120, prompt: 'Chat',
+      onInput: (v) => { c.input = v; },
+      onConfirm: (v) => { c.input = v; this.sendChat(); },
+    });
+    if (opened && this.net && typeof this.net.notifyTyping === 'function') this.net.notifyTyping();
+    return opened;
   }
 
   selectAllMilitary() {
     this.renderer.selected.clear();
     for (const u of this.world.units) {
       // Units still inside a base are not on the map and cannot be selected.
-      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && u.hostedIn === null
+      if (u.owner === this.humanId() && !this.world.isDestroyed(u) && u.hostedIn === null
           && UNIT_TYPES[u.typeId].speed > 0) {
         this.renderer.selected.add(u.id);
       }
@@ -8309,8 +8638,8 @@ class Game {
           if (this._lastIncomeCycle !== undefined) {
             this.audio.onEvent('onGameTick', null, null, {
               renderDetails: this.settings.renderDetails,
-              incomePerBuilding: (this.world.player(HUMAN_ID) || {}).income || 0,
-              hasBuilding: this.world.units.some(u => u.owner === HUMAN_ID && UNIT_TYPES[u.typeId].building),
+              incomePerBuilding: (this.world.player(this.humanId()) || {}).income || 0,
+              hasBuilding: this.world.units.some(u => u.owner === this.humanId() && UNIT_TYPES[u.typeId].building),
             });
           }
           this._lastIncomeCycle = cycle;
@@ -8353,7 +8682,7 @@ class Game {
   // structures stay visible through world.isUnitVisible; hidden mobile units
   // must never be hovered, selected or targeted.
   unitVisibleToPlayer(u) {
-    const p = this.world.player(HUMAN_ID);
+    const p = this.world.player(this.humanId());
     if (!p || typeof this.world.isUnitVisible !== 'function') return true;
     return this.world.isUnitVisible(p, u);
   }
@@ -8589,11 +8918,11 @@ class Game {
       const mode = this.renderer.orderMode;
       this.renderer.orderMode = null;
       const ids = [...this.renderer.selected];
-      const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
+      const emit = (frame) => this.world.applyCommand({ playerId: this.humanId(), ...frame });
       const picked = this.pickUnit(wx, wy, sx, sy);
       let placed = false;
       if (mode === 'rally') {
-        if (picked && picked.owner !== HUMAN_ID) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
+        if (picked && picked.owner !== this.humanId()) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) {
           placed = emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
           if (!placed) this.markInvalidClick(null, sx, sy);
@@ -8604,7 +8933,7 @@ class Game {
       }
       // Teammates are never attack targets (Player.isEnemyOf); neutral units
       // are still targetable so a capturing unit can walk up to a neutral base.
-      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, this.humanId(), picked.owner))) {
         if (ids.length === 1) placed = emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) placed = emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
@@ -8626,7 +8955,7 @@ class Game {
     if (this.renderer.buildMode) {
       const bm = this.renderer.buildMode;
       this.world.applyCommand({
-        type: 'BuildUnitCommand', playerId: HUMAN_ID,
+        type: 'BuildUnitCommand', playerId: this.humanId(),
         unitId: bm.buildingId, unitTypeId: bm.typeId,
       });
       this.renderer.buildMode = null;
@@ -8637,7 +8966,7 @@ class Game {
 
     // Pick the unit under the tap (sprite first), then select or target it.
     const picked = this.pickUnit(wx, wy, sx, sy);
-    if (picked && picked.owner === HUMAN_ID) {
+    if (picked && picked.owner === this.humanId()) {
       // shift not available on touch: single tap selects the unit
       this.renderer.selected.clear();
       this.renderer.selected.add(picked.id);
@@ -8650,14 +8979,14 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && picked.owner !== HUMAN_ID) {
+    if (picked && picked.owner !== this.humanId()) {
       // GameScreen: owner != player means "cannot select" -> invalid sound +
       // 0.2s marker. With an army selected, enemy/neutral units are targets
       // instead (teammates never are), so that path still issues the order.
-      const targetable = picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner);
+      const targetable = picked.owner < 0 || isEnemyOf(this.world, this.humanId(), picked.owner);
       if (ids.length > 0 && targetable) {
         const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
-        const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
+        const frame = { type, playerId: this.humanId(), targetUnitId: picked.id };
         if (ids.length === 1) frame.unitId = ids[0];
         else frame.unitIds = ids;
         this.world.applyCommand(frame);
@@ -8678,12 +9007,12 @@ class Game {
     let placed = false;
     if (ids.length === 1) {
       placed = this.world.applyCommand({
-        type: 'MoveToCommand', playerId: HUMAN_ID,
+        type: 'MoveToCommand', playerId: this.humanId(),
         unitId: ids[0], targetX: wx, targetY: wy,
       });
     } else if (ids.length > 1) {
       placed = this.world.applyCommand({
-        type: 'MoveFormationCommand', playerId: HUMAN_ID,
+        type: 'MoveFormationCommand', playerId: this.humanId(),
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }
@@ -9904,7 +10233,7 @@ class Hud {
       return u && UNIT_TYPES[u.typeId].speed > 0;
     });
     if (ids.length) {
-      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: ids });
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: this.game.humanId(), groupId: i, unitIds: ids });
     }
     this.groups[i] = ids;
     this.selectedGroup = i;
@@ -9922,7 +10251,7 @@ class Hud {
       if (merged.indexOf(id) < 0) merged.push(id);
     }
     if (merged.length) {
-      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: 0, groupId: i, unitIds: merged });
+      this.game.world.applyCommand({ type: 'AssignSquadCommand', playerId: this.game.humanId(), groupId: i, unitIds: merged });
     }
     this.groups[i] = merged;
     return merged.length;
@@ -10701,14 +11030,23 @@ class NetClient {
   constructor(options) {
     const o = options || {};
     this.socketFactory = o.socketFactory || defaultSocketFactory;
+    // Pin the platform at construction time: a reconnect/boot probe can run
+    // after a test's wx stub (or an H5 tab's globals) are no longer in scope.
+    this.wxHost = o.wxHost === undefined ? (typeof wx !== 'undefined') : !!o.wxHost;
     this.now = o.now || (() => Date.now());
     this.name = o.name || 'Player';
     this.token = o.token || '';
     this.typingEnabled = o.typingEnabled !== false;
     this.listeners = new Map();
     this.socket = null;
+    // PlayerConnection.handshake() sends JOIN + LOAD immediately, but a WeChat
+    // socket is not writable until onSocketOpen. Frames queue here and flush in
+    // order on open, so the handshake is never lost on a real device.
+    this.outbox = [];
     this.url = null;
     this.roomId = null;
+    this.secret = '';
+    this.joinToken = '';
     this.playerIndex = -1;
     this.claimedSlot = null;
     this.readySent = false;
@@ -10744,36 +11082,59 @@ class NetClient {
   connect(url, roomId) {
     this.url = url;
     this.roomId = roomId === undefined ? null : roomId;
-    const socket = this.socketFactory(url);
+    const socket = this.socketFactory(url, this.wxHost);
     this.socket = socket;
     socket.onMessage = (frame) => this.receive(frame);
     socket.onClose = () => this.reconnect.onDisconnected(this.now());
+    socket.onOpen = () => this.flush();
     this.worldLoading = true;
     this.worldReady = false;
     // PlayerConnection.handshake(): JOIN is the first frame, LOAD follows.
-    this.send({ op: OP.JOIN, roomId: this.roomId });
+    this.send({ op: OP.JOIN, roomId: this.roomId, nameToken: encodeName(this.name, this.token) });
     this.send({ op: OP.LOAD, name: encodeName(this.name, this.token) });
     return this;
   }
 
   reopen() {
-    const ok = this.isConnected();
-    if (!ok) this.connect(this.url, this.roomId);
-    return this.isConnected();
+    if (this.isConnected()) return true;
+    this.connect(this.url, this.roomId);
+    // Socket may still be opening. The silent-loss guard re-arms the probe if
+    // no SYNC ever arrives, so reporting "attempt started" is safe.
+    return !!this.socket;
   }
 
-  send(frame) { if (this.isConnected()) this.socket.send(frame); }
-  close() { if (this.socket && this.socket.close) this.socket.close(); this.socket = null; }
+  flush() {
+    if (!this.socket || !this.isConnected()) return;
+    const queued = this.outbox.splice(0);
+    for (const frame of queued) this.socket.send(frame);
+  }
+
+  send(frame) {
+    if (!this.socket) return;
+    if (this.isConnected()) { this.flush(); this.socket.send(frame); }
+    else this.outbox.push(frame);
+  }
+
+  close() {
+    if (this.socket && this.socket.close) this.socket.close();
+    this.socket = null;
+    this.outbox = [];
+  }
 
   receive(frame) {
     if (!frame || typeof frame !== 'object') return;
     if (frame.ch === 'lobby') {
+      if (frame.code === -1) { this.emit('error', new Error(frame.error || 'lobby error')); return; }
       if (frame.op === LOBBY.LIST) { this.rooms = frame.rooms || []; this.emit('rooms', this.rooms); }
       else if (frame.op === LOBBY.CREATE) this.emit('roomCreated', frame);
       else if (frame.op === LOBBY.GET) this.emit('room', frame.room);
+      else if (frame.op === LOBBY.UPDATE) this.emit('roomUpdated', frame);
       return;
     }
     switch (frame.op) {
+      case OP.JOIN:
+        this.emit('roomJoined', frame);
+        break;
       case OP.LOAD: {
         this.slotCount = (frame.names || []).length;
         this.playerIndex = -1;
@@ -10804,6 +11165,9 @@ class NetClient {
         break;
       case OP.CHAT:
         this.chatLog.append(frame.text, this.now());
+        if (/^(invalid session token|session token expired|wrong matchId|already connected|you have forfeited this match|room is full|room is not waiting|wrong room password|room not found)/.test(frame.text || '')) {
+          this.emit('authError', frame.text);
+        }
         this.emit('chat', frame.text);
         break;
       case OP.TYPING:
@@ -10865,12 +11229,21 @@ class NetClient {
     return true;
   }
 
+  // CloudMatchClient.applyIdentity(): the original handshake has no auth field,
+  // so the display name carries "name \u0001 gameToken".
+  setIdentity(name, token) {
+    this.name = name || 'Player';
+    this.token = token || '';
+  }
+
   // Re-send JOIN + LOAD on room entry / reconnect (GameClient.openConnection()).
-  joinRoom(id) {
+  joinRoom(id, password) {
     this.roomId = id;
+    this.secret = password || '';
     this.worldLoading = true;
     this.worldReady = false;
-    this.send({ op: OP.JOIN, roomId: id, nameToken: encodeName(this.name, this.token) });
+    this.send({ op: OP.JOIN, roomId: id, nameToken: encodeName(this.name, this.token),
+      ...(this.secret ? { password: this.secret } : {}) });
     this.send({ op: OP.LOAD, name: encodeName(this.name, this.token) });
     return true;
   }
@@ -10878,7 +11251,11 @@ class NetClient {
   listRooms() { this.send({ ch: 'lobby', op: LOBBY.LIST, productId: 'operationstormfront_dsf' }); return this.rooms; }
   getRoom(id) { this.send({ ch: 'lobby', op: LOBBY.GET, productId: 'operationstormfront_dsf', id }); }
   createRoom(spec) { this.send({ ch: 'lobby', op: LOBBY.CREATE, productId: 'operationstormfront_dsf', ...(spec || {}) }); }
-  admin(type, extra) { this.send({ op: OP.ADMIN, type, ...(extra || {}) }); }
+  updateRoom(spec) { this.send({ ch: 'lobby', op: LOBBY.UPDATE, productId: 'operationstormfront_dsf', ...(spec || {}) }); }
+  admin(type, extra) {
+    this.send({ op: OP.ADMIN, type, ...(this.secret ? { secret: this.secret } : {}), ...(extra || {}) });
+  }
+  sendPing() { this.send({ op: OP.PING }); }
 
   // GameClient.drainBatches(): (ACTION... + SYNC) is one atomic batch.
   drain() {
@@ -10932,54 +11309,86 @@ class NetClient {
   isAbandoned() { return this.reconnect.isAbandoned(); }
 }
 
-function defaultSocketFactory(url) {
-  if (typeof wx !== 'undefined' && wx.connectSocket) {
-    const socket = wx.connectSocket({ url });
+function defaultSocketFactory(url, wxHost) {
+  const useWx = wxHost === undefined ? (typeof wx !== 'undefined') : wxHost;
+  if (useWx) {
+    // A wx host without connectSocket (headless wx boot stubs) must not fall
+    // through to the Node/browser WebSocket global.
+    if (typeof wx === 'undefined' || !wx.connectSocket) throw new Error('wx.connectSocket unavailable');
+    wx.connectSocket({ url });
     const s = {
+      _open: false, onOpen: null, onMessage: null, onClose: null,
       isOpen: () => !!s._open,
       send: (frame) => { if (s._open) wx.sendSocketMessage({ data: JSON.stringify(frame), fail: () => {} }); },
       close: () => wx.closeSocket({}),
     };
-    s._open = true;
+    // wx.connectSocket resolves asynchronously; frames sent before onSocketOpen
+    // are queued by NetClient and flushed from here.
+    wx.onSocketOpen(() => { s._open = true; if (s.onOpen) s.onOpen(); });
     wx.onSocketMessage((res) => { try { if (s.onMessage) s.onMessage(JSON.parse(res.data)); } catch (e) { /* ignore */ } });
     wx.onSocketClose(() => { s._open = false; if (s.onClose) s.onClose(); });
     wx.onSocketError(() => { s._open = false; if (s.onClose) s.onClose(); });
     return s;
   }
-  if (typeof WebSocket !== 'undefined') {
+  // Browser H5 preview only. Node has a global WebSocket too, but headless
+  // gates must stay offline (MultiplayerSession.connect already degrades to a
+  // readable lobby when no transport exists).
+  if (typeof WebSocket !== 'undefined'
+    && (typeof window !== 'undefined' || typeof document !== 'undefined')) {
     const ws = new WebSocket(url);
-    return {
+    const s = {
+      onOpen: null, onMessage: null, onClose: null,
       isOpen: () => ws.readyState === 1,
       send: (frame) => { if (ws.readyState === 1) ws.send(JSON.stringify(frame)); },
       close: () => ws.close(),
-      set onMessage(fn) { ws.onmessage = (e) => { try { fn(JSON.parse(e.data)); } catch (err) { /* ignore */ } }; },
-      set onClose(fn) { ws.onclose = fn; },
     };
+    ws.onopen = () => { if (s.onOpen) s.onOpen(); };
+    ws.onmessage = (e) => { try { if (s.onMessage) s.onMessage(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
+    ws.onclose = () => { if (s.onClose) s.onClose(); };
+    ws.onerror = () => { if (s.onClose) s.onClose(); };
+    return s;
   }
   throw new Error('no WebSocket transport available');
 }
 
-// ---- server-side room authority (transport + directory only) ----
+// ---- server-side room authority (directory + roster + state adjudication) ----
+// Equivalent of GameSession + Roster + MatchMakingServer: only this side decides
+// WAITING/PAUSED/PLAYING, admits players, owns the roster and the lockstep tick.
 class NetAuthority {
   constructor(options) {
     const o = options || {};
     this.send = o.send || (() => {});
     this.close = o.close || (() => {});
     this.now = o.now || (() => Date.now());
+    // Roster mode "signed" is injected by the backend (crypto stays server-side);
+    // without it the authority runs "open" (headless gate / offline demo).
+    this.authenticate = typeof o.authenticate === 'function' ? o.authenticate : null;
+    this.requireToken = !!this.authenticate && o.requireToken !== false;
     this.rooms = new Map();
     this.clients = new Map();
     this.nextRoomId = 1;
     this.tickMs = WIRE.TICK_MS;
   }
 
+  online(room) { return [...room.players.values()]; }
+
+  roomInfo(room) {
+    return {
+      id: room.id, version: 1, productId: 'operationstormfront_dsf',
+      title: room.name, label: `4|${room.label}, ${this.online(room).length}/${room.slotCount} Players, ${room.teamCount} Teams, Desktop`,
+      portOpen: true, timestamp: room.createdAt,
+      ...(room.secret ? { locked: true } : {}),
+      ...(room.host ? { host: room.host, port: room.port } : {}),
+    };
+  }
+
+  // MultiplayerLobbyScreen: only WAITING, not-yet-full rooms are listed;
+  // starting a match removes it from the directory.
   roomList() {
     return [...this.rooms.values()]
-      .filter(r => r.state === STATE.WAITING)
-      .map(r => ({
-        id: r.id, version: 1, productId: 'operationstormfront_dsf',
-        title: r.name, label: `4|${r.label}, ${r.players.size}/${r.slotCount} Players, ${r.teamCount} Teams, Desktop`,
-        portOpen: true, timestamp: r.createdAt,
-      }));
+      .filter(r => r.state === STATE.WAITING && !r.abandoned
+        && this.online(r).length < r.slotCount)
+      .map(r => this.roomInfo(r));
   }
 
   names(room) {
@@ -11010,17 +11419,118 @@ class NetAuthority {
     const s = spec || {};
     const id = this.nextRoomId++;
     const room = {
-      id, name: s.roomName || `Game: ${s.name || 'Player'}`,
+      id, name: s.roomName || `Game: ${s.ownerName || s.name || 'Player'}`,
       label: s.mapLabel || `${s.mapName || 'skirmish001'}, ${s.slotCount || 2} Players, 2 Teams`,
-      mapName: s.mapName || 'skirmish001', slotCount: Math.max(2, s.slotCount || 2),
-      teamCount: s.teamCount || 2, world: s.world || null, hostKey: s.hostKey || '',
-      secret: s.secret || '', players: new Map(), state: STATE.WAITING,
-      pending: [], createdAt: this.now(), abandoned: false,
+      mapName: s.mapName || 'skirmish001', slotCount: Math.max(2, Math.min(8, s.slotCount || 2)),
+      teamCount: s.teamCount || 2, world: s.world === undefined ? null : s.world,
+      hostKey: s.hostKey || '', secret: s.secret || s.password || '',
+      ownerId: s.ownerId || '', ownerName: s.ownerName || '',
+      host: s.host || 'ws', port: s.port || 0, joinToken: s.joinToken || '',
+      players: new Map(), roster: new Map(), state: STATE.WAITING,
+      pending: [], createdAt: this.now(), abandoned: false, tickCount: 0,
     };
     this.rooms.set(id, room);
-    this.send(clientId, { ch: 'lobby', op: LOBBY.CREATE, id, host: 'ws', port: 0 });
+    if (clientId !== null && clientId !== undefined) {
+      this.send(clientId, { ch: 'lobby', op: LOBBY.CREATE, id,
+        host: room.host, port: room.port, joinToken: room.joinToken });
+    }
     this.chat(room, `Game: ${room.name} created.`);
     return room;
+  }
+
+  updateRoom(clientId, frame) {
+    const room = this.rooms.get(Number(frame.id));
+    if (!room) { this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, code: -1, error: 'room not found' }); return; }
+    if (room.hostKey && frame.hostKey !== room.hostKey) {
+      this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, code: -1, error: 'host only' }); return;
+    }
+    for (const key of ['roomName', 'mapLabel', 'mapName', 'slotCount', 'teamCount', 'secret']) {
+      if (frame[key] !== undefined) {
+        const target = { roomName: 'name', mapLabel: 'label', mapName: 'mapName',
+          slotCount: 'slotCount', teamCount: 'teamCount', secret: 'secret' }[key];
+        room[target] = key === 'slotCount' ? Math.max(2, Math.min(8, Number(frame[key]) || 2)) : frame[key];
+      }
+    }
+    this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, room: this.roomInfo(room) });
+    this.broadcast(room, this.syncFrame(room));
+  }
+
+  // GameSession.admit() + Roster.authenticate(): token, capacity, password,
+  // reconnect grace and the "you have forfeited this match" rule all live here.
+  admit(clientId, frame) {
+    const room = this.rooms.get(Number(frame.roomId));
+    if (!room) { this.send(clientId, { op: OP.CHAT, text: 'room not found' }); return; }
+    const { name, token } = decodeName(frame.nameToken || frame.name);
+    let auth = { ok: true, payload: { playerId: token || name, team: -1, slot: -1 } };
+    if (this.requireToken) {
+      auth = this.authenticate(token, room) || { ok: false, reason: 'invalid session token' };
+      // "lobby" tokens are valid for the directory but not for a match.
+      if (auth.ok && String(auth.payload.matchId) !== String(room.id)) auth = { ok: false, reason: 'wrong matchId' };
+    }
+    if (!auth.ok) { this.send(clientId, { op: OP.CHAT, text: auth.reason || 'invalid session token' }); return; }
+    const uid = String(auth.payload.playerId || token || name);
+    const now = this.now();
+    let entry = room.roster.get(uid);
+    const reconnect = !!(entry && entry.leftAt > 0 && now - entry.leftAt <= WIRE.RECONNECT_GRACE_MS);
+    if ((room.abandoned || room.state === STATE.PLAYING) && !reconnect) {
+      this.send(clientId, { op: OP.CHAT, text: 'room is not waiting' }); return;
+    }
+    if (entry && entry.abandoned) {
+      this.send(clientId, { op: OP.CHAT, text: 'you have forfeited this match' }); return;
+    }
+    if (entry && entry.online) {
+      this.send(clientId, { op: OP.CHAT, text: 'already connected' }); return;
+    }
+    // Re-attaching the same connection (JOIN after reconnect) is not a second
+    // player: detach without broadcasting a disconnect notice.
+    const existing = this.clients.get(clientId);
+    if (existing) this.detach(clientId, existing, false);
+    if (this.online(room).length >= room.slotCount) {
+      this.send(clientId, { op: OP.CHAT, text: 'room is full' }); return;
+    }
+    if (room.secret && String(frame.password || '') !== room.secret) {
+      this.send(clientId, { op: OP.CHAT, text: 'wrong room password' }); return;
+    }
+    if (!entry) {
+      entry = {
+        uid, playerId: uid, name, token, team: auth.payload.team === undefined ? -1 : auth.payload.team,
+        slot: -1, assignedSlot: -1, online: false, firstSeen: now, leftAt: 0, abandoned: false,
+      };
+      room.roster.set(uid, entry);
+    }
+    entry.online = true; entry.leftAt = 0; entry.name = name; entry.token = token;
+    const p = {
+      id: clientId, name, token, uid, slot: entry.assignedSlot >= 0 ? entry.assignedSlot : -1,
+      ready: false, typingCapable: false, disconnectedAt: 0, lastChatAt: 0, room, online: true,
+    };
+    this.clients.set(clientId, p);
+    room.players.set(clientId, p);
+    this.send(clientId, { op: OP.JOIN, ok: true, roomId: room.id, slotCount: room.slotCount,
+      host: room.host, port: room.port, state: room.state });
+    // The restored seat is sent with the snapshot (OP.LOAD), not before it:
+    // the client's LOAD handler resets playerIndex, so an early PLAYER frame
+    // would be erased on reconnect.
+    // A re-admission during play pauses the match (GameSession.admit).
+    if (room.state === STATE.PLAYING) {
+      room.state = STATE.PAUSED;
+      this.chat(room, 'Waiting for players...');
+    }
+    this.broadcast(room, this.syncFrame(room));
+  }
+
+  detach(clientId, c, notify) {
+    if (!c) return;
+    c.room.players.delete(clientId);
+    this.clients.delete(clientId);
+    const entry = c.room.roster.get(c.uid);
+    if (entry) { entry.online = false; entry.leftAt = this.now(); }
+    c.online = false;
+    c.disconnectedAt = this.now();
+    if (c.room.state === STATE.PLAYING) c.room.state = STATE.PAUSED;
+    if (notify !== false) {
+      this.chat(c.room, `${c.name} has disconnected.`);
+      this.broadcast(c.room, this.syncFrame(c.room));
+    }
   }
 
   onMessage(clientId, frame) {
@@ -11028,33 +11538,25 @@ class NetAuthority {
     if (frame.ch === 'lobby') {
       if (frame.op === LOBBY.LIST) this.send(clientId, { ch: 'lobby', op: LOBBY.LIST, rooms: this.roomList() });
       else if (frame.op === LOBBY.GET) {
-        const r = this.rooms.get(frame.id);
-        this.send(clientId, { ch: 'lobby', op: LOBBY.GET, room: r ? this.roomList().find(x => x.id === r.id) : null });
+        const r = this.rooms.get(Number(frame.id));
+        this.send(clientId, { ch: 'lobby', op: LOBBY.GET, room: r ? this.roomInfo(r) : null });
       } else if (frame.op === LOBBY.CREATE) this.createRoom(clientId, frame);
+      else if (frame.op === LOBBY.UPDATE) this.updateRoom(clientId, frame);
       return;
     }
     const c = this.clients.get(clientId);
     switch (frame.op) {
       case OP.PING: this.send(clientId, { op: OP.PING }); this.close(clientId); break;
-      case OP.JOIN: {
-        const room = this.rooms.get(frame.roomId) || [...this.rooms.values()][0];
-        if (!room) { this.chat({ players: new Map() }, 'No game found'); return; }
-        const name = decodeName(frame.nameToken || frame.name);
-        const p = {
-          id: clientId, name: name.name, token: name.token, slot: -1, ready: false,
-          typingCapable: false, disconnectedAt: 0, lastChatAt: 0, room,
-        };
-        this.clients.set(clientId, p);
-        room.players.set(clientId, p);
-        this.send(clientId, { op: OP.JOIN, ok: true, roomId: room.id });
+      case OP.JOIN:
+        this.admit(clientId, frame);
         break;
-      }
       case OP.LOAD: {
         if (!c || !c.room) return;
         const { name, token } = decodeName(frame.name);
         c.name = name; c.token = token;
         // Full snapshot only; no incremental state sync afterwards.
         this.send(clientId, { op: OP.LOAD, world: c.room.world, names: this.names(c.room) });
+        if (c.slot >= 0) this.send(clientId, { op: OP.PLAYER, slot: c.slot });
         break;
       }
       case OP.LOADED:
@@ -11062,9 +11564,18 @@ class NetAuthority {
         break;
       case OP.PLAYER: {
         if (!c) return;
-        const slot = Math.max(0, Math.min(c.room.slotCount - 1, Number(frame.slot) || 0));
-        for (const p of c.room.players.values()) if (p !== c && p.slot === slot) p.slot = -1;
+        // GameSession.selectSlot(): occupy the requested seat, otherwise shove
+        // the player to the first free seat; never evict another connection.
+        const taken = (s) => this.online(c.room).some(p => p !== c && p.slot === s);
+        let slot = Math.max(0, Math.min(c.room.slotCount - 1, Number(frame.slot) || 0));
+        if (taken(slot)) {
+          slot = -1;
+          for (let i = 0; i < c.room.slotCount; i++) if (!taken(i)) { slot = i; break; }
+          if (slot < 0) { this.send(clientId, { op: OP.CHAT, text: 'room is full' }); return; }
+        }
         c.slot = slot;
+        const e = c.room.roster.get(c.uid);
+        if (e) { e.slot = slot; e.assignedSlot = slot; }
         this.send(clientId, { op: OP.PLAYER, slot });
         this.broadcast(c.room, this.syncFrame(c.room));
         break;
@@ -11076,7 +11587,7 @@ class NetAuthority {
         break;
       }
       case OP.ACTION: {
-        if (!c || c.slot < 0) return;
+        if (!c || c.slot < 0 || c.room.state !== STATE.PLAYING) return;
         let cmd;
         try { cmd = validateCommand(frame.cmd); } catch (e) { this.send(clientId, { op: OP.CHAT, text: 'Invalid command rejected' }); return; }
         if (actionOwner(frame) !== c.slot) return; // Wire.actionOwner() check
@@ -11102,15 +11613,17 @@ class NetAuthority {
         break;
       }
       case OP.ADMIN: {
+        // AdminChannel: the host key (or the room secret) guards PING/KICK/CLOSE.
         if (!c || (c.room.secret && frame.secret !== c.room.secret)) return;
-        if (frame.type === 'PING') this.send(clientId, { op: OP.ADMIN, ok: true, players: c.room.players.size, gameTime: this.now() });
+        if (c.room.hostKey && c.uid !== c.room.ownerId) return;
+        if (frame.type === 'PING') this.send(clientId, { op: OP.ADMIN, ok: true, players: this.online(c.room).length, gameTime: this.now() });
         else if (frame.type === 'KICK') {
-          const victim = [...c.room.players.values()].find(p => p.name === frame.uid);
+          const victim = this.online(c.room).find(p => p.name === frame.uid || p.uid === frame.uid);
           if (victim) { this.chat(c.room, `${victim.name} was kicked.`); this.close(victim.id); }
         } else if (frame.type === 'CLOSE') {
           this.chat(c.room, 'Game closed by host.');
           c.room.abandoned = true;
-          for (const p of c.room.players.values()) this.close(p.id);
+          for (const p of this.online(c.room)) this.close(p.id);
         }
         break;
       }
@@ -11120,14 +11633,21 @@ class NetAuthority {
     }
   }
 
-  // Only the server decides WAITING/PAUSED/PLAYING.
+  // GameSession.onReadyChanged(): only the server decides WAITING/PAUSED/PLAYING.
   adjudicate(room) {
-    const players = [...room.players.values()];
-    const allReady = players.length >= 2 && players.every(p => p.slot >= 0 && p.ready);
-    const next = allReady ? STATE.PLAYING : (room.state === STATE.PLAYING ? STATE.PAUSED : STATE.WAITING);
+    const players = this.online(room);
+    const ready = players.filter(p => p.slot >= 0 && p.ready).length;
+    let next = room.state;
+    if (room.state === STATE.PLAYING) {
+      if (ready < players.length) next = STATE.PAUSED;
+    } else if (players.length >= 2 && ready === players.length) {
+      next = STATE.PLAYING;
+    }
+    // PAUSED keeps waiting for everyone to be ready again (it never falls back
+    // to WAITING); WAITING only leaves once two or more seated players are ready.
     if (next !== room.state) {
       room.state = next;
-      this.chat(room, allReady ? 'All players are ready.' : 'Waiting for players...');
+      this.chat(room, next === STATE.PLAYING ? 'All players are ready.' : 'Waiting for players...');
     }
     this.broadcast(room, this.syncFrame(room));
   }
@@ -11145,25 +11665,23 @@ class NetAuthority {
   }
 
   checkLifecycle(now) {
-    for (const room of this.rooms.values()) {
-      const alive = [...room.players.values()].filter(p => now - p.disconnectedAt <= WIRE.RECONNECT_GRACE_MS || !p.disconnectedAt);
-      if (room.players.size > 1 && alive.length <= 1 && room.players.size > alive.length) {
+    for (const room of [...this.rooms.values()]) {
+      const entries = [...room.roster.values()];
+      const alive = entries.filter(e => e.online || (e.leftAt > 0 && now - e.leftAt <= WIRE.RECONNECT_GRACE_MS));
+      if (!room.abandoned && entries.length > 1 && alive.length <= 1 && entries.length > alive.length) {
         room.abandoned = true;
-        this.chat(room, 'opponent_forfeit');
+        for (const e of entries) if (alive.indexOf(e) < 0) e.abandoned = true;
+        this.chat(room, alive.length === 0 ? 'all_forfeit' : 'opponent_forfeit');
+      }
+      // Rooms with no surviving entry are removed so the directory never leaks.
+      if (room.abandoned && this.online(room).length === 0
+        && entries.every(e => !e.online && e.leftAt > 0 && now - e.leftAt > WIRE.RECONNECT_GRACE_MS)) {
+        this.rooms.delete(room.id);
       }
     }
   }
 
-  disconnect(clientId) {
-    const c = this.clients.get(clientId);
-    if (!c) return;
-    c.room.players.delete(clientId);
-    c.disconnectedAt = this.now();
-    this.clients.delete(clientId);
-    if (c.room.state === STATE.PLAYING) c.room.state = STATE.PAUSED;
-    this.chat(c.room, `${c.name} has disconnected.`);
-    this.broadcast(c.room, this.syncFrame(c.room));
-  }
+  disconnect(clientId) { this.detach(clientId, this.clients.get(clientId)); }
 }
 
 module.exports = {
@@ -11213,22 +11731,45 @@ function createLoopbackHub(options) {
   return hub;
 }
 
+const MATCH_KEY = 'multiplayer.match';
+const POLL_MS = 5000; // MultiplayerLobbyScreen scan thread
+
 class MultiplayerSession {
   constructor(game, options) {
     const o = options || {};
     this.game = game;
-    this.url = o.url || 'ws://localhost:8090';
-    this.token = o.token || `wx-${Math.random().toString(36).slice(2)}`;
+    this.auth = o.auth || null;
+    this.url = o.url || (this.auth ? this.auth.wsUrl() : 'ws://localhost:8090');
+    const identity = this.auth ? this.auth.identity() : null;
+    this.token = o.token || (identity && identity.token) || `wx-${Math.random().toString(36).slice(2)}`;
+    this.name = o.name || (identity && identity.name) || 'Player';
     this.client = new NetClient({
       socketFactory: o.socketFactory || undefined,
-      name: o.name || 'Player', token: this.token,
+      name: this.name, token: this.token,
       typingEnabled: o.typingEnabled !== false,
     });
     this.rooms = [];
-    this.matchRecord = null;
+    // MultiplayerGameMode keeps the match record on disk for re-entry.
+    this.matchRecord = this._readMatchRecord();
+    this._pollTimer = null;
     this._originalApply = null;
     this._installed = false;
     this.bind();
+  }
+
+  _store() { return this.game && this.game.storage ? this.game.storage : null; }
+  _readMatchRecord() {
+    const s = this._store();
+    if (!s || !s.getItem) return null;
+    try {
+      const r = JSON.parse(s.getItem(MATCH_KEY) || 'null');
+      return r && r.id !== undefined ? { id: r.id, at: Number(r.at) || 0 } : null;
+    } catch (e) { return null; }
+  }
+  _saveMatchRecord(record) {
+    const s = this._store();
+    if (!s || !s.setItem) return;
+    try { s.setItem(MATCH_KEY, JSON.stringify(record)); } catch (e) { /* quota */ }
   }
 
   bind() {
@@ -11240,27 +11781,69 @@ class MultiplayerSession {
     };
     c.onTick = () => g.world.step();
     c.on('slot', () => {
-      // GameScreen Loading complete: markWorldReady() then setReady(true).
-      c.markWorldReady();
-      c.setReady(true);
+      // The seat is claimed; READY is a player action (LobbyScreen's ready
+      // button) rather than something the connection does implicitly.
+      const screen = g.screens && g.screens.lobby;
+      if (screen && screen.setRoomState) screen.setRoomState(this.roomState());
+    });
+    c.on('snapshot', () => {
+      // GameSession.selectSlot(): claim the first free seat from the snapshot's
+      // names[]. Without this the UI never sets playerIndex and sendCommand
+      // (which requires cmd.playerId === playerIndex) silently drops orders.
+      const names = c.lobbyState && c.lobbyState.names ? c.lobbyState.names : [];
+      let slot = -1;
+      for (let i = 0; i < c.slotCount; i++) if (!names[i]) { slot = i; break; }
+      if (slot >= 0) c.selectSlot(slot);
     });
     c.on('rooms', (rooms) => {
       this.rooms = rooms;
-      const screen = g.screens.lobby;
+      const screen = g.screens && g.screens.lobby;
       if (screen && screen.setRooms) screen.setRooms(rooms);
     });
     c.on('roomCreated', (frame) => {
       c.joinRoom(frame.id);
       this.listRooms();
     });
+    c.on('room', (room) => {
+      const screen = g.screens && g.screens.lobby;
+      if (screen && screen.setRoomDetail) screen.setRoomDetail(room);
+    });
+    c.on('roomUpdated', (frame) => {
+      const screen = g.screens && g.screens.lobby;
+      if (screen && screen.setRoomDetail) screen.setRoomDetail(frame.room);
+      this.listRooms();
+    });
+    c.on('authError', (text) => this._report(text));
     c.on('chat', (text) => hud.pushChat(text));
     c.on('typing', (text) => hud.setChatState({ typing: text }));
-    c.on('sync', (sync) => this.syncHud(sync));
+    c.on('sync', (sync) => {
+      this.syncHud(sync);
+      const screen = g.screens && g.screens.lobby;
+      if (screen && screen.setRoomState) screen.setRoomState(this.roomState());
+    });
     c.on('abandoned', () => {
       this.matchRecord = { id: this.client.roomId, at: Date.now() };
       g.setState('lobby');
     });
     c.on('error', () => { /* unknown opcode: whole frame already dropped */ });
+  }
+
+  _report(text) {
+    const screen = this.game.screens && this.game.screens.lobby;
+    if (screen && screen.setStatus) screen.setStatus(text);
+    else if (this.game.ui && this.game.ui.showToast) this.game.ui.showToast(text, Date.now());
+  }
+
+  roomState() {
+    const c = this.client;
+    const s = c.getLobbyState();
+    return {
+      connected: this.game.state === 'playing' && s.isPlaying() ? c.slotCount : s.connected,
+      names: s.names || [], state: stateName(s.state), slot: c.playerIndex,
+      ready: c.readySent, slotCount: c.slotCount,
+      roomId: c.roomId, loggedIn: !!(this.auth && this.auth.session.isLoggedIn()),
+      username: this.auth ? this.auth.session.username : '',
+    };
   }
 
   syncHud(sync) {
@@ -11320,36 +11903,93 @@ class MultiplayerSession {
   // Lobby directory: create uploads the complete world (rules + map).
   listRooms() { this.client.listRooms(); return this.rooms; }
 
-  host(spec) {
-    const s = spec || {};
-    const g = this.game;
+  _applyJoinToken(body) {
+    if (!this.auth || !body || !body.joinToken) return;
+    this.auth.session.setGameToken(body.joinToken, body.playerName);
+    this.token = body.joinToken;
+    this.client.setIdentity(body.playerName || this.name, body.joinToken);
+  }
+
+  // MultiplayerGameMode.createRoom(): REST control plane first (Bearer JWT),
+  // then JOIN the returned room; the WS lobby CREATE is the offline fallback.
+  async host(spec) {
+    const s = spec || {}, g = this.game;
     const mapName = s.mapName || g.skirmishSetup.map;
     if (!this._connected()) this.connect(null);
-    if (g.loadMap(mapName)) {
-      const snapshot = g.saveStore.snapshot(g.world, mapName, 'multiplayer');
-      this.client.createRoom({
-        roomName: s.roomName || 'Game: Player', mapLabel: s.mapLabel || mapName,
-        mapName, slotCount: s.slotCount || 2, teamCount: s.teamCount || 2,
-        world: snapshot, secret: s.secret || '',
-      });
+    if (!g.loadMap(mapName)) return false;
+    const snapshot = g.saveStore.snapshot(g.world, mapName, 'multiplayer');
+    const roomName = s.roomName || `Game: ${this.name}`;
+    const payload = {
+      roomName, mapLabel: s.mapLabel || mapName, mapName,
+      slotCount: s.slotCount || 2, teamCount: s.teamCount || 2,
+      world: snapshot, password: s.password || '',
+    };
+    if (this.auth && this.auth.session.isLoggedIn()) {
+      try {
+        const r = await this.auth.createRoom(payload);
+        if (r.ok) {
+          this._applyJoinToken(r.body);
+          this.client.joinRoom(r.body.roomId, payload.password);
+          this.matchRecord = { id: r.body.roomId, at: Date.now() };
+          this._saveMatchRecord(this.matchRecord);
+          this.listRooms();
+          return true;
+        }
+        this._report(r.error);
+        return false;
+      } catch (e) { this._report(String(e && e.message || e)); return false; }
     }
+    this.client.createRoom({ ...payload, secret: payload.password });
     return true;
   }
 
-  join(room) {
+  // BackendClient.joinRoom(): REST validates the password/capacity and hands
+  // out the game token, then the WS handshake carries "name \u0001 gameToken".
+  async join(room, password) {
     const id = typeof room === 'object' ? room.id : room;
     if (!this._connected()) this.connect(null);
-    this.client.joinRoom(id);
+    if (this.auth && this.auth.session.isLoggedIn()) {
+      try {
+        const r = await this.auth.joinRoom(id, password);
+        if (!r.ok) { this._report(r.error); return false; }
+        this._applyJoinToken(r.body);
+      } catch (e) { this._report(String(e && e.message || e)); return false; }
+    }
+    this.client.joinRoom(id, password);
     this.matchRecord = { id, at: Date.now() };
+    this._saveMatchRecord(this.matchRecord);
     return true;
+  }
+
+  setReady(ready) { return this.client.setReady(ready); }
+  selectSlot(slot) { return this.client.selectSlot(slot); }
+  admin(type, extra) { return this.client.admin(type, extra); }
+
+  // MultiplayerLobbyScreen polls the directory every 5 seconds.
+  startPolling() {
+    if (this._pollTimer || typeof setInterval === 'undefined') return;
+    this.listRooms();
+    this._pollTimer = setInterval(() => this.listRooms(), POLL_MS);
+    // Headless gates run in Node: a polling interval must not keep the process
+    // alive. WeChat returns a number here, so unref is a no-op on device.
+    if (this._pollTimer && typeof this._pollTimer.unref === 'function') this._pollTimer.unref();
+  }
+  stopPolling() {
+    if (this._pollTimer && typeof clearInterval !== 'undefined') clearInterval(this._pollTimer);
+    this._pollTimer = null;
   }
 
   _connected() { return this.client.isConnected(); }
 
-  // GameScreen.update(): the session client drives the fixed step in play.
-  update(now) { return this.client.update(now); }
+  // GameScreen.update(): once the snapshot has been rebuilt and a seat has been
+  // assigned, the local world is ready; the client drives the fixed step.
+  update(now) {
+    if (this.client.playerIndex >= 0 && !this.client.isWorldReady()) this.client.markWorldReady();
+    return this.client.update(now);
+  }
 
   disconnect() {
+    this.stopPolling();
     this.client.close();
     this.game.net = null;
     this.game.sessionMode = null;
@@ -11368,12 +12008,324 @@ class MultiplayerSession {
       state: stateName(c.getLobbyState().state), connected: c.isConnected(),
       slot: c.playerIndex, ready: c.readySent, worldReady: c.isWorldReady(),
       latency: Math.round(c.latency.avg), quality: c.latency.quality(Date.now()),
-      rooms: this.rooms.length, abandoned: c.isAbandoned(),
+      rooms: this.rooms.length, abandoned: c.isAbandoned(), roomId: c.roomId,
+      loggedIn: !!(this.auth && this.auth.session.isLoggedIn()),
+      username: this.auth ? this.auth.session.username : '',
     };
   }
 }
 
-module.exports = { MultiplayerSession, createLoopbackHub, createLoopbackFactory };
+module.exports = { MultiplayerSession, createLoopbackHub, createLoopbackFactory, POLL_MS, MATCH_KEY };
+
+};
+__m["js/auth.js"]=function(module,require){
+// AuthClient / AuthSession equivalent for the mini game. The desktop port uses
+// osf_session.json + HTTP against src/routes/auth.js (see
+// src/com/desertstormfront/net/auth/AuthClient.java and AuthSession.java); here
+// the same eight session fields live in platformStorage and the requests go
+// through wx.request (browser fetch / injected function for headless tests).
+//
+// Contract kept verbatim: POST /api/auth/login|register|refresh|logout|presence,
+// GET /api/auth/verify|profile, GET /api/cloud-room/session-token,
+// GET /api/server/status, POST/GET /api/cloud-room[/join|/leave], Bearer JWT,
+// x-device-id, and "HTTP 2xx && code != -1" as the success criterion.
+const { platformStorage } = require("js/save.js");
+
+const SESSION_KEY = 'auth.session';
+const DEVICE_KEY = 'auth.device';
+// LoginLauncher.cs / LoginGate.writeSession(): do not rename these fields.
+const SESSION_FIELDS = [
+  'username', 'playerId', 'token', 'refreshToken', 'gameToken',
+  'deviceId', 'rememberLogin', 'savedAt',
+];
+const DEFAULT_BASE_URL = 'http://localhost:8090';
+const AUTH_CONNECT_TIMEOUT_MS = 6000;
+const PROBE_TIMEOUT_MS = 2000;
+
+function newDeviceId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return `wx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+class AuthSession {
+  constructor(storage) {
+    this.storage = storage || platformStorage();
+    this.playerName = '';
+    for (const key of SESSION_FIELDS) this[key] = key === 'rememberLogin' ? false : (key === 'savedAt' ? 0 : '');
+    this.load();
+  }
+
+  load() {
+    let data = null;
+    try { data = JSON.parse(this.storage.getItem(SESSION_KEY) || 'null'); }
+    catch (e) { data = null; }
+    if (!data || typeof data !== 'object') return this;
+    for (const key of SESSION_FIELDS) {
+      const v = data[key];
+      if (key === 'rememberLogin') this[key] = v === true;
+      else if (key === 'savedAt') this[key] = Number(v) || 0;
+      else this[key] = typeof v === 'string' ? v : '';
+    }
+    this.playerName = typeof data.playerName === 'string' ? data.playerName : '';
+    return this;
+  }
+
+  save() {
+    this.savedAt = Date.now();
+    const out = { playerName: this.playerName };
+    for (const key of SESSION_FIELDS) out[key] = this[key];
+    try { this.storage.setItem(SESSION_KEY, JSON.stringify(out)); } catch (e) { /* quota */ }
+    return this;
+  }
+
+  clear() {
+    for (const key of SESSION_FIELDS) this[key] = key === 'rememberLogin' ? false : (key === 'savedAt' ? 0 : '');
+    this.playerName = '';
+    // PlayerLoginLauncher keeps an empty session file so a stale token can
+    // never be read back as a valid login.
+    return this.save();
+  }
+
+  isLoggedIn() { return !!this.token; }
+
+  ensureDeviceId() {
+    if (!this.deviceId) {
+      let stored = null;
+      try { stored = this.storage.getItem(DEVICE_KEY); } catch (e) { /* ignore */ }
+      this.deviceId = stored || newDeviceId();
+      try { this.storage.setItem(DEVICE_KEY, this.deviceId); } catch (e) { /* quota */ }
+    }
+    return this.deviceId;
+  }
+
+  setFromLogin(body, username, rememberLogin) {
+    const b = body || {};
+    this.username = username || String(b.username || '');
+    this.token = String(b.token || '');
+    this.refreshToken = String(b.refreshToken || '');
+    const player = b.player || {};
+    this.playerId = String(player.id || b.playerId || '');
+    this.playerName = String(player.name || player.username || this.username);
+    if (rememberLogin !== undefined) this.rememberLogin = !!rememberLogin;
+    return this.save();
+  }
+
+  applyRefresh(body) {
+    const b = body || {};
+    if (b.token) this.token = String(b.token);
+    if (b.refreshToken) this.refreshToken = String(b.refreshToken);
+    if (b.player && b.player.id) {
+      this.playerId = String(b.player.id);
+      this.playerName = String(b.player.name || b.player.username || this.playerName);
+    }
+    return this.save();
+  }
+
+  setGameToken(token, playerName) {
+    this.gameToken = String(token || '');
+    if (playerName) this.playerName = String(playerName);
+    return this.save();
+  }
+
+  snapshot() {
+    const out = { playerName: this.playerName };
+    for (const key of SESSION_FIELDS) out[key] = this[key];
+    return out;
+  }
+}
+
+function baseWsUrl(baseUrl) {
+  return String(baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, '')
+    .replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
+}
+
+function defaultRequest(options) {
+  const o = options || {};
+  return new Promise((resolve) => {
+    const done = (status, body) => resolve({ status, body: body || {} });
+    // The host is captured when AuthClient is constructed: boot probes run on
+    // a promise chain that may outlive a test's wx stub (or a wx-less H5 tab).
+    if (o.wxHost) {
+      if (typeof wx !== 'undefined' && wx.request) {
+        wx.request({
+          url: o.url, method: o.method, header: o.headers,
+          data: o.data, timeout: o.timeout,
+          success: (res) => done(res.statusCode, res.data),
+          fail: (err) => done(0, { code: -1, error: (err && err.errMsg) || 'network error' }),
+        });
+      } else {
+        // A wx host without wx.request (headless wx boot stubs): do not fall
+        // through to Node fetch, which would leave a keep-alive handle behind.
+        done(0, { code: -1, error: 'wx.request unavailable' });
+      }
+      return;
+    }
+    // Browser H5 preview only; Node's global fetch is not a game transport
+    // and would leave a keep-alive handle in headless gates.
+    if (typeof fetch === 'function'
+      && (typeof window !== 'undefined' || typeof document !== 'undefined')) {
+      fetch(o.url, {
+        method: o.method, headers: o.headers,
+        body: o.data === undefined ? undefined : JSON.stringify(o.data),
+      }).then(async (res) => {
+        const status = res.status;
+        let body = {};
+        try { body = await res.json(); } catch (e) { /* non-JSON reply */ }
+        done(status, body);
+      }).catch((e) => done(0, { code: -1, error: String(e && e.message || e) }));
+      return;
+    }
+    done(0, { code: -1, error: 'no HTTP transport available' });
+  });
+}
+
+class AuthClient {
+  constructor(session, options) {
+    const o = options || {};
+    this.session = session || new AuthSession(o.storage);
+    this.settings = o.settings || {};
+    this.baseUrl = String(o.baseUrl || this.settings.multiplayer_backend_url || DEFAULT_BASE_URL)
+      .trim().replace(/\/+$/, '');
+    this.wxHost = o.wxHost === undefined ? (typeof wx !== 'undefined') : !!o.wxHost;
+    this.requestFn = o.requestFn || defaultRequest;
+    this.now = o.now || (() => Date.now());
+  }
+
+  wsUrl() { return baseWsUrl(this.baseUrl); }
+
+  headers(authenticated) {
+    const h = { 'Content-Type': 'application/json' };
+    const device = this.session.ensureDeviceId();
+    if (device) h['x-device-id'] = device;
+    if (authenticated !== false && this.session.token) h.Authorization = `Bearer ${this.session.token}`;
+    return h;
+  }
+
+  // AuthClient.Result: HTTP 2xx AND code != -1. Auth routes require code:0
+  // (a missing code is a failure); cloud-room routes only look at the status
+  // line, exactly like the Java client's dual success criterion.
+  async request(method, path, data, options) {
+    const o = options || {};
+    const timeout = o.timeout || (path === '/api/server/status' ? PROBE_TIMEOUT_MS : AUTH_CONNECT_TIMEOUT_MS);
+    let r;
+    try {
+      r = await this.requestFn({
+        url: this.baseUrl + path, method, wxHost: this.wxHost,
+        headers: this.headers(o.authenticated), data, timeout,
+      });
+    } catch (e) {
+      return { ok: false, error: String(e && e.message || e), body: {}, status: 0 };
+    }
+    const body = r.body && typeof r.body === 'object' ? r.body : {};
+    const isAuthRoute = path.indexOf('/api/auth/') === 0 || path === '/api/cloud-room/session-token';
+    const statusOk = r.status >= 200 && r.status < 300;
+    const codeOk = body.code !== -1 && (!isAuthRoute || body.code === 0);
+    const ok = statusOk && codeOk;
+    return { ok, status: r.status, body,
+      error: ok ? '' : String(body.error || `HTTP ${r.status}`) };
+  }
+
+  async serverStatus() { return this.request('GET', '/api/server/status', undefined, { authenticated: false }); }
+
+  async register(fields) {
+    const f = fields || {};
+    const username = String(f.username || '').trim();
+    const password = String(f.password || '');
+    if (username.length < 2 || username.length > 32) return { ok: false, error: '用户名长度需为 2-32', body: {} };
+    if (password.length < 6 || password.length > 64) return { ok: false, error: '密码长度需为 6-64', body: {} };
+    if (f.confirmPassword !== undefined && String(f.confirmPassword) !== password) {
+      return { ok: false, error: '两次密码不一致', body: {} };
+    }
+    return this.request('POST', '/api/auth/register', {
+      username, password, confirmPassword: f.confirmPassword === undefined ? password : String(f.confirmPassword),
+      ...(f.email ? { email: f.email } : {}), ...(f.phone ? { phone: f.phone } : {}),
+      deviceId: this.session.ensureDeviceId(),
+    }, { authenticated: false });
+  }
+
+  async login(username, password, rememberLogin) {
+    const u = String(username || '').trim();
+    const p = String(password || '');
+    if (!u || !p) return { ok: false, error: '请输入用户名和密码', body: {} };
+    const r = await this.request('POST', '/api/auth/login', {
+      username: u, password: p, deviceId: this.session.ensureDeviceId(),
+    }, { authenticated: false });
+    if (!r.ok) return r;
+    if (!r.body.token) return { ...r, ok: false, error: '登录响应缺少 token 字段' };
+    this.session.setFromLogin(r.body, u, rememberLogin === undefined ? this.session.rememberLogin : rememberLogin);
+    await this.fetchSessionToken();
+    return r;
+  }
+
+  async refresh() {
+    if (!this.session.refreshToken) return { ok: false, error: 'no refresh token', body: {} };
+    const r = await this.request('POST', '/api/auth/refresh',
+      { refreshToken: this.session.refreshToken }, { authenticated: false });
+    if (!r.ok) return r;
+    this.session.applyRefresh(r.body);
+    return r;
+  }
+
+  async logout() {
+    const r = await this.request('POST', '/api/auth/logout', { refreshToken: this.session.refreshToken });
+    this.session.clear();
+    return r;
+  }
+
+  verify() { return this.request('GET', '/api/auth/verify'); }
+  profile() { return this.request('GET', '/api/auth/profile'); }
+  presence(sourceId) { return this.request('POST', '/api/auth/presence', { sourceId: sourceId || '' }); }
+
+  async fetchSessionToken(roomId) {
+    const path = roomId === undefined ? '/api/cloud-room/session-token'
+      : `/api/cloud-room/session-token?roomId=${encodeURIComponent(roomId)}`;
+    const r = await this.request('GET', path);
+    if (r.ok && r.body.gameToken) this.session.setGameToken(r.body.gameToken, r.body.playerName);
+    return r;
+  }
+
+  // LoginGate auto-login: verify -> refresh -> profile -> fresh game token -> save.
+  async ensureSession() {
+    if (this.session.token) {
+      const v = await this.verify();
+      if (v.ok) {
+        await this.profile();
+        await this.fetchSessionToken();
+        return true;
+      }
+    }
+    if (!this.session.refreshToken) return false;
+    const r = await this.refresh();
+    if (!r.ok) return false;
+    await this.profile();
+    await this.fetchSessionToken();
+    return true;
+  }
+
+  // LoginScreen.needsLogin(): configured control plane + no session + no skip.
+  needsLogin() {
+    return !this.settings.multiplayer_skip_login && !!this.baseUrl
+      && !this.session.isLoggedIn();
+  }
+
+  identity() {
+    return { name: this.session.playerName || this.session.username || 'Player',
+      token: this.session.gameToken || '' };
+  }
+
+  createRoom(spec) { return this.request('POST', '/api/cloud-room', spec || {}); }
+  joinRoom(roomId, password) {
+    return this.request('POST', '/api/cloud-room/join',
+      { roomId, ...(password ? { password } : {}) });
+  }
+  listRooms() { return this.request('GET', '/api/cloud-room'); }
+  leaveRoom(roomId) { return this.request('POST', '/api/cloud-room/leave', { roomId }); }
+}
+
+module.exports = {
+  AuthSession, AuthClient, baseWsUrl, defaultRequest,
+  SESSION_KEY, DEVICE_KEY, SESSION_FIELDS, DEFAULT_BASE_URL,
+};
 
 };
 __m["js/audio.js"]=function(module,require){
@@ -12295,6 +13247,9 @@ loading.load().then(() => {
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
+  // LoginGate: only shown when the control plane is reachable and no session
+  // exists; offline play is never blocked.
+  game.showLoginGate();
   const errs = game.loadErrors();
   if (errs.length) {
     console.error('[DSF] 贴图加载失败', errs.join(' | '));
@@ -12310,6 +13265,7 @@ loading.load().then(() => {
   game.warmupRenderQuality();
   loadingRunning = false;
   game.start(Date.now());
+  game.showLoginGate();
 });
 
 };

@@ -15,17 +15,18 @@ const { SKIRMISH_MAPS, DIFFICULTIES, TUTORIAL_MAP, MISSIONS } = require('./conte
 const { TutorialHintBox } = require('./tutorial.js');
 const { Hud } = require('./hud.js');
 const { MultiplayerSession } = require('./session.js');
+const { AuthClient, AuthSession } = require('./auth.js');
 const { GameAudio, PACKAGE_AUDIO_BASE } = require('./audio.js');
 const { isEnemyOf } = require('./commander.js');
 const { computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf } = require('./display.js');
 const msg = require('./i18n.js');
 
-const HUMAN_ID = 0;
-const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing'];
+const LOCAL_PLAYER = 0;
+const STATES = ['splash', 'menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'playing', 'login'];
 // BaseMenuScreen subclasses keep a looping menu theme alive while navigating
 // between them. "splash" is the LogoScreen (short intro jingle) and "playing"
 // is the GameScreen (battle playlist), so neither belongs here.
-const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial'];
+const MENU_STATES = ['menu', 'lobby', 'campaign', 'skirmish', 'options', 'manual', 'credits', 'load', 'tutorial', 'login'];
 // GameScreen: GameScene.MissionTerminated -> GameScene.ScoreDialog spectate delay.
 const RESULT_DIALOG_DELAY_MS = 2000;
 // The sound bank used to ship without any audio source, so every saved
@@ -47,7 +48,7 @@ class Game {
     this._raf = raf || ((fn) => setTimeout(() => fn(Date.now()), 33));
     this.assets = assets || null;
     this.renderer = new Renderer(canvas, this.assets);
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.lastTime = null;
     this.lastFrameMs = null;
@@ -71,6 +72,10 @@ class Game {
       // levels pin the render scale so the player can trade sharpness for
       // the frame rate (see js/display.js).
       renderQuality: 'auto',
+      // UserConfig: control-plane address, login gate and token requirement.
+      multiplayer_backend_url: 'http://localhost:8090',
+      multiplayer_skip_login: false, multiplayer_require_token: true,
+      rememberLogin: true,
     };
     const store = storage || platformStorage();
     let saved = null;
@@ -78,6 +83,9 @@ class Game {
     catch (e) { saved = null; }
     this.storage = store;
     this.settings = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+    // AuthSession mirrors osf_session.json; AuthClient owns the JWT/refresh
+    // flow and the REST control plane (login, profile, game token, rooms).
+    this.auth = new AuthClient(new AuthSession(store), { settings: this.settings });
     // Keep the canvas at native device resolution: a saved smooth/auto setting
     // used to fall back to 1x on 3x phones and blur the whole picture.
     this.settings.renderQuality = 'high';
@@ -145,10 +153,16 @@ class Game {
   ensureMultiplayer(options) {
     if (!this.multiplayer) {
       this.multiplayer = new MultiplayerSession(this, {
-        ...(options || {}), typingEnabled: this.settings.typingEnabled,
+        ...(options || {}), auth: this.auth, typingEnabled: this.settings.typingEnabled,
       });
     }
     return this.multiplayer;
+  }
+
+  // The local commander's seat is a room slot in multiplayer (playerIndex),
+  // not necessarily 0. NetClient.sendCommand requires playerId === playerIndex.
+  humanId() {
+    return this.net && this.net.playerIndex >= 0 ? this.net.playerIndex : LOCAL_PLAYER;
   }
 
   // UserConfig setter: persist and apply every dependent subsystem.
@@ -169,6 +183,7 @@ class Game {
     }
     if (key === 'renderQuality') this.applyRenderQuality(value);
     if (key === 'typingEnabled' && this.multiplayer) this.multiplayer.client.typingEnabled = !!value;
+    if (key === 'multiplayer_backend_url' && this.auth) this.auth.baseUrl = String(value).trim().replace(/\/+$/, '');
     try { if (this.storage && this.storage.setItem) this.storage.setItem('user.config', JSON.stringify(this.settings)); }
     catch (e) { /* quota */ }
     return value;
@@ -315,10 +330,10 @@ class Game {
     this.mapName = name;
     this.world = new World(map);
     if (options !== undefined && options !== null) {
-      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, HUMAN_ID);
-      else this.world.applySkirmishSetup(options, HUMAN_ID);
+      if (typeof options === 'string' || typeof options === 'number') this.world.applyDifficulty(options, this.humanId());
+      else this.world.applySkirmishSetup(options, this.humanId());
     }
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
     this.renderer.buildMode = null;
@@ -369,7 +384,7 @@ class Game {
     this.sessionMessage = null;
     this.sessionVictory = null;
     this.world = r.world;
-    this.ai = this.world.players.filter(p => p.id !== HUMAN_ID).map(p => new AIController(this.world, p.id));
+    this.ai = this.world.players.filter(p => p.id !== this.humanId()).map(p => new AIController(this.world, p.id));
     this.acc = 0;
     this.renderer.selected.clear();
     this.renderer.buildMode = null;
@@ -399,9 +414,9 @@ class Game {
     const sound = (evt, a, b, extra) => {
       if (!this.audio) return;
       this.audio.onEvent(evt, a, b, {
-        playerId: HUMAN_ID, gameTime: w.time, renderDetails: this.settings.renderDetails,
+        playerId: this.humanId(), gameTime: w.time, renderDetails: this.settings.renderDetails,
         alivePlayers: w.players.filter(p => p.alive).length,
-        incomePerBuilding: (w.player(HUMAN_ID) || {}).income || 0, ...(extra || {}),
+        incomePerBuilding: (w.player(this.humanId()) || {}).income || 0, ...(extra || {}),
       });
     };
     w.on('onCapture', (a, b) => { sound('onCapture', a, b); this.notifyTutorial('CapturedNeutral'); this.notifyTutorial('DestroyEnemyFixed'); });
@@ -422,7 +437,7 @@ class Game {
     this._sessionResolved = true;
     const w = this.world, over = w.gameOver || {};
     const ids = over.winnerIds || (over.winnerId != null ? [over.winnerId] : []);
-    const won = ids.indexOf(HUMAN_ID) >= 0 || over.winnerTeam === (w.player(HUMAN_ID) || {}).team;
+    const won = ids.indexOf(this.humanId()) >= 0 || over.winnerTeam === (w.player(this.humanId()) || {}).team;
     const text = (key, fallback, arg) => {
       const s = msg[key] || fallback;
       return arg === undefined ? s : s.replace(/\{0\}/g, String(arg));
@@ -430,7 +445,7 @@ class Game {
     if (this.session === 'campaign') {
       // GameScreen adds the mission player's statistics to UserConfig's career
       // totals before calling CampaignGameMode.getVictoryMessage().
-      const missionStats = w.player(HUMAN_ID) ? w.player(HUMAN_ID).stats : null;
+      const missionStats = w.player(this.humanId()) ? w.player(this.humanId()).stats : null;
       const stats = this.campaign.addMissionStats(missionStats);
       const points = won ? this.campaign.victory(stats) : (this.campaign.defeat(), 0);
       this.sessionMessage = won
@@ -505,6 +520,12 @@ class Game {
       this.audio.playMenuMusic();
     }
     if (next === 'load' && this.screens.load.refreshSlots) this.screens.load.refreshSlots();
+    // MultiplayerLobbyScreen scans the directory on a 5s background thread;
+    // only the lobby state keeps it alive.
+    if (this.multiplayer) {
+      if (next === 'lobby') this.multiplayer.startPolling();
+      else this.multiplayer.stopPolling();
+    }
     if (next === 'lobby' && this.screens.lobby.refresh) this.screens.lobby.refresh();
     this.hud.menuOpen = false;
     this.hud.confirm = null;
@@ -518,6 +539,24 @@ class Game {
   handleUIAction(action) {
     if (!action) return;
     if (STATES.indexOf(action) >= 0) this.setState(action);
+  }
+
+  // LoginScreen.needsLogin(): the gate only appears when the control plane is
+  // reachable, there is no valid session and the player did not skip login.
+  // Offline play (campaign / skirmish / local host) is never blocked.
+  showLoginGate() {
+    if (!this.auth) return Promise.resolve(false);
+    return this.auth.serverStatus().then((probe) => {
+      if (!probe.ok || !this.auth.needsLogin()) return false;
+      this.setState('login');
+      if (this.auth.session.refreshToken) {
+        // LoginGate auto-login: refresh -> profile -> fresh game token.
+        this.auth.ensureSession().then((ok) => {
+          if (ok && this.state === 'login') this.setState('menu');
+        });
+      }
+      return true;
+    }).catch(() => false);
   }
 
   zoomTo(level) {
@@ -554,7 +593,7 @@ class Game {
     if (this.audio) this.audio.playClick();
     const w = this.world, r = this.renderer, hud = this.hud;
     const ids = [...r.selected];
-    const cmd = (frame) => w.applyCommand({ playerId: HUMAN_ID, ...frame });
+    const cmd = (frame) => w.applyCommand({ playerId: this.humanId(), ...frame });
     switch (a.type) {
       case 'menu': hud.menuOpen = true; return true;
       case 'resume': hud.menuOpen = false; return true;
@@ -713,28 +752,49 @@ class Game {
     return !!ok;
   }
 
-  // WeChat keyboard for ChatHud's text field (platform-equivalent input).
-  openChatInput() {
-    const c = this.hud.chat;
+  // Generic TextField equivalent: wx.showKeyboard has no password type, so a
+  // masked field only renders bullets while holding the real value in memory.
+  // Used by ChatHud and the login/register/lobby forms.
+  openTextInput(options) {
+    const o = options || {};
     if (typeof wx !== 'undefined' && wx.showKeyboard && wx.onKeyboardInput) {
-      wx.showKeyboard({ defaultValue: c.input || '', maxLength: 120, multiple: false, confirmHold: false });
-      wx.onKeyboardInput((res) => { c.input = res.value || ''; });
-      wx.onKeyboardConfirm(() => { this.sendChat(); wx.hideKeyboard({}); });
-      if (this.net && typeof this.net.notifyTyping === 'function') this.net.notifyTyping();
+      wx.showKeyboard({
+        defaultValue: o.defaultValue || '', maxLength: o.maxLength || 120,
+        multiple: false, confirmHold: false,
+      });
+      wx.onKeyboardInput((res) => { if (o.onInput) o.onInput(res.value || ''); });
+      wx.onKeyboardConfirm((res) => {
+        const value = (res && res.value) || o.value || '';
+        if (wx.hideKeyboard) wx.hideKeyboard({});
+        if (o.onConfirm) o.onConfirm(value);
+      });
       return true;
     }
     if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-      const v = window.prompt('Chat', c.input || '');
-      if (v !== null) { c.input = v; return this.sendChat(); }
+      const v = window.prompt(o.prompt || '', o.value || o.defaultValue || '');
+      if (v !== null && o.onConfirm) o.onConfirm(v);
+      return v !== null;
     }
     return false;
+  }
+
+  // WeChat keyboard for ChatHud's text field (platform-equivalent input).
+  openChatInput() {
+    const c = this.hud.chat;
+    const opened = this.openTextInput({
+      defaultValue: c.input || '', value: c.input || '', maxLength: 120, prompt: 'Chat',
+      onInput: (v) => { c.input = v; },
+      onConfirm: (v) => { c.input = v; this.sendChat(); },
+    });
+    if (opened && this.net && typeof this.net.notifyTyping === 'function') this.net.notifyTyping();
+    return opened;
   }
 
   selectAllMilitary() {
     this.renderer.selected.clear();
     for (const u of this.world.units) {
       // Units still inside a base are not on the map and cannot be selected.
-      if (u.owner === HUMAN_ID && !this.world.isDestroyed(u) && u.hostedIn === null
+      if (u.owner === this.humanId() && !this.world.isDestroyed(u) && u.hostedIn === null
           && UNIT_TYPES[u.typeId].speed > 0) {
         this.renderer.selected.add(u.id);
       }
@@ -797,8 +857,8 @@ class Game {
           if (this._lastIncomeCycle !== undefined) {
             this.audio.onEvent('onGameTick', null, null, {
               renderDetails: this.settings.renderDetails,
-              incomePerBuilding: (this.world.player(HUMAN_ID) || {}).income || 0,
-              hasBuilding: this.world.units.some(u => u.owner === HUMAN_ID && UNIT_TYPES[u.typeId].building),
+              incomePerBuilding: (this.world.player(this.humanId()) || {}).income || 0,
+              hasBuilding: this.world.units.some(u => u.owner === this.humanId() && UNIT_TYPES[u.typeId].building),
             });
           }
           this._lastIncomeCycle = cycle;
@@ -841,7 +901,7 @@ class Game {
   // structures stay visible through world.isUnitVisible; hidden mobile units
   // must never be hovered, selected or targeted.
   unitVisibleToPlayer(u) {
-    const p = this.world.player(HUMAN_ID);
+    const p = this.world.player(this.humanId());
     if (!p || typeof this.world.isUnitVisible !== 'function') return true;
     return this.world.isUnitVisible(p, u);
   }
@@ -1077,11 +1137,11 @@ class Game {
       const mode = this.renderer.orderMode;
       this.renderer.orderMode = null;
       const ids = [...this.renderer.selected];
-      const emit = (frame) => this.world.applyCommand({ playerId: HUMAN_ID, ...frame });
+      const emit = (frame) => this.world.applyCommand({ playerId: this.humanId(), ...frame });
       const picked = this.pickUnit(wx, wy, sx, sy);
       let placed = false;
       if (mode === 'rally') {
-        if (picked && picked.owner !== HUMAN_ID) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
+        if (picked && picked.owner !== this.humanId()) placed = emit({ type: 'StopUnitsCommand', unitIds: ids });
         else if (ids.length === 1) {
           placed = emit({ type: 'SetRallyPointCommand', unitId: ids[0], rallyX: wx, rallyY: wy });
           if (!placed) this.markInvalidClick(null, sx, sy);
@@ -1092,7 +1152,7 @@ class Game {
       }
       // Teammates are never attack targets (Player.isEnemyOf); neutral units
       // are still targetable so a capturing unit can walk up to a neutral base.
-      if (picked && (picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner))) {
+      if (picked && (picked.owner < 0 || isEnemyOf(this.world, this.humanId(), picked.owner))) {
         if (ids.length === 1) placed = emit({ type: 'AttackUnitCommand', unitId: ids[0], targetUnitId: picked.id });
         else if (ids.length > 1) placed = emit({ type: 'TargetUnitUnitsCommand', unitIds: ids, targetUnitId: picked.id });
       } else if (ids.length === 1) {
@@ -1114,7 +1174,7 @@ class Game {
     if (this.renderer.buildMode) {
       const bm = this.renderer.buildMode;
       this.world.applyCommand({
-        type: 'BuildUnitCommand', playerId: HUMAN_ID,
+        type: 'BuildUnitCommand', playerId: this.humanId(),
         unitId: bm.buildingId, unitTypeId: bm.typeId,
       });
       this.renderer.buildMode = null;
@@ -1125,7 +1185,7 @@ class Game {
 
     // Pick the unit under the tap (sprite first), then select or target it.
     const picked = this.pickUnit(wx, wy, sx, sy);
-    if (picked && picked.owner === HUMAN_ID) {
+    if (picked && picked.owner === this.humanId()) {
       // shift not available on touch: single tap selects the unit
       this.renderer.selected.clear();
       this.renderer.selected.add(picked.id);
@@ -1138,14 +1198,14 @@ class Game {
     }
 
     const ids = [...this.renderer.selected];
-    if (picked && picked.owner !== HUMAN_ID) {
+    if (picked && picked.owner !== this.humanId()) {
       // GameScreen: owner != player means "cannot select" -> invalid sound +
       // 0.2s marker. With an army selected, enemy/neutral units are targets
       // instead (teammates never are), so that path still issues the order.
-      const targetable = picked.owner < 0 || isEnemyOf(this.world, HUMAN_ID, picked.owner);
+      const targetable = picked.owner < 0 || isEnemyOf(this.world, this.humanId(), picked.owner);
       if (ids.length > 0 && targetable) {
         const type = ids.length === 1 ? 'AttackUnitCommand' : 'TargetUnitUnitsCommand';
-        const frame = { type, playerId: HUMAN_ID, targetUnitId: picked.id };
+        const frame = { type, playerId: this.humanId(), targetUnitId: picked.id };
         if (ids.length === 1) frame.unitId = ids[0];
         else frame.unitIds = ids;
         this.world.applyCommand(frame);
@@ -1166,12 +1226,12 @@ class Game {
     let placed = false;
     if (ids.length === 1) {
       placed = this.world.applyCommand({
-        type: 'MoveToCommand', playerId: HUMAN_ID,
+        type: 'MoveToCommand', playerId: this.humanId(),
         unitId: ids[0], targetX: wx, targetY: wy,
       });
     } else if (ids.length > 1) {
       placed = this.world.applyCommand({
-        type: 'MoveFormationCommand', playerId: HUMAN_ID,
+        type: 'MoveFormationCommand', playerId: this.humanId(),
         unitIds: ids, targetX: wx, targetY: wy,
       });
     }

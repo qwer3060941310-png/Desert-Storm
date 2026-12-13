@@ -173,14 +173,23 @@ class NetClient {
   constructor(options) {
     const o = options || {};
     this.socketFactory = o.socketFactory || defaultSocketFactory;
+    // Pin the platform at construction time: a reconnect/boot probe can run
+    // after a test's wx stub (or an H5 tab's globals) are no longer in scope.
+    this.wxHost = o.wxHost === undefined ? (typeof wx !== 'undefined') : !!o.wxHost;
     this.now = o.now || (() => Date.now());
     this.name = o.name || 'Player';
     this.token = o.token || '';
     this.typingEnabled = o.typingEnabled !== false;
     this.listeners = new Map();
     this.socket = null;
+    // PlayerConnection.handshake() sends JOIN + LOAD immediately, but a WeChat
+    // socket is not writable until onSocketOpen. Frames queue here and flush in
+    // order on open, so the handshake is never lost on a real device.
+    this.outbox = [];
     this.url = null;
     this.roomId = null;
+    this.secret = '';
+    this.joinToken = '';
     this.playerIndex = -1;
     this.claimedSlot = null;
     this.readySent = false;
@@ -216,36 +225,59 @@ class NetClient {
   connect(url, roomId) {
     this.url = url;
     this.roomId = roomId === undefined ? null : roomId;
-    const socket = this.socketFactory(url);
+    const socket = this.socketFactory(url, this.wxHost);
     this.socket = socket;
     socket.onMessage = (frame) => this.receive(frame);
     socket.onClose = () => this.reconnect.onDisconnected(this.now());
+    socket.onOpen = () => this.flush();
     this.worldLoading = true;
     this.worldReady = false;
     // PlayerConnection.handshake(): JOIN is the first frame, LOAD follows.
-    this.send({ op: OP.JOIN, roomId: this.roomId });
+    this.send({ op: OP.JOIN, roomId: this.roomId, nameToken: encodeName(this.name, this.token) });
     this.send({ op: OP.LOAD, name: encodeName(this.name, this.token) });
     return this;
   }
 
   reopen() {
-    const ok = this.isConnected();
-    if (!ok) this.connect(this.url, this.roomId);
-    return this.isConnected();
+    if (this.isConnected()) return true;
+    this.connect(this.url, this.roomId);
+    // Socket may still be opening. The silent-loss guard re-arms the probe if
+    // no SYNC ever arrives, so reporting "attempt started" is safe.
+    return !!this.socket;
   }
 
-  send(frame) { if (this.isConnected()) this.socket.send(frame); }
-  close() { if (this.socket && this.socket.close) this.socket.close(); this.socket = null; }
+  flush() {
+    if (!this.socket || !this.isConnected()) return;
+    const queued = this.outbox.splice(0);
+    for (const frame of queued) this.socket.send(frame);
+  }
+
+  send(frame) {
+    if (!this.socket) return;
+    if (this.isConnected()) { this.flush(); this.socket.send(frame); }
+    else this.outbox.push(frame);
+  }
+
+  close() {
+    if (this.socket && this.socket.close) this.socket.close();
+    this.socket = null;
+    this.outbox = [];
+  }
 
   receive(frame) {
     if (!frame || typeof frame !== 'object') return;
     if (frame.ch === 'lobby') {
+      if (frame.code === -1) { this.emit('error', new Error(frame.error || 'lobby error')); return; }
       if (frame.op === LOBBY.LIST) { this.rooms = frame.rooms || []; this.emit('rooms', this.rooms); }
       else if (frame.op === LOBBY.CREATE) this.emit('roomCreated', frame);
       else if (frame.op === LOBBY.GET) this.emit('room', frame.room);
+      else if (frame.op === LOBBY.UPDATE) this.emit('roomUpdated', frame);
       return;
     }
     switch (frame.op) {
+      case OP.JOIN:
+        this.emit('roomJoined', frame);
+        break;
       case OP.LOAD: {
         this.slotCount = (frame.names || []).length;
         this.playerIndex = -1;
@@ -276,6 +308,9 @@ class NetClient {
         break;
       case OP.CHAT:
         this.chatLog.append(frame.text, this.now());
+        if (/^(invalid session token|session token expired|wrong matchId|already connected|you have forfeited this match|room is full|room is not waiting|wrong room password|room not found)/.test(frame.text || '')) {
+          this.emit('authError', frame.text);
+        }
         this.emit('chat', frame.text);
         break;
       case OP.TYPING:
@@ -337,12 +372,21 @@ class NetClient {
     return true;
   }
 
+  // CloudMatchClient.applyIdentity(): the original handshake has no auth field,
+  // so the display name carries "name \u0001 gameToken".
+  setIdentity(name, token) {
+    this.name = name || 'Player';
+    this.token = token || '';
+  }
+
   // Re-send JOIN + LOAD on room entry / reconnect (GameClient.openConnection()).
-  joinRoom(id) {
+  joinRoom(id, password) {
     this.roomId = id;
+    this.secret = password || '';
     this.worldLoading = true;
     this.worldReady = false;
-    this.send({ op: OP.JOIN, roomId: id, nameToken: encodeName(this.name, this.token) });
+    this.send({ op: OP.JOIN, roomId: id, nameToken: encodeName(this.name, this.token),
+      ...(this.secret ? { password: this.secret } : {}) });
     this.send({ op: OP.LOAD, name: encodeName(this.name, this.token) });
     return true;
   }
@@ -350,7 +394,11 @@ class NetClient {
   listRooms() { this.send({ ch: 'lobby', op: LOBBY.LIST, productId: 'operationstormfront_dsf' }); return this.rooms; }
   getRoom(id) { this.send({ ch: 'lobby', op: LOBBY.GET, productId: 'operationstormfront_dsf', id }); }
   createRoom(spec) { this.send({ ch: 'lobby', op: LOBBY.CREATE, productId: 'operationstormfront_dsf', ...(spec || {}) }); }
-  admin(type, extra) { this.send({ op: OP.ADMIN, type, ...(extra || {}) }); }
+  updateRoom(spec) { this.send({ ch: 'lobby', op: LOBBY.UPDATE, productId: 'operationstormfront_dsf', ...(spec || {}) }); }
+  admin(type, extra) {
+    this.send({ op: OP.ADMIN, type, ...(this.secret ? { secret: this.secret } : {}), ...(extra || {}) });
+  }
+  sendPing() { this.send({ op: OP.PING }); }
 
   // GameClient.drainBatches(): (ACTION... + SYNC) is one atomic batch.
   drain() {
@@ -404,54 +452,86 @@ class NetClient {
   isAbandoned() { return this.reconnect.isAbandoned(); }
 }
 
-function defaultSocketFactory(url) {
-  if (typeof wx !== 'undefined' && wx.connectSocket) {
-    const socket = wx.connectSocket({ url });
+function defaultSocketFactory(url, wxHost) {
+  const useWx = wxHost === undefined ? (typeof wx !== 'undefined') : wxHost;
+  if (useWx) {
+    // A wx host without connectSocket (headless wx boot stubs) must not fall
+    // through to the Node/browser WebSocket global.
+    if (typeof wx === 'undefined' || !wx.connectSocket) throw new Error('wx.connectSocket unavailable');
+    wx.connectSocket({ url });
     const s = {
+      _open: false, onOpen: null, onMessage: null, onClose: null,
       isOpen: () => !!s._open,
       send: (frame) => { if (s._open) wx.sendSocketMessage({ data: JSON.stringify(frame), fail: () => {} }); },
       close: () => wx.closeSocket({}),
     };
-    s._open = true;
+    // wx.connectSocket resolves asynchronously; frames sent before onSocketOpen
+    // are queued by NetClient and flushed from here.
+    wx.onSocketOpen(() => { s._open = true; if (s.onOpen) s.onOpen(); });
     wx.onSocketMessage((res) => { try { if (s.onMessage) s.onMessage(JSON.parse(res.data)); } catch (e) { /* ignore */ } });
     wx.onSocketClose(() => { s._open = false; if (s.onClose) s.onClose(); });
     wx.onSocketError(() => { s._open = false; if (s.onClose) s.onClose(); });
     return s;
   }
-  if (typeof WebSocket !== 'undefined') {
+  // Browser H5 preview only. Node has a global WebSocket too, but headless
+  // gates must stay offline (MultiplayerSession.connect already degrades to a
+  // readable lobby when no transport exists).
+  if (typeof WebSocket !== 'undefined'
+    && (typeof window !== 'undefined' || typeof document !== 'undefined')) {
     const ws = new WebSocket(url);
-    return {
+    const s = {
+      onOpen: null, onMessage: null, onClose: null,
       isOpen: () => ws.readyState === 1,
       send: (frame) => { if (ws.readyState === 1) ws.send(JSON.stringify(frame)); },
       close: () => ws.close(),
-      set onMessage(fn) { ws.onmessage = (e) => { try { fn(JSON.parse(e.data)); } catch (err) { /* ignore */ } }; },
-      set onClose(fn) { ws.onclose = fn; },
     };
+    ws.onopen = () => { if (s.onOpen) s.onOpen(); };
+    ws.onmessage = (e) => { try { if (s.onMessage) s.onMessage(JSON.parse(e.data)); } catch (err) { /* ignore */ } };
+    ws.onclose = () => { if (s.onClose) s.onClose(); };
+    ws.onerror = () => { if (s.onClose) s.onClose(); };
+    return s;
   }
   throw new Error('no WebSocket transport available');
 }
 
-// ---- server-side room authority (transport + directory only) ----
+// ---- server-side room authority (directory + roster + state adjudication) ----
+// Equivalent of GameSession + Roster + MatchMakingServer: only this side decides
+// WAITING/PAUSED/PLAYING, admits players, owns the roster and the lockstep tick.
 class NetAuthority {
   constructor(options) {
     const o = options || {};
     this.send = o.send || (() => {});
     this.close = o.close || (() => {});
     this.now = o.now || (() => Date.now());
+    // Roster mode "signed" is injected by the backend (crypto stays server-side);
+    // without it the authority runs "open" (headless gate / offline demo).
+    this.authenticate = typeof o.authenticate === 'function' ? o.authenticate : null;
+    this.requireToken = !!this.authenticate && o.requireToken !== false;
     this.rooms = new Map();
     this.clients = new Map();
     this.nextRoomId = 1;
     this.tickMs = WIRE.TICK_MS;
   }
 
+  online(room) { return [...room.players.values()]; }
+
+  roomInfo(room) {
+    return {
+      id: room.id, version: 1, productId: 'operationstormfront_dsf',
+      title: room.name, label: `4|${room.label}, ${this.online(room).length}/${room.slotCount} Players, ${room.teamCount} Teams, Desktop`,
+      portOpen: true, timestamp: room.createdAt,
+      ...(room.secret ? { locked: true } : {}),
+      ...(room.host ? { host: room.host, port: room.port } : {}),
+    };
+  }
+
+  // MultiplayerLobbyScreen: only WAITING, not-yet-full rooms are listed;
+  // starting a match removes it from the directory.
   roomList() {
     return [...this.rooms.values()]
-      .filter(r => r.state === STATE.WAITING)
-      .map(r => ({
-        id: r.id, version: 1, productId: 'operationstormfront_dsf',
-        title: r.name, label: `4|${r.label}, ${r.players.size}/${r.slotCount} Players, ${r.teamCount} Teams, Desktop`,
-        portOpen: true, timestamp: r.createdAt,
-      }));
+      .filter(r => r.state === STATE.WAITING && !r.abandoned
+        && this.online(r).length < r.slotCount)
+      .map(r => this.roomInfo(r));
   }
 
   names(room) {
@@ -482,17 +562,118 @@ class NetAuthority {
     const s = spec || {};
     const id = this.nextRoomId++;
     const room = {
-      id, name: s.roomName || `Game: ${s.name || 'Player'}`,
+      id, name: s.roomName || `Game: ${s.ownerName || s.name || 'Player'}`,
       label: s.mapLabel || `${s.mapName || 'skirmish001'}, ${s.slotCount || 2} Players, 2 Teams`,
-      mapName: s.mapName || 'skirmish001', slotCount: Math.max(2, s.slotCount || 2),
-      teamCount: s.teamCount || 2, world: s.world || null, hostKey: s.hostKey || '',
-      secret: s.secret || '', players: new Map(), state: STATE.WAITING,
-      pending: [], createdAt: this.now(), abandoned: false,
+      mapName: s.mapName || 'skirmish001', slotCount: Math.max(2, Math.min(8, s.slotCount || 2)),
+      teamCount: s.teamCount || 2, world: s.world === undefined ? null : s.world,
+      hostKey: s.hostKey || '', secret: s.secret || s.password || '',
+      ownerId: s.ownerId || '', ownerName: s.ownerName || '',
+      host: s.host || 'ws', port: s.port || 0, joinToken: s.joinToken || '',
+      players: new Map(), roster: new Map(), state: STATE.WAITING,
+      pending: [], createdAt: this.now(), abandoned: false, tickCount: 0,
     };
     this.rooms.set(id, room);
-    this.send(clientId, { ch: 'lobby', op: LOBBY.CREATE, id, host: 'ws', port: 0 });
+    if (clientId !== null && clientId !== undefined) {
+      this.send(clientId, { ch: 'lobby', op: LOBBY.CREATE, id,
+        host: room.host, port: room.port, joinToken: room.joinToken });
+    }
     this.chat(room, `Game: ${room.name} created.`);
     return room;
+  }
+
+  updateRoom(clientId, frame) {
+    const room = this.rooms.get(Number(frame.id));
+    if (!room) { this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, code: -1, error: 'room not found' }); return; }
+    if (room.hostKey && frame.hostKey !== room.hostKey) {
+      this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, code: -1, error: 'host only' }); return;
+    }
+    for (const key of ['roomName', 'mapLabel', 'mapName', 'slotCount', 'teamCount', 'secret']) {
+      if (frame[key] !== undefined) {
+        const target = { roomName: 'name', mapLabel: 'label', mapName: 'mapName',
+          slotCount: 'slotCount', teamCount: 'teamCount', secret: 'secret' }[key];
+        room[target] = key === 'slotCount' ? Math.max(2, Math.min(8, Number(frame[key]) || 2)) : frame[key];
+      }
+    }
+    this.send(clientId, { ch: 'lobby', op: LOBBY.UPDATE, room: this.roomInfo(room) });
+    this.broadcast(room, this.syncFrame(room));
+  }
+
+  // GameSession.admit() + Roster.authenticate(): token, capacity, password,
+  // reconnect grace and the "you have forfeited this match" rule all live here.
+  admit(clientId, frame) {
+    const room = this.rooms.get(Number(frame.roomId));
+    if (!room) { this.send(clientId, { op: OP.CHAT, text: 'room not found' }); return; }
+    const { name, token } = decodeName(frame.nameToken || frame.name);
+    let auth = { ok: true, payload: { playerId: token || name, team: -1, slot: -1 } };
+    if (this.requireToken) {
+      auth = this.authenticate(token, room) || { ok: false, reason: 'invalid session token' };
+      // "lobby" tokens are valid for the directory but not for a match.
+      if (auth.ok && String(auth.payload.matchId) !== String(room.id)) auth = { ok: false, reason: 'wrong matchId' };
+    }
+    if (!auth.ok) { this.send(clientId, { op: OP.CHAT, text: auth.reason || 'invalid session token' }); return; }
+    const uid = String(auth.payload.playerId || token || name);
+    const now = this.now();
+    let entry = room.roster.get(uid);
+    const reconnect = !!(entry && entry.leftAt > 0 && now - entry.leftAt <= WIRE.RECONNECT_GRACE_MS);
+    if ((room.abandoned || room.state === STATE.PLAYING) && !reconnect) {
+      this.send(clientId, { op: OP.CHAT, text: 'room is not waiting' }); return;
+    }
+    if (entry && entry.abandoned) {
+      this.send(clientId, { op: OP.CHAT, text: 'you have forfeited this match' }); return;
+    }
+    if (entry && entry.online) {
+      this.send(clientId, { op: OP.CHAT, text: 'already connected' }); return;
+    }
+    // Re-attaching the same connection (JOIN after reconnect) is not a second
+    // player: detach without broadcasting a disconnect notice.
+    const existing = this.clients.get(clientId);
+    if (existing) this.detach(clientId, existing, false);
+    if (this.online(room).length >= room.slotCount) {
+      this.send(clientId, { op: OP.CHAT, text: 'room is full' }); return;
+    }
+    if (room.secret && String(frame.password || '') !== room.secret) {
+      this.send(clientId, { op: OP.CHAT, text: 'wrong room password' }); return;
+    }
+    if (!entry) {
+      entry = {
+        uid, playerId: uid, name, token, team: auth.payload.team === undefined ? -1 : auth.payload.team,
+        slot: -1, assignedSlot: -1, online: false, firstSeen: now, leftAt: 0, abandoned: false,
+      };
+      room.roster.set(uid, entry);
+    }
+    entry.online = true; entry.leftAt = 0; entry.name = name; entry.token = token;
+    const p = {
+      id: clientId, name, token, uid, slot: entry.assignedSlot >= 0 ? entry.assignedSlot : -1,
+      ready: false, typingCapable: false, disconnectedAt: 0, lastChatAt: 0, room, online: true,
+    };
+    this.clients.set(clientId, p);
+    room.players.set(clientId, p);
+    this.send(clientId, { op: OP.JOIN, ok: true, roomId: room.id, slotCount: room.slotCount,
+      host: room.host, port: room.port, state: room.state });
+    // The restored seat is sent with the snapshot (OP.LOAD), not before it:
+    // the client's LOAD handler resets playerIndex, so an early PLAYER frame
+    // would be erased on reconnect.
+    // A re-admission during play pauses the match (GameSession.admit).
+    if (room.state === STATE.PLAYING) {
+      room.state = STATE.PAUSED;
+      this.chat(room, 'Waiting for players...');
+    }
+    this.broadcast(room, this.syncFrame(room));
+  }
+
+  detach(clientId, c, notify) {
+    if (!c) return;
+    c.room.players.delete(clientId);
+    this.clients.delete(clientId);
+    const entry = c.room.roster.get(c.uid);
+    if (entry) { entry.online = false; entry.leftAt = this.now(); }
+    c.online = false;
+    c.disconnectedAt = this.now();
+    if (c.room.state === STATE.PLAYING) c.room.state = STATE.PAUSED;
+    if (notify !== false) {
+      this.chat(c.room, `${c.name} has disconnected.`);
+      this.broadcast(c.room, this.syncFrame(c.room));
+    }
   }
 
   onMessage(clientId, frame) {
@@ -500,33 +681,25 @@ class NetAuthority {
     if (frame.ch === 'lobby') {
       if (frame.op === LOBBY.LIST) this.send(clientId, { ch: 'lobby', op: LOBBY.LIST, rooms: this.roomList() });
       else if (frame.op === LOBBY.GET) {
-        const r = this.rooms.get(frame.id);
-        this.send(clientId, { ch: 'lobby', op: LOBBY.GET, room: r ? this.roomList().find(x => x.id === r.id) : null });
+        const r = this.rooms.get(Number(frame.id));
+        this.send(clientId, { ch: 'lobby', op: LOBBY.GET, room: r ? this.roomInfo(r) : null });
       } else if (frame.op === LOBBY.CREATE) this.createRoom(clientId, frame);
+      else if (frame.op === LOBBY.UPDATE) this.updateRoom(clientId, frame);
       return;
     }
     const c = this.clients.get(clientId);
     switch (frame.op) {
       case OP.PING: this.send(clientId, { op: OP.PING }); this.close(clientId); break;
-      case OP.JOIN: {
-        const room = this.rooms.get(frame.roomId) || [...this.rooms.values()][0];
-        if (!room) { this.chat({ players: new Map() }, 'No game found'); return; }
-        const name = decodeName(frame.nameToken || frame.name);
-        const p = {
-          id: clientId, name: name.name, token: name.token, slot: -1, ready: false,
-          typingCapable: false, disconnectedAt: 0, lastChatAt: 0, room,
-        };
-        this.clients.set(clientId, p);
-        room.players.set(clientId, p);
-        this.send(clientId, { op: OP.JOIN, ok: true, roomId: room.id });
+      case OP.JOIN:
+        this.admit(clientId, frame);
         break;
-      }
       case OP.LOAD: {
         if (!c || !c.room) return;
         const { name, token } = decodeName(frame.name);
         c.name = name; c.token = token;
         // Full snapshot only; no incremental state sync afterwards.
         this.send(clientId, { op: OP.LOAD, world: c.room.world, names: this.names(c.room) });
+        if (c.slot >= 0) this.send(clientId, { op: OP.PLAYER, slot: c.slot });
         break;
       }
       case OP.LOADED:
@@ -534,9 +707,18 @@ class NetAuthority {
         break;
       case OP.PLAYER: {
         if (!c) return;
-        const slot = Math.max(0, Math.min(c.room.slotCount - 1, Number(frame.slot) || 0));
-        for (const p of c.room.players.values()) if (p !== c && p.slot === slot) p.slot = -1;
+        // GameSession.selectSlot(): occupy the requested seat, otherwise shove
+        // the player to the first free seat; never evict another connection.
+        const taken = (s) => this.online(c.room).some(p => p !== c && p.slot === s);
+        let slot = Math.max(0, Math.min(c.room.slotCount - 1, Number(frame.slot) || 0));
+        if (taken(slot)) {
+          slot = -1;
+          for (let i = 0; i < c.room.slotCount; i++) if (!taken(i)) { slot = i; break; }
+          if (slot < 0) { this.send(clientId, { op: OP.CHAT, text: 'room is full' }); return; }
+        }
         c.slot = slot;
+        const e = c.room.roster.get(c.uid);
+        if (e) { e.slot = slot; e.assignedSlot = slot; }
         this.send(clientId, { op: OP.PLAYER, slot });
         this.broadcast(c.room, this.syncFrame(c.room));
         break;
@@ -548,7 +730,7 @@ class NetAuthority {
         break;
       }
       case OP.ACTION: {
-        if (!c || c.slot < 0) return;
+        if (!c || c.slot < 0 || c.room.state !== STATE.PLAYING) return;
         let cmd;
         try { cmd = validateCommand(frame.cmd); } catch (e) { this.send(clientId, { op: OP.CHAT, text: 'Invalid command rejected' }); return; }
         if (actionOwner(frame) !== c.slot) return; // Wire.actionOwner() check
@@ -574,15 +756,17 @@ class NetAuthority {
         break;
       }
       case OP.ADMIN: {
+        // AdminChannel: the host key (or the room secret) guards PING/KICK/CLOSE.
         if (!c || (c.room.secret && frame.secret !== c.room.secret)) return;
-        if (frame.type === 'PING') this.send(clientId, { op: OP.ADMIN, ok: true, players: c.room.players.size, gameTime: this.now() });
+        if (c.room.hostKey && c.uid !== c.room.ownerId) return;
+        if (frame.type === 'PING') this.send(clientId, { op: OP.ADMIN, ok: true, players: this.online(c.room).length, gameTime: this.now() });
         else if (frame.type === 'KICK') {
-          const victim = [...c.room.players.values()].find(p => p.name === frame.uid);
+          const victim = this.online(c.room).find(p => p.name === frame.uid || p.uid === frame.uid);
           if (victim) { this.chat(c.room, `${victim.name} was kicked.`); this.close(victim.id); }
         } else if (frame.type === 'CLOSE') {
           this.chat(c.room, 'Game closed by host.');
           c.room.abandoned = true;
-          for (const p of c.room.players.values()) this.close(p.id);
+          for (const p of this.online(c.room)) this.close(p.id);
         }
         break;
       }
@@ -592,14 +776,21 @@ class NetAuthority {
     }
   }
 
-  // Only the server decides WAITING/PAUSED/PLAYING.
+  // GameSession.onReadyChanged(): only the server decides WAITING/PAUSED/PLAYING.
   adjudicate(room) {
-    const players = [...room.players.values()];
-    const allReady = players.length >= 2 && players.every(p => p.slot >= 0 && p.ready);
-    const next = allReady ? STATE.PLAYING : (room.state === STATE.PLAYING ? STATE.PAUSED : STATE.WAITING);
+    const players = this.online(room);
+    const ready = players.filter(p => p.slot >= 0 && p.ready).length;
+    let next = room.state;
+    if (room.state === STATE.PLAYING) {
+      if (ready < players.length) next = STATE.PAUSED;
+    } else if (players.length >= 2 && ready === players.length) {
+      next = STATE.PLAYING;
+    }
+    // PAUSED keeps waiting for everyone to be ready again (it never falls back
+    // to WAITING); WAITING only leaves once two or more seated players are ready.
     if (next !== room.state) {
       room.state = next;
-      this.chat(room, allReady ? 'All players are ready.' : 'Waiting for players...');
+      this.chat(room, next === STATE.PLAYING ? 'All players are ready.' : 'Waiting for players...');
     }
     this.broadcast(room, this.syncFrame(room));
   }
@@ -617,25 +808,23 @@ class NetAuthority {
   }
 
   checkLifecycle(now) {
-    for (const room of this.rooms.values()) {
-      const alive = [...room.players.values()].filter(p => now - p.disconnectedAt <= WIRE.RECONNECT_GRACE_MS || !p.disconnectedAt);
-      if (room.players.size > 1 && alive.length <= 1 && room.players.size > alive.length) {
+    for (const room of [...this.rooms.values()]) {
+      const entries = [...room.roster.values()];
+      const alive = entries.filter(e => e.online || (e.leftAt > 0 && now - e.leftAt <= WIRE.RECONNECT_GRACE_MS));
+      if (!room.abandoned && entries.length > 1 && alive.length <= 1 && entries.length > alive.length) {
         room.abandoned = true;
-        this.chat(room, 'opponent_forfeit');
+        for (const e of entries) if (alive.indexOf(e) < 0) e.abandoned = true;
+        this.chat(room, alive.length === 0 ? 'all_forfeit' : 'opponent_forfeit');
+      }
+      // Rooms with no surviving entry are removed so the directory never leaks.
+      if (room.abandoned && this.online(room).length === 0
+        && entries.every(e => !e.online && e.leftAt > 0 && now - e.leftAt > WIRE.RECONNECT_GRACE_MS)) {
+        this.rooms.delete(room.id);
       }
     }
   }
 
-  disconnect(clientId) {
-    const c = this.clients.get(clientId);
-    if (!c) return;
-    c.room.players.delete(clientId);
-    c.disconnectedAt = this.now();
-    this.clients.delete(clientId);
-    if (c.room.state === STATE.PLAYING) c.room.state = STATE.PAUSED;
-    this.chat(c.room, `${c.name} has disconnected.`);
-    this.broadcast(c.room, this.syncFrame(c.room));
-  }
+  disconnect(clientId) { this.detach(clientId, this.clients.get(clientId)); }
 }
 
 module.exports = {
