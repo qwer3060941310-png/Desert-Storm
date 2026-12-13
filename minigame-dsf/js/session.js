@@ -166,7 +166,12 @@ class MultiplayerSession {
   // NetworkedUnitCommander: all local input goes through the same command ids.
   install() {
     const g = this.game, c = this.client;
-    if (g.world._networked) { g.net = c; g.sessionMode = 'multiplayer'; return; }
+    if (g.world._networked) {
+      g.net = c;
+      g.sessionMode = 'multiplayer';
+      if (g.hud.setVoiceState) g.hud.setVoiceState({ visible: true, notice: '' });
+      return;
+    }
     this._originalApply = g.world.applyCommand.bind(g.world);
     g.world.applyCommand = (frame) => c.sendCommand(frame);
     g.world._networked = true;
@@ -174,6 +179,7 @@ class MultiplayerSession {
     g.sessionMode = 'multiplayer';
     this._installed = true;
     this.game.hud.setChatState({ visible: true, minimized: true, channel: 'Offline', players: 0 });
+    if (g.hud.setVoiceState) g.hud.setVoiceState({ visible: true, notice: '' });
   }
 
   applySnapshot(frame) {
@@ -305,6 +311,10 @@ class MultiplayerSession {
       this._installed = false;
     }
     this.game.hud.setChatState({ visible: false, lines: [], typing: '' });
+    if (this.game.hud.setVoiceState) {
+      this.game.hud.setVoiceState({ visible: false, channel: '', status: 'offline', self: null, members: [], notice: '' });
+    }
+    if (this.game.voice) this.game.voice.detach();
   }
 
   status() {

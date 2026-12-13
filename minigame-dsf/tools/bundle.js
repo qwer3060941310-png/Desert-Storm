@@ -54,6 +54,7 @@ const modules = {
   'js/tutorial.js': 'js/tutorial.js',
   'js/hud.js': 'js/hud.js',
   'js/net.js': 'js/net.js',
+  'js/voice.js': 'js/voice.js',
   'js/session.js': 'js/session.js',
   'js/auth.js': 'js/auth.js',
   'js/audio.js': 'js/audio.js',

@@ -4,10 +4,11 @@
 // snapshot-once semantics, chat/typing rules and the 120s reconnect grace are
 // kept at their original values.
 const { COMMAND_NAMES, COMMAND_IDS, encodeCommand, decodeCommand } = require('./commands.js');
+const { VOICE_OP, VOICE, VoiceChannelRegistry } = require('./voice.js');
 
 const OP = Object.freeze({
   PING: 0, JOIN: 1, LOAD: 2, ACTION: 3, CHAT: 4, PLAYER: 5,
-  LOADED: 6, READY: 7, SYNC: 8, ADMIN: 9, TYPING: 10,
+  LOADED: 6, READY: 7, SYNC: 8, ADMIN: 9, TYPING: 10, VOICE: VOICE_OP,
 });
 const STATE = Object.freeze({ WAITING: 0, PAUSED: 1, PLAYING: 2 });
 const LOBBY = Object.freeze({ CREATE: 0, UPDATE: 1, GET: 2, LIST: 3 });
@@ -319,6 +320,9 @@ class NetClient {
           this.emit('typing', this.typing.text(this.now()));
         }
         break;
+      case OP.VOICE:
+        this.emit('voice', frame);
+        break;
       case OP.ADMIN:
         this.emit('admin', frame);
         break;
@@ -369,6 +373,14 @@ class NetClient {
     if (now - this.lastTypingAt < WIRE.TYPING_MIN_INTERVAL_MS) return false;
     this.lastTypingAt = now;
     this.send({ op: OP.TYPING, on: true });
+    return true;
+  }
+
+  // Team voice frames are relayed by the authority; the client never decides
+  // who is allowed to hear them.
+  sendVoice(frame) {
+    if (!frame || typeof frame !== 'object') return false;
+    this.send({ op: OP.VOICE, ...frame });
     return true;
   }
 
@@ -509,6 +521,7 @@ class NetAuthority {
     this.requireToken = !!this.authenticate && o.requireToken !== false;
     this.rooms = new Map();
     this.clients = new Map();
+    this.voice = new VoiceChannelRegistry({ send: (id, frame) => this.send(id, frame), now: this.now });
     this.nextRoomId = 1;
     this.tickMs = WIRE.TICK_MS;
   }
@@ -645,6 +658,7 @@ class NetAuthority {
     const p = {
       id: clientId, name, token, uid, slot: entry.assignedSlot >= 0 ? entry.assignedSlot : -1,
       ready: false, typingCapable: false, disconnectedAt: 0, lastChatAt: 0, room, online: true,
+      voiceFlags: entry.voiceFlags ? { ...entry.voiceFlags } : undefined,
     };
     this.clients.set(clientId, p);
     room.players.set(clientId, p);
@@ -659,14 +673,22 @@ class NetAuthority {
       this.chat(room, 'Waiting for players...');
     }
     this.broadcast(room, this.syncFrame(room));
+    // Slot selection follows LOAD; the client re-sends voice flags on 'slot'.
+    if (p.slot >= 0) this.voice.join(clientId, p, room, p.voiceFlags);
   }
 
   detach(clientId, c, notify) {
     if (!c) return;
+    const savedVoice = this.voice.getFlags(clientId);
     c.room.players.delete(clientId);
     this.clients.delete(clientId);
     const entry = c.room.roster.get(c.uid);
-    if (entry) { entry.online = false; entry.leftAt = this.now(); }
+    if (entry) {
+      entry.online = false;
+      entry.leftAt = this.now();
+      if (savedVoice) entry.voiceFlags = savedVoice;
+    }
+    this.voice.leave(clientId);
     c.online = false;
     c.disconnectedAt = this.now();
     if (c.room.state === STATE.PLAYING) c.room.state = STATE.PAUSED;
@@ -719,6 +741,9 @@ class NetAuthority {
         c.slot = slot;
         const e = c.room.roster.get(c.uid);
         if (e) { e.slot = slot; e.assignedSlot = slot; }
+        if (!this.voice.reseat(clientId, slot)) {
+          this.voice.join(clientId, c, c.room, c.voiceFlags);
+        }
         this.send(clientId, { op: OP.PLAYER, slot });
         this.broadcast(c.room, this.syncFrame(c.room));
         break;
@@ -753,6 +778,14 @@ class NetAuthority {
         for (const p of c.room.players.values()) {
           if (p !== c && p.typingCapable) this.send(p.id, { op: OP.TYPING, name: c.name });
         }
+        break;
+      }
+      case OP.VOICE: {
+        if (!c) return;
+        if (frame.type === VOICE.TYPES.AUDIO) this.voice.audio(clientId, frame);
+        else if (frame.type === VOICE.TYPES.FLAGS) {
+          if (!this.voice.flags(clientId, frame)) this.voice.join(clientId, c, c.room, c.voiceFlags);
+        } else if (frame.type === 'join') this.voice.join(clientId, c, c.room, c.voiceFlags);
         break;
       }
       case OP.ADMIN: {
@@ -819,6 +852,7 @@ class NetAuthority {
       // Rooms with no surviving entry are removed so the directory never leaks.
       if (room.abandoned && this.online(room).length === 0
         && entries.every(e => !e.online && e.leftAt > 0 && now - e.leftAt > WIRE.RECONNECT_GRACE_MS)) {
+        this.voice.pruneRoom(room);
         this.rooms.delete(room.id);
       }
     }
@@ -831,5 +865,5 @@ module.exports = {
   OP, STATE, LOBBY, WIRE, COMMAND_FIELDS,
   stateName, isKnownState, encodeName, decodeName, sanitizeChat, actionOwner, validateCommand,
   LobbyState, LatencyMonitor, ReconnectController, ChatLog, TypingTracker,
-  NetClient, NetAuthority, defaultSocketFactory,
+  NetClient, NetAuthority, defaultSocketFactory, VOICE,
 };

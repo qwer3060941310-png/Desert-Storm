@@ -97,6 +97,10 @@ class Hud {
       channel: 'Offline', players: 0, typing: '', feedback: '', feedbackUntil: 0,
       x: L.chatX, y: 61,
     };
+    this.voice = {
+      visible: false, expanded: true, channel: '', team: '', capacity: 4,
+      status: 'offline', self: null, members: [], notice: '',
+    };
   }
 
   // GameScreen.layout(): keep the desktop HUD density, scale down on phones.
@@ -245,6 +249,7 @@ class Hud {
     this.drawResultBanner(world);
     this.drawTutorialHintBox();
     this.drawChat(world);
+    this.drawVoice(world);
     if (this.showAI) this.label(`FPS AI ${this.game.ai.length}`, 220, 6, { color: COLORS.white, size: 14 });
     ctx.restore();
   }
@@ -992,6 +997,49 @@ class Hud {
     if (c.minimized) c.unread++;
   }
 
+  setVoiceState(state) {
+    Object.assign(this.voice, state || {});
+  }
+
+  // Team voice panel: one channel per faction, at most four active speakers.
+  // The roster shows every teammate's independent switch state; only the local
+  // player's two switches are tappable (the authority rejects foreign flags).
+  drawVoice(world) {
+    const v = this.voice;
+    if (!v.visible) return;
+    const w = 260;
+    const shown = Math.min(v.capacity || 4, 4);
+    const h = v.expanded ? 86 + shown * 16 : 28;
+    const x = clamp(this.chat.x + (this.chat.visible ? 330 : 0), 0, Math.max(0, this.W - w));
+    const y = clamp(this.chat.y, 0, Math.max(0, this.H - h));
+    this.rect(x, y, w, h, 'rgba(8,16,28,0.9)');
+    this.zone('voice', x, y, w, h);
+    this.button('voice', 'voiceToggle', 'panelSmall', x + w - 61, y + 2,
+      v.expanded ? '-' : '+', { labelY: 8, size: 12 });
+    const self = v.self || { listenOnly: false, speaking: true, canSpeak: false };
+    const team = v.team || (v.channel ? v.channel.split(':')[1] : '');
+    this.label(`语音 ${team || '未连接'} ${v.members.length}/${v.capacity || 4}`,
+      x + 6, y + 4, { maxWidth: w - 70, size: 13 });
+    if (!v.expanded) return;
+    this.button('voice', 'voiceListen', 'panelSmall', x + 6, y + 30,
+      `仅听 ${self.listenOnly ? '开' : '关'}`, { labelY: 8, size: 11 });
+    this.button('voice', 'voiceSpeak', 'panelSmall', x + 70, y + 30,
+      `发言 ${self.speaking ? '开' : '关'}`, { labelY: 8, size: 11 });
+    const state = v.status === 'active'
+      ? (self.canSpeak ? '发言中' : (self.listenOnly ? '仅听' : '静音'))
+      : (v.status === 'waiting' ? '等待空位' : '未连接');
+    this.label(state, x + 134, y + 38, { maxWidth: w - 140, size: 12, color: '#c8c8c8' });
+    const members = (v.members || []).slice(0, shown);
+    members.forEach((p, i) => {
+      const mark = !p.active ? '排' : (p.canSpeak ? '说' : (p.listenOnly ? '听' : '静'));
+      const name = String(p.name || `P${p.slot}`).slice(0, 11);
+      this.label(`${p.slot} ${name} ${mark}`, x + 8, y + 78 + i * 16,
+        { maxWidth: w - 16, size: 12, color: p.active ? '#d8e8ff' : '#808890' });
+    });
+    if (v.notice) this.label(String(v.notice).slice(0, 24), x + 6, y + 62,
+      { maxWidth: w - 12, size: 11, color: '#ff9c8c' });
+  }
+
   drawChat(world) {
     const c = this.chat;
     if (!c.visible) return;
@@ -1060,6 +1108,7 @@ class Hud {
     if (comp === 'boxMode') return { type: 'boxModeToggle' };
     if (comp === 'tutorial') return { type: 'tutorialNext' };
     if (comp === 'chat') return { type: data };
+    if (comp === 'voice') return { type: data };
     if (comp === 'menu' || comp === 'confirm' || comp === 'score' || comp === 'briefing') {
       return { type: String(data) };
     }

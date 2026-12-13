@@ -17,6 +17,7 @@ const { Hud } = require('./hud.js');
 const { MultiplayerSession } = require('./session.js');
 const { AuthClient, AuthSession } = require('./auth.js');
 const { GameAudio, PACKAGE_AUDIO_BASE } = require('./audio.js');
+const { VoiceClient } = require('./voice.js');
 const { isEnemyOf } = require('./commander.js');
 const { computeRenderScale, nextLowerScale, renderScaleForQuality, pixelRatioOf } = require('./display.js');
 const msg = require('./i18n.js');
@@ -120,6 +121,16 @@ class Game {
     this.hud.minimapVisible = this.settings.renderDetails;
     this.hud.minimapExpanded = this.settings.renderDetails;
     this.renderer.hud = this.hud;
+    // Team voice is only live during a networked match; the authority owns
+    // channel membership, this endpoint owns the local recorder/players.
+    this.voice = new VoiceClient({
+      wxHost: typeof wx !== 'undefined',
+      getSlot: () => this.humanId(),
+      isActive: () => this.state === 'playing' && !!this.net && this.net.getLobbyState().isPlaying(),
+      onState: (state) => this.hud.setVoiceState(state),
+      onNotice: (text) => this.hud.setVoiceState({ notice: text }),
+    });
+    this._voiceAttached = false;
     this.renderer.game = this;
     this.renderer.showAiDebug = this.settings.showAI;
     this.renderer.renderDetails = this.settings.renderDetails;
@@ -155,6 +166,13 @@ class Game {
       this.multiplayer = new MultiplayerSession(this, {
         ...(options || {}), auth: this.auth, typingEnabled: this.settings.typingEnabled,
       });
+    }
+    if (!this._voiceAttached) {
+      const c = this.multiplayer.client;
+      c.on('voice', (frame) => this.voice.onFrame(frame));
+      c.on('slot', (slot) => this.voice.onSlotChanged(slot));
+      this.voice.attach((frame) => c.sendVoice(frame));
+      this._voiceAttached = true;
     }
     return this.multiplayer;
   }
@@ -531,6 +549,10 @@ class Game {
     this.hud.confirm = null;
     this.hud.scoreOpen = false;
     this.state = next;
+    if (this.voice) {
+      this.hud.voice.visible = next === 'playing' && this.sessionMode === 'multiplayer';
+      this.voice.onActiveChanged();
+    }
     if (next === 'campaign') this.screens.campaign.enter();
     if (next === 'skirmish') this.screens.skirmish.enter();
     for (const key of Object.keys(this.screens)) this.screens[key].resetButtons();
@@ -721,6 +743,9 @@ class Game {
         hud.chat.minimized = !hud.chat.minimized;
         if (!hud.chat.minimized) hud.chat.unread = 0;
         return true;
+      case 'voiceToggle': hud.voice.expanded = !hud.voice.expanded; return true;
+      case 'voiceListen': if (this.voice) this.voice.toggleListenOnly(); return true;
+      case 'voiceSpeak': if (this.voice) this.voice.toggleSpeaking(); return true;
       case 'chatSend': return this.sendChat();
       default: return false;
     }
