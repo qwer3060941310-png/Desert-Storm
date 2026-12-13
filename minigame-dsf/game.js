@@ -142,8 +142,8 @@ loading.load().then(() => {
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
-  // LoginGate: only shown when the control plane is reachable and no session
-  // exists; offline play is never blocked.
+  // Account gate: the login panel is the first screen after the loading
+  // overlay; offline entry stays available so play is never blocked.
   game.showLoginGate();
   const errs = game.loadErrors();
   if (errs.length) {

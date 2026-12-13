@@ -341,7 +341,8 @@ async function finalChecks() {
 
   const login = game2.screens.login;
   assert.ok(login, 'LoginScreen registered in createScreens');
-  assert.ok(game2.screens.menu.buttons.some(b => b.data.kind === 'account'));
+  assert.ok(!game2.screens.menu.buttons.some(b => b.data.kind === 'account'),
+    'account entry is removed from the main menu: login opens right after loading');
   game2.handleUIAction('login');
   assert.strictEqual(game2.state, 'login');
   login.draw(16);

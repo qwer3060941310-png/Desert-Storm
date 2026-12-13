@@ -6269,10 +6269,6 @@ class MainMenuScreen extends ScreenBase {
     this.buttons.push(this.back);
     this.buttons.push(new UIButton(m.leftX + 180 + 19, 30, FRAMES.manualButton, '', { kind: 'manual' }));
     this.buttons.push(new UIButton(m.leftX + 270 + 19, 30, FRAMES.creditsButton, '', { kind: 'credits' }));
-    // Account entry: the login gate can be skipped offline, so it stays
-    // reachable from the menu (LoginScreen's "offline entry" is not a dead end).
-    this.buttons.push(new UIButton(m.leftX + 350, 30, FRAMES.backButton,
-      tr('Account', '账号'), { kind: 'account' }));
   }
 
   draw(deltaMs) {
@@ -6344,7 +6340,6 @@ class MainMenuScreen extends ScreenBase {
     if (d.kind === 'exit') return 'splash';
     if (d.kind === 'manual') return 'manual';
     if (d.kind === 'credits') return 'credits';
-    if (d.kind === 'account') return 'login';
     return null;
   }
 }
@@ -8468,22 +8463,12 @@ class Game {
     if (STATES.indexOf(action) >= 0) this.setState(action);
   }
 
-  // LoginScreen.needsLogin(): the gate only appears when the control plane is
-  // reachable, there is no valid session and the player did not skip login.
-  // Offline play (campaign / skirmish / local host) is never blocked.
+  // Account gate opens right after the loading overlay, before the main menu.
+  // LoginScreen keeps an "offline entry" button, so an unreachable backend or
+  // an absent session can never block single-player play.
   showLoginGate() {
-    if (!this.auth) return Promise.resolve(false);
-    return this.auth.serverStatus().then((probe) => {
-      if (!probe.ok || !this.auth.needsLogin()) return false;
-      this.setState('login');
-      if (this.auth.session.refreshToken) {
-        // LoginGate auto-login: refresh -> profile -> fresh game token.
-        this.auth.ensureSession().then((ok) => {
-          if (ok && this.state === 'login') this.setState('menu');
-        });
-      }
-      return true;
-    }).catch(() => false);
+    this.setState('login');
+    return Promise.resolve(true);
   }
 
   zoomTo(level) {
@@ -13393,8 +13378,8 @@ loading.load().then(() => {
   loadingRunning = false;      // the game loop takes over the drawing
   loading.startFade();         // and fades the artwork into the home screen
   game.start(Date.now());
-  // LoginGate: only shown when the control plane is reachable and no session
-  // exists; offline play is never blocked.
+  // Account gate: the login panel is the first screen after the loading
+  // overlay; offline entry stays available so play is never blocked.
   game.showLoginGate();
   const errs = game.loadErrors();
   if (errs.length) {

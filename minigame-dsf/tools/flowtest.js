@@ -27,6 +27,16 @@ function fromMenu(index, expected) {
 }
 
 assert.strictEqual(game.state, 'splash', 'game must boot into splash');
+assert.ok(!game.screens.menu.buttons.some(b => b.data.kind === 'account'),
+  'main menu must not carry an account entry: login opens right after loading');
+
+// Boot gate: the account panel is the first screen after the loading overlay,
+// even without a reachable backend or a stored session; offline entry remains.
+game.showLoginGate();
+assert.strictEqual(game.state, 'login', 'boot gate opens the login panel');
+game.handleUIAction(press(game.screens.login, { kind: 'offline' }));
+assert.strictEqual(game.state, 'menu', 'offline entry still reaches the main menu');
+game.handleUIAction('splash');
 
 game.handleUIAction(press(game.screens.splash, { kind: 'start' }));
 assert.strictEqual(game.state, 'menu', 'splash start must open main menu');
@@ -143,4 +153,4 @@ for (let i = 0; i < 30; i++) game.campaign.victory(null);
 game.setState('campaign');
 assert.strictEqual(campaign.step, 3, 'completed campaign shows the completion screen');
 
-console.log('FLOW_OK splash menu manual campaign skirmish lobby options credits playing back');
+console.log('FLOW_OK loginGate splash menu manual campaign skirmish lobby options credits playing back');

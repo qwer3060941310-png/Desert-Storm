@@ -541,22 +541,12 @@ class Game {
     if (STATES.indexOf(action) >= 0) this.setState(action);
   }
 
-  // LoginScreen.needsLogin(): the gate only appears when the control plane is
-  // reachable, there is no valid session and the player did not skip login.
-  // Offline play (campaign / skirmish / local host) is never blocked.
+  // Account gate opens right after the loading overlay, before the main menu.
+  // LoginScreen keeps an "offline entry" button, so an unreachable backend or
+  // an absent session can never block single-player play.
   showLoginGate() {
-    if (!this.auth) return Promise.resolve(false);
-    return this.auth.serverStatus().then((probe) => {
-      if (!probe.ok || !this.auth.needsLogin()) return false;
-      this.setState('login');
-      if (this.auth.session.refreshToken) {
-        // LoginGate auto-login: refresh -> profile -> fresh game token.
-        this.auth.ensureSession().then((ok) => {
-          if (ok && this.state === 'login') this.setState('menu');
-        });
-      }
-      return true;
-    }).catch(() => false);
+    this.setState('login');
+    return Promise.resolve(true);
   }
 
   zoomTo(level) {

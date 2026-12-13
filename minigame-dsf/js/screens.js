@@ -283,10 +283,6 @@ class MainMenuScreen extends ScreenBase {
     this.buttons.push(this.back);
     this.buttons.push(new UIButton(m.leftX + 180 + 19, 30, FRAMES.manualButton, '', { kind: 'manual' }));
     this.buttons.push(new UIButton(m.leftX + 270 + 19, 30, FRAMES.creditsButton, '', { kind: 'credits' }));
-    // Account entry: the login gate can be skipped offline, so it stays
-    // reachable from the menu (LoginScreen's "offline entry" is not a dead end).
-    this.buttons.push(new UIButton(m.leftX + 350, 30, FRAMES.backButton,
-      tr('Account', '账号'), { kind: 'account' }));
   }
 
   draw(deltaMs) {
@@ -358,7 +354,6 @@ class MainMenuScreen extends ScreenBase {
     if (d.kind === 'exit') return 'splash';
     if (d.kind === 'manual') return 'manual';
     if (d.kind === 'credits') return 'credits';
-    if (d.kind === 'account') return 'login';
     return null;
   }
 }
