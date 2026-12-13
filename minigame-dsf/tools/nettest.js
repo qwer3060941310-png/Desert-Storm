@@ -349,6 +349,40 @@ async function finalChecks() {
   assert.strictEqual(login.mode, 'register');
   assert.strictEqual(login.onButton({ data: { kind: 'offline' } }), 'menu');
   assert.strictEqual(game2.settings.multiplayer_skip_login, true, 'offline entry persists the skip flag');
+
+  // LoginScreen layout gate: fields are native-sized ninePatch rows (never
+  // stretched atlas buttons), captions line up with them, and no widget overlaps
+  // another - including the bottom-right back button on narrow phones.
+  const ls = game2.screens.login;
+  for (const [w, h] of [[1280, 720], [1024, 600], [844, 390]]) {
+    for (const mode of ['login', 'register']) {
+      ls.layout(w, h);
+      ls.mode = mode;
+      ls.syncFields();
+      const p = ls.panel, bs = ls.allButtons();
+      const fields = bs.filter(b => b.data.kind.slice(0, 6) === 'field-');
+      assert.strictEqual(fields.length, mode === 'register' ? 3 : 2, `${w}x${h} ${mode} field count`);
+      assert.ok(fields.every(b => b.x === ls.fieldX && b.w === ls.fieldW && b.h <= 48),
+        `${w}x${h} ${mode}: fields share one column and never exceed the 48px row`);
+      assert.ok(bs.filter(b => b.data.kind !== 'back').every(b =>
+        b.x >= p.x && b.x + b.w <= p.x + p.w && b.y >= p.y && b.y + b.h <= p.y + p.h),
+      `${w}x${h} ${mode}: every widget stays inside the dialog`);
+      for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i], c = bs[j];
+        assert.ok(!(a.x < c.x + c.w && c.x < a.x + a.w && a.y < c.y + c.h && c.y < a.y + a.h),
+          `${w}x${h} ${mode}: ${a.data.kind} overlaps ${c.data.kind}`);
+      }
+    }
+  }
+  ls.layout(game2.ui.w, game2.ui.h);
+  ls.mode = 'login';
+  ls.fields = { username: 'Ada', password: 'secret', confirm: '' };
+  ls.syncFields();
+  assert.strictEqual(ls.fieldButtons.password.label, '******', 'password mask uses a real font glyph');
+  assert.ok(ls.fieldButtons.password.label.indexOf('•') < 0);
+  const checkedFx = ls.rememberButton.style.fx.slice();
+  ls.remember = false; ls.syncFields();
+  assert.notDeepStrictEqual(ls.rememberButton.style.fx, checkedFx, 'checkbox frame reflects its state');
   authSession.disconnect();
   console.log('NET_OK wire 21cmd rooms lockstep chat typing admin reconnect session lobby auth-handshake signed-roster rest-host login-gate');
 }

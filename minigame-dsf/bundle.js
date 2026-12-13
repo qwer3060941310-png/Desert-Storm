@@ -5977,7 +5977,7 @@ __m["js/screens.js"]=function(module,require){
 // MainMenuScreen.java, MultiplayerLobbyScreen.java, CampaignScreen.java and
 // BaseMenuScreen.java; coordinates remain bottom-left until drawing.
 const { UIButton } = require("js/ui.js");
-const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT } = require("js/ui-config.js");
+const { COLORS, FRAMES, MENU_BG, DIALOG_INSETS, LAYOUT, HUD_STYLES } = require("js/ui-config.js");
 const msg = require("js/i18n.js");
 const { MISSIONS, CAMPAIGN_STORY, CAMPAIGN_COMPLETE_TEXT, DIFFICULTIES, SKIRMISH_MAPS, CAMPAIGN_MAPS } = require("js/content.js");
 const { MAPS } = require("js/maps.js");
@@ -6324,6 +6324,17 @@ class MainMenuScreen extends ScreenBase {
   }
 }
 
+// HUD_STYLES.checkbox packs 8 frames: unchecked NORMAL/HOVER/PRESSED/DISABLED
+// followed by the same four checked frames. UIButton states are 0..3, so pick
+// the half that matches the current value.
+function checkboxStyle(checked) {
+  const c = HUD_STYLES.checkbox;
+  return {
+    fx: c.fx.slice(checked ? 4 : 0, checked ? 8 : 4),
+    fy: [c.fy[0], c.fy[0], c.fy[0], c.fy[0]], w: c.w, h: c.h,
+  };
+}
+
 // LoginScreen.java / LoginGate.java equivalent: an in-game account gate that
 // works on PC and phone alike (the official Windows launcher cannot exist in a
 // mini game). Offline entry is always available, and a successful login goes
@@ -6345,25 +6356,26 @@ class LoginScreen extends ScreenBase {
     const ph = Math.min(470, h - 40);
     const px = (w - pw) / 2, py = (h - ph) / 2;
     this.panel = { x: px, y: py, w: pw, h: ph };
-    const fieldW = Math.min(340, pw - 230);
-    const fieldX = px + 190;
-    const top = py + ph;
-    const make = (x, y, label, kind, width, style) => {
-      const b = new UIButton(x, y, style || FRAMES.menuButton, label, { kind });
-      if (width) b.w = width;
-      return b;
-    };
+    const pad = ph < 420 ? 24 : 40;
+    this.contentX = px + pad;
+    this.contentW = pw - pad * 2;
+    this.labelW = Math.min(120, this.contentW * 0.28);
+    this.fieldX = this.contentX + this.labelW + 10;
+    this.fieldW = this.contentW - this.labelW - 10;
+    const style = FRAMES.menuButton;
+    const make = (label, kind, buttonStyle) => new UIButton(this.contentX, py, buttonStyle || style, label, { kind });
+    // Text fields are wide ninePatch rows, not stretched atlas buttons:
+    // UI.drawButton samples a button.w x button.h region, so widening a
+    // 192px button frame would bleed the neighbouring atlas art into the field.
     this.fieldButtons = {
-      username: make(fieldX, top - 130, '', 'field-username', fieldW),
-      password: make(fieldX, top - 200, '', 'field-password', fieldW),
-      confirm: make(fieldX, top - 270, '', 'field-confirm', fieldW),
+      username: make('', 'field-username'),
+      password: make('', 'field-password'),
+      confirm: make('', 'field-confirm'),
     };
-    const bw = Math.min(180, (pw - 110) / 3);
-    const by = py + 55;
-    this.submit = make(px + 40, by, tr('Login', '登录'), 'submit', bw);
-    this.modeButton = make(px + 50 + bw, by, tr('Register', '注册'), 'authMode', bw);
-    this.offlineButton = make(px + 60 + bw * 2, by, tr('PlayOffline', '离线进入'), 'offline', bw);
-    this.rememberButton = make(px + 40, by + 62, '', 'remember', undefined, FRAMES.manualButton);
+    this.submit = make(tr('Login', '登录'), 'submit');
+    this.modeButton = make(tr('CreateAccount', '创建账号'), 'authMode');
+    this.offlineButton = make(tr('PlayOffline', '离线进入'), 'offline');
+    this.rememberButton = make('', 'remember', checkboxStyle(this.remember));
     const back = makeBackButton(w, tr('Back', '返回'));
     this.backPanel = back.panel;
     this.back = back.button;
@@ -6373,17 +6385,68 @@ class LoginScreen extends ScreenBase {
     this.syncFields();
   }
 
+  // Stack the form bottom-up as one centred group so switching between login
+  // (2 rows) and register (3 rows) never leaves a half-empty panel. Layout is
+  // recomputed on mode changes as well as viewport changes.
+  layoutForm() {
+    if (!this.panel) return;
+    const p = this.panel;
+    const rows = this.mode === 'register' ? 3 : 2;
+    const items = rows + 2; // buttons, checkbox, then the field rows
+    const titleZone = p.h < 420 ? 78 : 110;
+    const bottomPad = p.h < 420 ? 24 : 40;
+    const avail = Math.max(150, p.h - titleZone - bottomPad);
+    const baseH = 48, baseGap = 18;
+    const needed = items * baseH + (items - 1) * baseGap;
+    const scale = Math.min(1, avail / needed);
+    const bh = baseH * scale;
+    const gap = Math.max(4, baseGap * scale);
+    const formH = items * bh + (items - 1) * gap;
+    const start = p.y + bottomPad + Math.max(0, (avail - formH) / 2);
+    this.formScale = scale;
+
+    // drawBack owns the bottom-right corner on every BaseMenuScreen: keep the
+    // action row clear of it on narrow landscape phones.
+    const rowW = this.backPanel
+      ? Math.min(this.contentW, this.backPanel.x - this.contentX - 12) : this.contentW;
+    const bw = Math.max(80, Math.min(192, (rowW - 20) / 3));
+    for (const [i, b] of [this.submit, this.modeButton, this.offlineButton].entries()) {
+      b.x = this.contentX + i * (bw + 10);
+      b.y = start;
+      b.w = bw;
+      b.h = bh;
+    }
+    const cb = this.rememberButton;
+    cb.x = this.fieldX;
+    cb.y = start + bh + gap;
+    cb.w = cb.h = bh;
+    const keys = ['username', 'password', 'confirm'];
+    for (let k = 0; k < keys.length; k++) {
+      const b = this.fieldButtons[keys[k]];
+      b.x = this.fieldX;
+      b.w = this.fieldW;
+      b.h = bh;
+      // Index 0 is the top row, so it gets the highest bottom-left y.
+      b.y = start + (items - 1 - k) * (bh + gap);
+    }
+  }
+
   allButtons() {
     return this.buttons.filter(b => !(b.data.kind === 'field-confirm' && this.mode !== 'register'));
   }
 
   syncFields() {
     const f = this.fields;
+    // '*' is the only mask glyph present in font_default_zh.fnt (id=42);
+    // '•' (U+2022) is missing and rendered as an empty box.
+    const mask = (v, fallback) => v ? '*'.repeat(v.length) : fallback;
     this.fieldButtons.username.label = f.username || tr('Username', '用户名');
-    this.fieldButtons.password.label = f.password ? '•'.repeat(f.password.length) : tr('Password', '密码');
-    this.fieldButtons.confirm.label = f.confirm ? '•'.repeat(f.confirm.length) : tr('ConfirmPassword', '确认密码');
+    this.fieldButtons.password.label = mask(f.password, tr('Password', '密码'));
+    this.fieldButtons.confirm.label = mask(f.confirm, tr('ConfirmPassword', '确认密码'));
     this.submit.label = this.mode === 'register' ? tr('Register', '注册') : tr('Login', '登录');
     this.modeButton.label = this.mode === 'register' ? tr('BackToLogin', '返回登录') : tr('CreateAccount', '创建账号');
+    this.rememberButton.style = checkboxStyle(this.remember);
+    this.layoutForm();
   }
 
   setStatus(text) { this.status = String(text || ''); }
@@ -6399,19 +6462,28 @@ class LoginScreen extends ScreenBase {
     const session = this.game && this.game.auth ? this.game.auth.session : null;
     const hint = this.busy ? tr('SigningIn', '正在连接服务器...')
       : (this.status || (session && session.isLoggedIn()
-        ? `${tr('SignedInAs', '已登录：')}${session.username}`
-        : tr('LoginHint', '登录后可创建/加入房间；离线进入仍可玩单人内容')));
+        ? `${tr('SignedInAs', '已登录: ')}${session.username}`
+        // Fullwidth punctuation has no glyph in font_default_zh.fnt; keep ASCII.
+        : tr('LoginHint', '登录后可创建/加入房间, 离线进入仍可玩单人内容')));
     ui.text(hint, p.x + 40, p.y + p.h - 82,
       { color: COLORS.caption, maxWidth: p.w - 80 });
     const captions = { username: tr('Username', '用户名'), password: tr('Password', '密码'),
       confirm: tr('ConfirmPassword', '确认密码') };
+    const baseline = (b) => b.y + 17 * (this.formScale || 1);
     for (const b of this.allButtons()) {
       const c = captions[b.data.kind.slice(6)];
-      if (c) ui.text(c, p.x + 40, b.y + 17, { color: COLORS.white });
-      ui.drawButton(b);
+      if (c) {
+        ui.text(c, this.contentX, baseline(b),
+          { color: COLORS.white, maxWidth: this.labelW, align: 'right' });
+        // Field background is a ninePatch row that scales to any width.
+        ui.ninePatch(FRAMES.rowPanel, b.x, b.y, b.w, b.h);
+        ui.text(b.label, b.x + 12, baseline(b),
+          { color: COLORS.white, maxWidth: b.w - 24 });
+      } else ui.drawButton(b);
     }
-    ui.text(this.remember ? '[x] ' + tr('RememberLogin', '记住登录') : '[ ] ' + tr('RememberLogin', '记住登录'),
-      this.rememberButton.x + 55, this.rememberButton.y + 17, { color: COLORS.white });
+    const cb = this.rememberButton;
+    ui.text(tr('RememberLogin', '记住登录'), cb.x + cb.w + 12, baseline(cb),
+      { color: COLORS.white });
     drawBack(ui, this);
   }
 
